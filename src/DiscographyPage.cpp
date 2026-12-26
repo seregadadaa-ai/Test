@@ -916,7 +916,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         ImGui::PopStyleColor();
 
         const float innerW = std::max(280.0f, ImGui::GetContentRegionAvail().x - 6.0f);
-        ImFont* fSmall = fonts.small ? fonts.small : ImGui::GetFont();
+        ImFont* fSmall = fonts.caption ? fonts.caption : ImGui::GetFont();
         ImFont* fBold = fonts.bold ? fonts.bold : ImGui::GetFont();
         ImFont* fSub = fonts.subHeader ? fonts.subHeader : fBold;
 
@@ -1179,7 +1179,7 @@ void DiscographyPage::Render(
     ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
     ImFont* fBold = fonts.bold ? fonts.bold : fBody;
     ImFont* fHeader = fonts.header ? fonts.header : fBold;
-    ImFont* fSmall = fonts.small ? fonts.small : fBody;
+    ImFont* fSmall = fonts.caption ? fonts.caption : fBody;
     ImFont* fSub = fonts.subHeader ? fonts.subHeader : fBold;
 
     const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.05f);

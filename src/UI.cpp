@@ -3120,7 +3120,7 @@ void MusicPlayerUI::RenderDiscographyTab() {
     df.bold = fontBold_;
     df.subHeader = fontSubHeader_;
     df.header = fontHeader_;
-    df.small = fontSmall_;
+    df.caption = fontSmall_;
 
     DiscographyCallbacks cb;
     cb.onPlayTrack = [this](const std::string& filePath, const std::vector<std::string>& contextPaths) {

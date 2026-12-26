@@ -73,7 +73,7 @@ struct DiscographyFonts {
     ImFont* bold = nullptr;
     ImFont* subHeader = nullptr;
     ImFont* header = nullptr;
-    ImFont* small = nullptr;
+    ImFont* caption = nullptr;
 };
 
 struct DiscographyCallbacks {

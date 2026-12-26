@@ -716,6 +716,7 @@ void Library::LoadIndex() {
             tab.id = jt.value("id", "");
             tab.title = jt.value("title", "");
             tab.kind = jt.value("kind", "custom");
+            tab.folderPath = jt.value("folderPath", "");
             tab.isBuiltIn = jt.value("isBuiltIn", false);
             if (tab.id.empty() || tab.title.empty()) continue;
 
@@ -832,6 +833,7 @@ void Library::SaveIndex() {
             { "id", tab.id },
             { "title", tab.title },
             { "kind", tab.kind },
+            { "folderPath", tab.folderPath },
             { "isBuiltIn", tab.isBuiltIn },
             { "trackPaths", tab.trackPaths },
             { "albums", std::move(albArr) }
@@ -1089,6 +1091,62 @@ bool Library::MarkTrackPlayed(const std::string& utf8FilePath, int64_t unixTimes
         }
     }
     if (updated) {
+        SaveIndex();
+    }
+    return updated;
+}
+
+bool Library::UpdateTrackMetadata(
+    const std::string& utf8FilePath,
+    const std::string& title,
+    const std::string& album,
+    const std::string& artist,
+    int year,
+    const std::string& genre,
+    const std::vector<unsigned char>* newCoverBytes,
+    bool replaceOrRemoveCover,
+    std::string* outNewCoverPath,
+    std::string* outOldCoverPath) {
+    if (utf8FilePath.empty()) return false;
+
+    std::string savedCover;
+    if (replaceOrRemoveCover && newCoverBytes && !newCoverBytes->empty()) {
+        savedCover = SaveCoverBytes(newCoverBytes->data(), newCoverBytes->size());
+    }
+
+    bool updated = false;
+    std::string oldCover;
+    std::string finalCover;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& t : tracks_) {
+            if (t.filePath == utf8FilePath) {
+                oldCover = t.coverPath;
+                t.title = TextUtil::Trim(title);
+                t.album = TextUtil::Trim(album);
+                t.artist = TextUtil::Trim(artist);
+                t.year = (year >= 1900 && year <= 2100) ? year : 0;
+                t.genre = TextUtil::Trim(genre);
+                if (replaceOrRemoveCover) {
+                    if (newCoverBytes && !newCoverBytes->empty()) {
+                        t.coverPath = savedCover;
+                    } else {
+                        t.coverPath.clear();
+                    }
+                }
+                PopulateDerivedFields(t);
+                finalCover = t.coverPath;
+                updated = true;
+                break;
+            }
+        }
+    }
+
+    if (outOldCoverPath) *outOldCoverPath = oldCover;
+    if (outNewCoverPath) *outNewCoverPath = finalCover;
+
+    if (updated) {
+        version_.fetch_add(1);
         SaveIndex();
     }
     return updated;

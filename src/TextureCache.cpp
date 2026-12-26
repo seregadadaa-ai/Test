@@ -94,6 +94,82 @@ void ResizeRgbaBilinear(
     }
 }
 
+void ResizeExactRgbaBilinear(
+    const unsigned char* src, int srcW, int srcH,
+    std::vector<unsigned char>& dst, int dstW, int dstH) {
+    dst.resize(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4);
+    const float xRatio = static_cast<float>(srcW - 1) / static_cast<float>(std::max(1, dstW - 1));
+    const float yRatio = static_cast<float>(srcH - 1) / static_cast<float>(std::max(1, dstH - 1));
+
+    for (int y = 0; y < dstH; ++y) {
+        const float gy = y * yRatio;
+        const int y0 = std::min(srcH - 1, static_cast<int>(gy));
+        const int y1 = std::min(srcH - 1, y0 + 1);
+        const float dy = gy - static_cast<float>(y0);
+        const float wy0 = 1.0f - dy;
+
+        for (int x = 0; x < dstW; ++x) {
+            const float gx = x * xRatio;
+            const int x0 = std::min(srcW - 1, static_cast<int>(gx));
+            const int x1 = std::min(srcW - 1, x0 + 1);
+            const float dx = gx - static_cast<float>(x0);
+            const float wx0 = 1.0f - dx;
+
+            const size_t i00 = (static_cast<size_t>(y0) * srcW + x0) * 4;
+            const size_t i10 = (static_cast<size_t>(y0) * srcW + x1) * 4;
+            const size_t i01 = (static_cast<size_t>(y1) * srcW + x0) * 4;
+            const size_t i11 = (static_cast<size_t>(y1) * srcW + x1) * 4;
+            const size_t di = (static_cast<size_t>(y) * dstW + x) * 4;
+
+            for (int c = 0; c < 3; ++c) {
+                const float top = src[i00 + c] * wx0 + src[i10 + c] * dx;
+                const float bot = src[i01 + c] * wx0 + src[i11 + c] * dx;
+                const float val = top * wy0 + bot * dy;
+                dst[di + c] = static_cast<unsigned char>(std::clamp(val + 0.5f, 0.0f, 255.0f));
+            }
+            dst[di + 3] = 255;
+        }
+    }
+}
+
+void BoxBlur3Passes(std::vector<unsigned char>& rgba, int w, int h) {
+    if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
+    std::vector<unsigned char> tmp(rgba.size());
+
+    for (int pass = 0; pass < 3; ++pass) {
+        // Horizontal pass (radius 1, 3-tap average with edge clamping)
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const int xm = std::max(0, x - 1);
+                const int xp = std::min(w - 1, x + 1);
+                const size_t il = (static_cast<size_t>(y) * w + xm) * 4;
+                const size_t ic = (static_cast<size_t>(y) * w + x) * 4;
+                const size_t ir = (static_cast<size_t>(y) * w + xp) * 4;
+                for (int c = 0; c < 3; ++c) {
+                    tmp[ic + c] = static_cast<unsigned char>(
+                        (static_cast<int>(rgba[il + c]) + static_cast<int>(rgba[ic + c]) + static_cast<int>(rgba[ir + c]) + 1) / 3);
+                }
+                tmp[ic + 3] = 255;
+            }
+        }
+        // Vertical pass (radius 1, 3-tap average with edge clamping)
+        for (int y = 0; y < h; ++y) {
+            const int ym = std::max(0, y - 1);
+            const int yp = std::min(h - 1, y + 1);
+            for (int x = 0; x < w; ++x) {
+                const size_t it = (static_cast<size_t>(ym) * w + x) * 4;
+                const size_t ic = (static_cast<size_t>(y) * w + x) * 4;
+                const size_t ib = (static_cast<size_t>(yp) * w + x) * 4;
+                for (int c = 0; c < 3; ++c) {
+                    rgba[ic + c] = static_cast<unsigned char>(
+                        (static_cast<int>(tmp[it + c]) + static_cast<int>(tmp[ic + c]) + static_cast<int>(tmp[ib + c]) + 1) / 3);
+                }
+                rgba[ic + 3] = 255;
+            }
+        }
+    }
+}
+
 void StbiWriteToFileCallback(void* context, void* data, int size) {
     FILE* f = static_cast<FILE*>(context);
     if (f && data && size > 0) {
@@ -167,6 +243,35 @@ void TextureCache::Clear() {
     srvs_.clear();
     failedPaths_.clear();
     pendingPaths_.clear();
+
+    for (auto& kv : blurredSrvs_) {
+        if (kv.second) {
+            kv.second->Release();
+        }
+    }
+    blurredSrvs_.clear();
+    blurredFailedPaths_.clear();
+    blurredPendingPaths_.clear();
+}
+
+void TextureCache::Invalidate(const std::string& utf8Path) {
+    if (utf8Path.empty()) return;
+
+    auto it = srvs_.find(utf8Path);
+    if (it != srvs_.end()) {
+        if (it->second) it->second->Release();
+        srvs_.erase(it);
+    }
+    failedPaths_.erase(utf8Path);
+    pendingPaths_.erase(utf8Path);
+
+    auto bit = blurredSrvs_.find(utf8Path);
+    if (bit != blurredSrvs_.end()) {
+        if (bit->second) bit->second->Release();
+        blurredSrvs_.erase(bit);
+    }
+    blurredFailedPaths_.erase(utf8Path);
+    blurredPendingPaths_.erase(utf8Path);
 }
 
 ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path) {
@@ -185,7 +290,31 @@ ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path
         pendingPaths_.insert(utf8Path);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push(utf8Path);
+            requests_.push({ utf8Path, false });
+        }
+        reqCv_.notify_one();
+    }
+
+    return nullptr;
+}
+
+ID3D11ShaderResourceView* TextureCache::GetBlurredTexture(const std::string& utf8Path) {
+    if (!device_ || utf8Path.empty()) return nullptr;
+
+    auto it = blurredSrvs_.find(utf8Path);
+    if (it != blurredSrvs_.end()) {
+        return it->second;
+    }
+
+    if (blurredFailedPaths_.find(utf8Path) != blurredFailedPaths_.end()) {
+        return nullptr;
+    }
+
+    if (blurredPendingPaths_.find(utf8Path) == blurredPendingPaths_.end()) {
+        blurredPendingPaths_.insert(utf8Path);
+        {
+            std::lock_guard<std::mutex> lock(reqMutex_);
+            requests_.push({ utf8Path, true });
         }
         reqCv_.notify_one();
     }
@@ -206,47 +335,52 @@ void TextureCache::PumpUploads(int maxPerFrame) {
             decoded_.pop();
         }
 
-        pendingPaths_.erase(item.path);
+        auto& pendingSet = item.blurred ? blurredPendingPaths_ : pendingPaths_;
+        auto& failedSet = item.blurred ? blurredFailedPaths_ : failedPaths_;
+        auto& srvMap = item.blurred ? blurredSrvs_ : srvs_;
+
+        pendingSet.erase(item.path);
 
         if (!item.ok || item.width <= 0 || item.height <= 0 || item.rgba.empty()) {
-            failedPaths_.insert(item.path);
+            failedSet.insert(item.path);
             continue;
         }
 
         ID3D11ShaderResourceView* srv = CreateSrvFromRgba(item.rgba.data(), item.width, item.height);
         if (srv) {
-            auto existing = srvs_.find(item.path);
-            if (existing != srvs_.end() && existing->second) {
+            auto existing = srvMap.find(item.path);
+            if (existing != srvMap.end() && existing->second) {
                 existing->second->Release();
             }
-            srvs_[item.path] = srv;
+            srvMap[item.path] = srv;
             ++uploaded;
         } else {
-            failedPaths_.insert(item.path);
+            failedSet.insert(item.path);
         }
     }
 }
 
 void TextureCache::WorkerLoop() {
     while (true) {
-        std::string path;
+        DecodeRequest req;
         {
             std::unique_lock<std::mutex> lock(reqMutex_);
             reqCv_.wait(lock, [this]() { return stop_.load() || !requests_.empty(); });
             if (stop_.load() && requests_.empty()) {
                 return;
             }
-            path = std::move(requests_.front());
+            req = std::move(requests_.front());
             requests_.pop();
         }
 
         if (stop_.load()) return;
 
         DecodedImage result;
-        result.path = path;
+        result.path = req.path;
+        result.blurred = req.blurred;
 
         std::vector<unsigned char> fileBytes;
-        const std::wstring wpath = TextUtil::Utf8ToWide(path);
+        const std::wstring wpath = TextUtil::Utf8ToWide(req.path);
         if (ReadWholeFileWide(wpath, fileBytes)) {
             int w = 0;
             int h = 0;
@@ -257,7 +391,15 @@ void TextureCache::WorkerLoop() {
                 &w, &h, &comp, 4);
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
-                ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                if (req.blurred) {
+                    constexpr int kBlurDim = 32;
+                    ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
+                    BoxBlur3Passes(result.rgba, kBlurDim, kBlurDim);
+                    result.width = kBlurDim;
+                    result.height = kBlurDim;
+                } else {
+                    ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                }
                 result.ok = true;
             }
             if (pixels) {

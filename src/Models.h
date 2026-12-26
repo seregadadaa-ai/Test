@@ -73,6 +73,7 @@ struct CustomTabItem {
     std::string id;
     std::string title;
     std::string kind = "custom"; // "tracks", "listen_later", "settings", "custom"
+    std::string folderPath;      // Optional bound folder for folder-based custom sections
     bool isBuiltIn = false;
     std::vector<std::string> trackPaths;
     std::vector<SavedAlbumRef> albums;
@@ -156,6 +157,38 @@ inline std::string ToLowerUtf8(const std::string& utf8) {
     if (wide.empty()) return {};
     CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));
     return WideToUtf8(wide);
+}
+
+inline std::string NormalizePathForCompare(const std::string& utf8Path) {
+    std::string out = ToLowerUtf8(Trim(utf8Path));
+    for (char& c : out) {
+        if (c == '/') c = '\\';
+    }
+    return out;
+}
+
+inline bool IsPathInsideFolder(const std::string& filePathUtf8, const std::string& folderPathUtf8) {
+    if (filePathUtf8.empty() || folderPathUtf8.empty()) return false;
+    std::string f = NormalizePathForCompare(filePathUtf8);
+    std::string d = NormalizePathForCompare(folderPathUtf8);
+    while (d.size() > 1 && d.back() == '\\' && !(d.size() == 3 && d[1] == ':')) {
+        d.pop_back();
+    }
+    if (d.empty()) return false;
+    if (f.size() <= d.size()) return false;
+    if (f.compare(0, d.size(), d) != 0) return false;
+    return (d.back() == '\\') || (f[d.size()] == '\\');
+}
+
+inline std::string GetFolderBaseName(const std::string& folderPathUtf8) {
+    std::string trimmed = Trim(folderPathUtf8);
+    while (trimmed.size() > 1 && (trimmed.back() == '\\' || trimmed.back() == '/')) {
+        if (trimmed.size() == 3 && trimmed[1] == ':') break;
+        trimmed.pop_back();
+    }
+    const size_t pos = trimmed.find_last_of("\\/");
+    if (pos == std::string::npos) return trimmed;
+    return trimmed.substr(pos + 1);
 }
 
 inline bool IsSupportedAudioExtension(const std::string& lowerExt) {

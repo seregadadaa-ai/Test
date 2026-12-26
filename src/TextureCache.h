@@ -28,9 +28,16 @@ public:
     // Returns cached SRV immediately, or schedules an async background decode and returns nullptr.
     ID3D11ShaderResourceView* GetOrRequest(const std::string& utf8Path);
 
+    // Returns cached 32x32 box-blurred SRV immediately, or schedules async decode+blur and returns nullptr.
+    ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path);
+
+    // Releases normal & blurred cached textures for utf8Path so the next request reloads fresh pixels.
+    void Invalidate(const std::string& utf8Path);
+
     // Uploads up to maxPerFrame decoded RGBA textures to DX11. Call once per frame on render thread.
     void PumpUploads(int maxPerFrame = 6);
 
+    ID3D11Device* GetDevice() const { return device_; }
     ID3D11SamplerState* GetLinearSampler() const { return linearSampler_; }
 
     void Clear();
@@ -43,8 +50,14 @@ public:
         int maxDim = 256);
 
 private:
+    struct DecodeRequest {
+        std::string path;
+        bool blurred = false;
+    };
+
     struct DecodedImage {
         std::string path;
+        bool blurred = false;
         int width = 0;
         int height = 0;
         std::vector<unsigned char> rgba;
@@ -62,10 +75,14 @@ private:
     std::unordered_set<std::string> failedPaths_;
     std::unordered_set<std::string> pendingPaths_;
 
+    std::unordered_map<std::string, ID3D11ShaderResourceView*> blurredSrvs_;
+    std::unordered_set<std::string> blurredFailedPaths_;
+    std::unordered_set<std::string> blurredPendingPaths_;
+
     // Background worker sync
     std::mutex reqMutex_;
     std::condition_variable reqCv_;
-    std::queue<std::string> requests_;
+    std::queue<DecodeRequest> requests_;
     std::atomic<bool> stop_{ false };
     std::vector<std::thread> workers_;
 

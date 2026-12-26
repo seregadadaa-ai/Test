@@ -49,6 +49,24 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(stb)
 
+# 5. TagLib (reading & writing audio metadata tags and embedded cover artwork)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ENABLE_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
+set(WITH_ZLIB OFF CACHE BOOL "" FORCE)
+set(WITH_ASF ON CACHE BOOL "" FORCE)
+set(WITH_MP4 ON CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_BINDINGS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    taglib
+    GIT_REPOSITORY https://github.com/taglib/taglib.git
+    GIT_TAG v1.13.1
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(taglib)
+
 set(IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -73,6 +91,8 @@ add_executable(MusicPlayer WIN32
     src/ArtistPage.cpp
     src/ArtistPhotoService.h
     src/ArtistPhotoService.cpp
+    src/TagEditor.h
+    src/TagEditor.cpp
     src/Models.h
     ${IMGUI_SOURCES}
 )
@@ -84,6 +104,17 @@ target_include_directories(MusicPlayer PRIVATE
     ${imgui_SOURCE_DIR}/misc/cpp
     ${miniaudio_SOURCE_DIR}
     ${stb_SOURCE_DIR}
+    ${taglib_SOURCE_DIR}/taglib
+    ${taglib_SOURCE_DIR}/taglib/toolkit
+    ${taglib_SOURCE_DIR}/taglib/mpeg
+    ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2
+    ${taglib_SOURCE_DIR}/taglib/mpeg/id3v2/frames
+    ${taglib_SOURCE_DIR}/taglib/flac
+    ${taglib_SOURCE_DIR}/taglib/mp4
+    ${taglib_SOURCE_DIR}/taglib/ogg
+    ${taglib_SOURCE_DIR}/taglib/ogg/vorbis
+    ${taglib_SOURCE_DIR}/taglib/ogg/opus
+    ${taglib_BINARY_DIR}
 )
 
 target_compile_definitions(MusicPlayer PRIVATE
@@ -92,6 +123,7 @@ target_compile_definitions(MusicPlayer PRIVATE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
+    TAGLIB_STATIC
 )
 
 if(MSVC)
@@ -105,6 +137,7 @@ endif()
 
 target_link_libraries(MusicPlayer PRIVATE
     nlohmann_json::nlohmann_json
+    tag
     d3d11
     dxgi
     d3dcompiler

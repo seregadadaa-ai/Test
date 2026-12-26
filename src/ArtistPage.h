@@ -27,6 +27,7 @@ struct ArtistPageCallbacks {
     std::function<void(const std::string& filePath)> onOpenRating;
     std::function<void(const std::string& filePath)> onAddTrackListenLater;
     std::function<void(const SavedAlbumRef& albumRef)> onAddAlbumListenLater;
+    std::function<void(const std::string& filePath)> onEditTags;
 };
 
 class ArtistPage {

@@ -32,7 +32,10 @@ UINT g_ResizeHeight = 0;
 HWND g_MainHwnd = nullptr;
 MusicPlayerUI* g_UI = nullptr;
 bool g_IsMiniMode = false;
-RECT g_SavedNormalRect{ 100, 100, 1380, 880 };
+bool g_HasPendingMiniChange = false;
+bool g_PendingMiniEnable = false;
+bool g_PendingResetMiniSize = false;
+RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMaximized = false;
 constexpr int kMiniDefaultW = 340;
 constexpr int kMiniDefaultH = 460;
@@ -125,18 +128,39 @@ void SetWindowCornerRounding(HWND hwnd, bool rounded) {
     FreeLibrary(dwm);
 }
 
+void SyncSwapChainSizeFromClient(HWND hwnd) {
+    if (!hwnd) return;
+    RECT crc{};
+    if (GetClientRect(hwnd, &crc)) {
+        const UINT cw = static_cast<UINT>(crc.right - crc.left);
+        const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
+        if (cw > 0 && ch > 0) {
+            g_ResizeWidth = cw;
+            g_ResizeHeight = ch;
+        }
+    }
+}
+
 void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
     if (!hwnd || g_IsMiniMode == enableMini) return;
 
     if (enableMini) {
         g_SavedMaximized = (IsZoomed(hwnd) != FALSE);
         if (g_SavedMaximized) {
+            WINDOWPLACEMENT wp{};
+            wp.length = sizeof(wp);
+            if (GetWindowPlacement(hwnd, &wp)) {
+                g_SavedMainRect = wp.rcNormalPosition;
+            } else {
+                GetWindowRect(hwnd, &g_SavedMainRect);
+            }
             ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            GetWindowRect(hwnd, &g_SavedMainRect);
         }
-        GetWindowRect(hwnd, &g_SavedNormalRect);
 
-        const int cx = (g_SavedNormalRect.left + g_SavedNormalRect.right) / 2;
-        const int cy = (g_SavedNormalRect.top + g_SavedNormalRect.bottom) / 2;
+        const int cx = (g_SavedMainRect.left + g_SavedMainRect.right) / 2;
+        const int cy = (g_SavedMainRect.top + g_SavedMainRect.bottom) / 2;
 
         g_IsMiniMode = true;
         SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP | WS_MINIMIZEBOX | WS_VISIBLE);
@@ -149,23 +173,25 @@ void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
             kMiniDefaultW,
             kMiniDefaultH,
             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SyncSwapChainSizeFromClient(hwnd);
     } else {
         g_IsMiniMode = false;
         SetWindowLongW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowCornerRounding(hwnd, false);
-        const int w = g_SavedNormalRect.right - g_SavedNormalRect.left;
-        const int h = g_SavedNormalRect.bottom - g_SavedNormalRect.top;
+        const int w = g_SavedMainRect.right - g_SavedMainRect.left;
+        const int h = g_SavedMainRect.bottom - g_SavedMainRect.top;
         SetWindowPos(
             hwnd,
             HWND_TOP,
-            g_SavedNormalRect.left,
-            g_SavedNormalRect.top,
+            g_SavedMainRect.left,
+            g_SavedMainRect.top,
             w > 760 ? w : 1280,
             h > 480 ? h : 780,
             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         if (g_SavedMaximized) {
             ShowWindow(hwnd, SW_MAXIMIZE);
         }
+        SyncSwapChainSizeFromClient(hwnd);
     }
 }
 
@@ -177,12 +203,13 @@ void ResetMiniWindowSize(HWND hwnd) {
     const int cy = (rc.top + rc.bottom) / 2;
     SetWindowPos(
         hwnd,
-        nullptr,
+        HWND_TOP,
         cx - kMiniDefaultW / 2,
         cy - kMiniDefaultH / 2,
         kMiniDefaultW,
         kMiniDefaultH,
         SWP_NOZORDER | SWP_NOACTIVATE);
+    SyncSwapChainSizeFromClient(hwnd);
 }
 
 std::wstring ParseStartupAudioArg() {
@@ -359,8 +386,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     g_UI = &ui;
     ui.Init(hwnd);
     ui.SetWindowCallbacks(
-        [](bool enableMini) { ApplyMiniModeWindow(g_MainHwnd, enableMini); },
-        []() { ResetMiniWindowSize(g_MainHwnd); },
+        [](bool enableMini) {
+            g_HasPendingMiniChange = true;
+            g_PendingMiniEnable = enableMini;
+        },
+        []() {
+            g_PendingResetMiniSize = true;
+        },
         []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
 
@@ -384,6 +416,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             }
         }
         if (done) break;
+
+        // Apply mini-player Win32 style & size transitions cleanly BETWEEN frames (never mid-ImGui frame)
+        if (g_HasPendingMiniChange) {
+            g_HasPendingMiniChange = false;
+            ApplyMiniModeWindow(hwnd, g_PendingMiniEnable);
+        }
+        if (g_PendingResetMiniSize) {
+            g_PendingResetMiniSize = false;
+            ResetMiniWindowSize(hwnd);
+        }
 
         if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
             CleanupRenderTarget();
@@ -414,6 +456,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     g_UI = nullptr;
+    ui.Shutdown();
     artistPhotos.Shutdown();
     library.CancelScan();
     audio.Shutdown();

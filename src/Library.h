@@ -38,6 +38,17 @@ public:
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
     bool MarkTrackPlayed(const std::string& utf8FilePath, int64_t unixTimestampSec);
+    bool UpdateTrackMetadata(
+        const std::string& utf8FilePath,
+        const std::string& title,
+        const std::string& album,
+        const std::string& artist,
+        int year,
+        const std::string& genre,
+        const std::vector<unsigned char>* newCoverBytes,
+        bool replaceOrRemoveCover,
+        std::string* outNewCoverPath = nullptr,
+        std::string* outOldCoverPath = nullptr);
     bool ReorderTrackCustom(
         const std::string& draggedPath,
         const std::string& targetPath,

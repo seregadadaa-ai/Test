@@ -532,13 +532,46 @@ void ArtistPage::Render(
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleColor();
 
+    // Atmospheric blurred background of the currently selected album behind the entire left albums column
+    if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb) {
+        ID3D11ShaderResourceView* blurSrv = textures.GetBlurredTexture(albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath);
+        ImDrawList* bgDl = ImGui::GetWindowDrawList();
+        const ImVec2 lpMin = ImGui::GetWindowPos();
+        const ImVec2 lpMax(lpMin.x + leftW, lpMin.y + bodyH);
+        constexpr float kBgRound = 10.0f;
+
+        if (blurSrv && bodyH > 1.0f && leftW > 1.0f) {
+            const float boxAspect = leftW / bodyH;
+            ImVec2 uv0(0.0f, 0.0f);
+            ImVec2 uv1(1.0f, 1.0f);
+            if (boxAspect > 1.0f) {
+                const float padV = (1.0f - (1.0f / boxAspect)) * 0.5f;
+                uv0.y = padV;
+                uv1.y = 1.0f - padV;
+            } else {
+                const float padU = (1.0f - boxAspect) * 0.5f;
+                uv0.x = padU;
+                uv1.x = 1.0f - padU;
+            }
+            if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
+                bgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
+                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, IM_COL32_WHITE, kBgRound);
+                bgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+            } else {
+                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, IM_COL32_WHITE, kBgRound);
+            }
+            bgDl->AddRectFilled(lpMin, lpMax, IM_COL32(14, 19, 26, 185), kBgRound);
+            bgDl->AddRect(lpMin, lpMax, ToU32(ColBorder), kBgRound, 0, 1.0f);
+        }
+    }
+
     ImGui::SetCursorPos(ImVec2(2.0f, 0.0f));
     ImGui::PushFont(fSmall);
     ImGui::TextColored(ColTextMuted, "%s", albumsHeaderLabel_.c_str());
     ImGui::PopFont();
 
     ImGui::SetCursorPos(ImVec2(0.0f, 24.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::BeginChild("##ArtistAlbumsList", ImVec2(leftW, std::max(60.0f, bodyH - 24.0f)), ImGuiChildFlags_None);
     ImGui::PopStyleColor();
 
@@ -814,6 +847,12 @@ void ArtistPage::Render(
                 }
                 if (ImGui::MenuItem(u8"Трек в очередь") && callbacks.onEnqueueAll) {
                     callbacks.onEnqueueAll({ tr.filePath });
+                }
+                if (callbacks.onEditTags) {
+                    ImGui::Separator();
+                    if (ImGui::MenuItem(u8"Редактор тегов / Поставить обложку...")) {
+                        callbacks.onEditTags(tr.filePath);
+                    }
                 }
                 ImGui::EndPopup();
             }

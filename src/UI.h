@@ -2,6 +2,7 @@
 
 #include "ArtistPage.h"
 #include "Models.h"
+#include "TagEditor.h"
 
 #include <Windows.h>
 
@@ -22,8 +23,10 @@ struct ImFont;
 class MusicPlayerUI {
 public:
     MusicPlayerUI(AudioEngine& audio, Library& library, TextureCache& textures, ArtistPhotoService& artistPhotos);
+    ~MusicPlayerUI();
 
     void Init(HWND hwnd);
+    void Shutdown();
     void SetWindowCallbacks(
         std::function<void(bool enableMini)> onToggleMiniMode,
         std::function<void()> onResetMiniSize,
@@ -77,7 +80,7 @@ private:
     void RenderTrackTable(const char* tableId, const std::vector<size_t>& indices, bool showArtist, bool showAlbum, bool allowCustomReorder);
     void RenderTrackContextMenu(const TrackItem& track, const std::vector<size_t>& contextList, size_t trackIndex);
     void RenderCoverBox(const std::string& coverPath, float size, float rounding, const char* fallbackId);
-    void RenderCoverBoxFit(const std::string& coverPath, float w, float h, float rounding);
+    void RenderCoverBoxFit(const std::string& coverPath, float w, float h, float rounding, uint32_t roundFlags = 0);
     void RenderAlbumCardGrid(const char* id, const std::vector<AlbumItem>& albums, float cardWidth);
     void RenderArtistCardGrid(const char* id, const std::vector<ArtistSummaryItem>& artists, float cardWidth);
 
@@ -158,15 +161,17 @@ private:
     std::string activeArtistLower_;
     std::string activeArtistDisplayName_;
     ArtistPage artistPage_;
+    TagEditor tagEditor_;
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;
     bool pendingAlbumDetailScroll_ = false;
 
-    // Tab creation / rename modal
+    // Tab creation / rename modal ("Свой раздел по папке")
     bool openTabModalRequested_ = false;
     bool focusTabModalInput_ = false;
     bool tabModalIsRename_ = false;
     std::string tabModalTargetId_;
     std::string tabModalBuffer_;
+    std::string tabModalFolderBuffer_;
 
     std::string searchText_;
     std::string searchLower_;

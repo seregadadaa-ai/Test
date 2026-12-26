@@ -36,7 +36,7 @@ RECT g_SavedNormalRect{ 100, 100, 1380, 880 };
 bool g_SavedMaximized = false;
 constexpr int kMiniDefaultW = 340;
 constexpr int kMiniDefaultH = 460;
-constexpr int kMiniResizeBorder = 6;
+constexpr int kMiniResizeBorder = 5;
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -371,7 +371,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     constexpr float clearColorFull[4] = { 0.059f, 0.078f, 0.102f, 1.00f }; // #0F141A
-    constexpr float clearColorMini[4] = { 0.082f, 0.110f, 0.141f, 1.00f }; // #151C24
+    constexpr float clearColorMini[4] = { 0.075f, 0.102f, 0.133f, 1.00f }; // #131A22
 
     bool done = false;
     while (!done) {

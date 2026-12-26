@@ -25,6 +25,8 @@ struct ArtistPageCallbacks {
     std::function<void(const std::vector<std::string>& allArtistPaths)> onEnqueueAll;
     std::function<void(const std::string& filePath, bool newSkipped)> onToggleSkip;
     std::function<void(const std::string& filePath)> onOpenRating;
+    std::function<void(const std::string& filePath)> onAddTrackListenLater;
+    std::function<void(const SavedAlbumRef& albumRef)> onAddAlbumListenLater;
 };
 
 class ArtistPage {

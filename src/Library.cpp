@@ -577,6 +577,66 @@ void EnsureValidCustomOrder(std::vector<TrackItem>& tracks) {
 
 Library::Library() {
     EnsureDirectories();
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    EnsureDefaultTabsLocked();
+}
+
+void Library::EnsureDefaultTabsLocked() {
+    auto hasKind = [&](const char* kind) {
+        for (const auto& t : tabs_) {
+            if (t.kind == kind) return true;
+        }
+        return false;
+    };
+
+    if (tabs_.empty()) {
+        CustomTabItem tTracks;
+        tTracks.id = "builtin_tracks";
+        tTracks.title = u8"ТРЕКИ";
+        tTracks.kind = "tracks";
+        tTracks.isBuiltIn = true;
+        tabs_.push_back(std::move(tTracks));
+
+        CustomTabItem tLater;
+        tLater.id = "builtin_listen_later";
+        tLater.title = u8"СЛУШАТЬ ПОЗЖЕ";
+        tLater.kind = "listen_later";
+        tLater.isBuiltIn = true;
+        tabs_.push_back(std::move(tLater));
+
+        CustomTabItem tSettings;
+        tSettings.id = "builtin_settings";
+        tSettings.title = u8"НАСТРОЙКИ";
+        tSettings.kind = "settings";
+        tSettings.isBuiltIn = true;
+        tabs_.push_back(std::move(tSettings));
+        return;
+    }
+
+    if (!hasKind("tracks")) {
+        CustomTabItem tTracks;
+        tTracks.id = "builtin_tracks";
+        tTracks.title = u8"ТРЕКИ";
+        tTracks.kind = "tracks";
+        tTracks.isBuiltIn = true;
+        tabs_.insert(tabs_.begin(), std::move(tTracks));
+    }
+    if (!hasKind("listen_later")) {
+        CustomTabItem tLater;
+        tLater.id = "builtin_listen_later";
+        tLater.title = u8"СЛУШАТЬ ПОЗЖЕ";
+        tLater.kind = "listen_later";
+        tLater.isBuiltIn = true;
+        tabs_.push_back(std::move(tLater));
+    }
+    if (!hasKind("settings")) {
+        CustomTabItem tSettings;
+        tSettings.id = "builtin_settings";
+        tSettings.title = u8"НАСТРОЙКИ";
+        tSettings.kind = "settings";
+        tSettings.isBuiltIn = true;
+        tabs_.push_back(std::move(tSettings));
+    }
 }
 
 Library::~Library() {
@@ -648,9 +708,71 @@ void Library::LoadIndex() {
 
     EnsureValidCustomOrder(loaded);
 
+    std::vector<CustomTabItem> loadedTabs;
+    if (doc.contains("tabs") && doc["tabs"].is_array()) {
+        for (const auto& jt : doc["tabs"]) {
+            if (!jt.is_object()) continue;
+            CustomTabItem tab;
+            tab.id = jt.value("id", "");
+            tab.title = jt.value("title", "");
+            tab.kind = jt.value("kind", "custom");
+            tab.isBuiltIn = jt.value("isBuiltIn", false);
+            if (tab.id.empty() || tab.title.empty()) continue;
+
+            if (jt.contains("trackPaths") && jt["trackPaths"].is_array()) {
+                for (const auto& tp : jt["trackPaths"]) {
+                    if (tp.is_string()) tab.trackPaths.push_back(tp.get<std::string>());
+                }
+            }
+            if (jt.contains("albums") && jt["albums"].is_array()) {
+                for (const auto& ja : jt["albums"]) {
+                    if (!ja.is_object()) continue;
+                    SavedAlbumRef ref;
+                    ref.titleLower = ja.value("titleLower", "");
+                    ref.artistLower = ja.value("artistLower", "");
+                    ref.title = ja.value("title", "");
+                    ref.artist = ja.value("artist", "");
+                    if (!ref.titleLower.empty()) {
+                        tab.albums.push_back(std::move(ref));
+                    }
+                }
+            }
+            loadedTabs.push_back(std::move(tab));
+        }
+    }
+
+    std::vector<std::string> loadedLaterTracks;
+    if (doc.contains("listenLaterTracks") && doc["listenLaterTracks"].is_array()) {
+        for (const auto& tp : doc["listenLaterTracks"]) {
+            if (tp.is_string()) {
+                const std::string s = tp.get<std::string>();
+                if (!s.empty()) loadedLaterTracks.push_back(s);
+            }
+        }
+    }
+
+    std::vector<SavedAlbumRef> loadedLaterAlbums;
+    if (doc.contains("listenLaterAlbums") && doc["listenLaterAlbums"].is_array()) {
+        for (const auto& ja : doc["listenLaterAlbums"]) {
+            if (!ja.is_object()) continue;
+            SavedAlbumRef ref;
+            ref.titleLower = ja.value("titleLower", "");
+            ref.artistLower = ja.value("artistLower", "");
+            ref.title = ja.value("title", "");
+            ref.artist = ja.value("artist", "");
+            if (!ref.titleLower.empty()) {
+                loadedLaterAlbums.push_back(std::move(ref));
+            }
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         tracks_ = std::move(loaded);
+        tabs_ = std::move(loadedTabs);
+        EnsureDefaultTabsLocked();
+        listenLaterTracks_ = std::move(loadedLaterTracks);
+        listenLaterAlbums_ = std::move(loadedLaterAlbums);
     }
     version_.fetch_add(1);
 }
@@ -685,9 +807,53 @@ void Library::SaveIndex() {
         });
     }
 
+    std::vector<CustomTabItem> tabsCopy;
+    std::vector<std::string> laterTracksCopy;
+    std::vector<SavedAlbumRef> laterAlbumsCopy;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        tabsCopy = tabs_;
+        laterTracksCopy = listenLaterTracks_;
+        laterAlbumsCopy = listenLaterAlbums_;
+    }
+
+    nlohmann::json tabsJson = nlohmann::json::array();
+    for (const auto& tab : tabsCopy) {
+        nlohmann::json albArr = nlohmann::json::array();
+        for (const auto& a : tab.albums) {
+            albArr.push_back({
+                { "titleLower", a.titleLower },
+                { "artistLower", a.artistLower },
+                { "title", a.title },
+                { "artist", a.artist }
+            });
+        }
+        tabsJson.push_back({
+            { "id", tab.id },
+            { "title", tab.title },
+            { "kind", tab.kind },
+            { "isBuiltIn", tab.isBuiltIn },
+            { "trackPaths", tab.trackPaths },
+            { "albums", std::move(albArr) }
+        });
+    }
+
+    nlohmann::json laterAlbJson = nlohmann::json::array();
+    for (const auto& a : laterAlbumsCopy) {
+        laterAlbJson.push_back({
+            { "titleLower", a.titleLower },
+            { "artistLower", a.artistLower },
+            { "title", a.title },
+            { "artist", a.artist }
+        });
+    }
+
     nlohmann::json root = {
-        { "version", 2 },
-        { "tracks", std::move(arr) }
+        { "version", 3 },
+        { "tracks", std::move(arr) },
+        { "tabs", std::move(tabsJson) },
+        { "listenLaterTracks", std::move(laterTracksCopy) },
+        { "listenLaterAlbums", std::move(laterAlbJson) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -1016,7 +1182,7 @@ std::string Library::SaveCoverBytes(const unsigned char* data, size_t size) {
         return outUtf8;
     }
 
-    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 200)) {
+    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 256)) {
         return outUtf8;
     }
     return {};
@@ -1358,4 +1524,208 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
     });
 
     return result;
+}
+
+void Library::GetTabsSnapshot(std::vector<CustomTabItem>& out) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    out = tabs_;
+}
+
+void Library::SetTabs(std::vector<CustomTabItem> tabs) {
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        tabs_ = std::move(tabs);
+        EnsureDefaultTabsLocked();
+    }
+    version_.fetch_add(1);
+    SaveIndex();
+}
+
+void Library::AddTrackToCustomTab(const std::string& tabId, const std::string& utf8FilePath) {
+    if (tabId.empty() || utf8FilePath.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& tab : tabs_) {
+            if (tab.id != tabId) continue;
+            if (std::find(tab.trackPaths.begin(), tab.trackPaths.end(), utf8FilePath) == tab.trackPaths.end()) {
+                tab.trackPaths.push_back(utf8FilePath);
+                changed = true;
+            }
+            break;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::RemoveTrackFromCustomTab(const std::string& tabId, const std::string& utf8FilePath) {
+    if (tabId.empty() || utf8FilePath.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& tab : tabs_) {
+            if (tab.id != tabId) continue;
+            const auto before = tab.trackPaths.size();
+            tab.trackPaths.erase(std::remove(tab.trackPaths.begin(), tab.trackPaths.end(), utf8FilePath), tab.trackPaths.end());
+            changed = (tab.trackPaths.size() != before);
+            break;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::AddAlbumToCustomTab(const std::string& tabId, const SavedAlbumRef& albumRef) {
+    if (tabId.empty() || albumRef.titleLower.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& tab : tabs_) {
+            if (tab.id != tabId) continue;
+            const bool exists = std::any_of(tab.albums.begin(), tab.albums.end(), [&](const SavedAlbumRef& a) {
+                return a.titleLower == albumRef.titleLower && a.artistLower == albumRef.artistLower;
+            });
+            if (!exists) {
+                tab.albums.push_back(albumRef);
+                changed = true;
+            }
+            break;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::RemoveAlbumFromCustomTab(const std::string& tabId, const std::string& titleLower, const std::string& artistLower) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& tab : tabs_) {
+            if (tab.id != tabId) continue;
+            const auto before = tab.albums.size();
+            tab.albums.erase(std::remove_if(tab.albums.begin(), tab.albums.end(), [&](const SavedAlbumRef& a) {
+                return a.titleLower == titleLower && a.artistLower == artistLower;
+            }), tab.albums.end());
+            changed = (tab.albums.size() != before);
+            break;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::ClearCustomTab(const std::string& tabId) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& tab : tabs_) {
+            if (tab.id != tabId) continue;
+            if (!tab.trackPaths.empty() || !tab.albums.empty()) {
+                tab.trackPaths.clear();
+                tab.albums.clear();
+                changed = true;
+            }
+            break;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::GetListenLaterSnapshot(std::vector<std::string>& outTracks, std::vector<SavedAlbumRef>& outAlbums) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    outTracks = listenLaterTracks_;
+    outAlbums = listenLaterAlbums_;
+}
+
+void Library::AddTrackToListenLater(const std::string& utf8FilePath) {
+    if (utf8FilePath.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (std::find(listenLaterTracks_.begin(), listenLaterTracks_.end(), utf8FilePath) == listenLaterTracks_.end()) {
+            listenLaterTracks_.push_back(utf8FilePath);
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::RemoveTrackFromListenLater(const std::string& utf8FilePath) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        const auto before = listenLaterTracks_.size();
+        listenLaterTracks_.erase(std::remove(listenLaterTracks_.begin(), listenLaterTracks_.end(), utf8FilePath), listenLaterTracks_.end());
+        changed = (listenLaterTracks_.size() != before);
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::AddAlbumToListenLater(const SavedAlbumRef& albumRef) {
+    if (albumRef.titleLower.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        const bool exists = std::any_of(listenLaterAlbums_.begin(), listenLaterAlbums_.end(), [&](const SavedAlbumRef& a) {
+            return a.titleLower == albumRef.titleLower && a.artistLower == albumRef.artistLower;
+        });
+        if (!exists) {
+            listenLaterAlbums_.push_back(albumRef);
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::RemoveAlbumFromListenLater(const std::string& titleLower, const std::string& artistLower) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        const auto before = listenLaterAlbums_.size();
+        listenLaterAlbums_.erase(std::remove_if(listenLaterAlbums_.begin(), listenLaterAlbums_.end(), [&](const SavedAlbumRef& a) {
+            return a.titleLower == titleLower && a.artistLower == artistLower;
+        }), listenLaterAlbums_.end());
+        changed = (listenLaterAlbums_.size() != before);
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::ClearListenLater() {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (!listenLaterTracks_.empty() || !listenLaterAlbums_.empty()) {
+            listenLaterTracks_.clear();
+            listenLaterAlbums_.clear();
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
 }

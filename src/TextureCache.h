@@ -31,6 +31,8 @@ public:
     // Uploads up to maxPerFrame decoded RGBA textures to DX11. Call once per frame on render thread.
     void PumpUploads(int maxPerFrame = 6);
 
+    ID3D11SamplerState* GetLinearSampler() const { return linearSampler_; }
+
     void Clear();
 
     // Decodes an image from memory, downsamples proportionally to <= maxDim, and saves as JPEG (Unicode path).
@@ -38,7 +40,7 @@ public:
         const unsigned char* data,
         size_t size,
         const std::wstring& outPath,
-        int maxDim = 200);
+        int maxDim = 256);
 
 private:
     struct DecodedImage {
@@ -53,6 +55,7 @@ private:
     ID3D11ShaderResourceView* CreateSrvFromRgba(const unsigned char* rgba, int width, int height);
 
     ID3D11Device* device_ = nullptr;
+    ID3D11SamplerState* linearSampler_ = nullptr;
 
     // Render-thread owned GPU resources
     std::unordered_map<std::string, ID3D11ShaderResourceView*> srvs_;

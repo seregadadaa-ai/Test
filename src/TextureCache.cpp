@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr int kMaxCoverUploadDim = 200;
+constexpr int kMaxCoverUploadDim = 256;
 constexpr int kMaxSourceDim = 8192;
 constexpr size_t kMaxCoverFileBytes = 25 * 1024 * 1024;
 
@@ -114,6 +114,18 @@ void TextureCache::Init(ID3D11Device* device) {
     device_ = device;
     if (!device_) return;
 
+    D3D11_SAMPLER_DESC sampDesc{};
+    sampDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.MipLODBias = 0.0f;
+    sampDesc.MaxAnisotropy = 1;
+    sampDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sampDesc.MinLOD = 0.0f;
+    sampDesc.MaxLOD = D3D11_FLOAT32_MAX;
+    device_->CreateSamplerState(&sampDesc, &linearSampler_);
+
     stop_.store(false);
     workers_.reserve(2);
     for (int i = 0; i < 2; ++i) {
@@ -139,6 +151,10 @@ void TextureCache::Shutdown() {
     }
 
     Clear();
+    if (linearSampler_) {
+        linearSampler_->Release();
+        linearSampler_ = nullptr;
+    }
     device_ = nullptr;
 }
 
@@ -260,30 +276,40 @@ ID3D11ShaderResourceView* TextureCache::CreateSrvFromRgba(const unsigned char* r
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(width);
     desc.Height = static_cast<UINT>(height);
-    desc.MipLevels = 1;
+    desc.MipLevels = 0; // Full mipmap chain for razor-sharp mini-covers under D3D11_FILTER_MIN_MAG_MIP_LINEAR
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_IMMUTABLE;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-    D3D11_SUBRESOURCE_DATA initData{};
-    initData.pSysMem = rgba;
-    initData.SysMemPitch = static_cast<UINT>(width * 4);
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
     ID3D11Texture2D* tex = nullptr;
-    if (FAILED(device_->CreateTexture2D(&desc, &initData, &tex)) || !tex) {
+    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &tex)) || !tex) {
         return nullptr;
     }
+
+    ID3D11DeviceContext* ctx = nullptr;
+    device_->GetImmediateContext(&ctx);
+    if (!ctx) {
+        tex->Release();
+        return nullptr;
+    }
+
+    ctx->UpdateSubresource(tex, 0, nullptr, rgba, static_cast<UINT>(width * 4), 0);
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
     srvDesc.Format = desc.Format;
     srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Texture2D.MipLevels = 1;
+    srvDesc.Texture2D.MipLevels = static_cast<UINT>(-1);
     srvDesc.Texture2D.MostDetailedMip = 0;
 
     ID3D11ShaderResourceView* srv = nullptr;
     const HRESULT hr = device_->CreateShaderResourceView(tex, &srvDesc, &srv);
+    if (SUCCEEDED(hr) && srv) {
+        ctx->GenerateMips(srv);
+    }
+    ctx->Release();
     tex->Release();
     if (FAILED(hr)) {
         return nullptr;

@@ -321,6 +321,22 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
     isOpen_ = true;
 }
 
+void ApplyLinearSamplerCallback(const ImDrawList*, const ImDrawCmd* cmd) {
+    auto* sampler = static_cast<ID3D11SamplerState*>(cmd->UserCallbackData);
+    if (!sampler) return;
+    ID3D11Device* dev = nullptr;
+    sampler->GetDevice(&dev);
+    if (dev) {
+        ID3D11DeviceContext* ctx = nullptr;
+        dev->GetImmediateContext(&ctx);
+        if (ctx) {
+            ctx->PSSetSamplers(0, 1, &sampler);
+            ctx->Release();
+        }
+        dev->Release();
+    }
+}
+
 void ArtistPage::DrawCover(
     TextureCache& textures,
     const std::string& coverPath,
@@ -335,7 +351,13 @@ void ArtistPage::DrawCover(
     ID3D11ShaderResourceView* srv = textures.GetOrRequest(coverPath);
 
     if (srv) {
-        dl->AddImageRounded(ToImTex(srv), pMin, pMax, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint, rounding);
+        if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
+            dl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
+            dl->AddImageRounded(ToImTex(srv), pMin, pMax, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint, rounding);
+            dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+        } else {
+            dl->AddImageRounded(ToImTex(srv), pMin, pMax, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint, rounding);
+        }
     } else {
         const int alpha = static_cast<int>((tint >> 24) & 0xFF);
         const ImU32 bgCol = IM_COL32(22, 30, 40, alpha);
@@ -485,9 +507,9 @@ void ArtistPage::Render(
     const float bodyH = std::max(140.0f, totalH - bodyY - 12.0f);
     const float colGap = 14.0f;
 
-    const float leftW = std::clamp(innerW * 0.24f, 200.0f, 248.0f);
-    const float rightW = std::clamp(innerW * 0.27f, 230.0f, 290.0f);
-    const float centerW = std::max(240.0f, innerW - leftW - rightW - colGap * 2.0f);
+    const float leftW = std::clamp(innerW * 0.255f, 236.0f, 300.0f);
+    const float rightW = std::clamp(innerW * 0.27f, 260.0f, 316.0f);
+    const float centerW = std::max(260.0f, innerW - leftW - rightW - colGap * 2.0f);
 
     const int nAlb = static_cast<int>(albums_.size());
     if (nAlb > 0) {
@@ -525,7 +547,7 @@ void ArtistPage::Render(
         albumCardHoverAnim_.assign(albums_.size(), 0.0f);
     }
 
-    const float cardH = 54.0f;
+    const float cardH = 60.0f;
     const float cardGap = 6.0f;
     for (int i = 0; i < nAlb; ++i) {
         const auto& grp = albums_[static_cast<size_t>(i)];
@@ -549,6 +571,21 @@ void ArtistPage::Render(
             ImGui::EndDragDropSource();
         }
 
+        if (ImGui::BeginPopupContextItem("##ArtistAlbumCtx")) {
+            if (ImGui::MenuItem(u8"Добавить альбом в „Слушать позже“") && callbacks.onAddAlbumListenLater) {
+                SavedAlbumRef ref;
+                ref.titleLower = grp.titleLower;
+                ref.artistLower = artistLower_;
+                ref.title = grp.title;
+                ref.artist = artistName_;
+                callbacks.onAddAlbumListenLater(ref);
+            }
+            if (ImGui::MenuItem(u8"Добавить альбом в очередь") && callbacks.onEnqueueAll) {
+                callbacks.onEnqueueAll(grp.trackPaths);
+            }
+            ImGui::EndPopup();
+        }
+
         float& anim = albumCardHoverAnim_[static_cast<size_t>(i)];
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
@@ -562,10 +599,10 @@ void ArtistPage::Render(
         ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), 8.0f);
         ldl->AddRect(cMin, cMax, ToU32(brdCol), 8.0f, 0, isSelected ? 1.6f : 1.0f);
 
-        DrawCover(textures, grp.coverPath, cMin.x + 8.0f, cMin.y + 7.0f, 40.0f, 5.0f, IM_COL32_WHITE, 0, 0.0f);
-        AddClippedText(ldl, fBold, 14.0f, ImVec2(cMin.x + 58.0f, cMin.y + 10.0f), cW - 66.0f,
+        DrawCover(textures, grp.coverPath, cMin.x + 8.0f, cMin.y + 8.0f, 44.0f, 6.0f, IM_COL32_WHITE, 0, 0.0f);
+        AddClippedText(ldl, fBold, 15.5f, ImVec2(cMin.x + 60.0f, cMin.y + 10.0f), std::max(40.0f, cW - 68.0f),
             ToU32(ColTextPrimary), grp.title.c_str());
-        AddClippedText(ldl, fSmall, 12.5f, ImVec2(cMin.x + 58.0f, cMin.y + 29.0f), cW - 66.0f,
+        AddClippedText(ldl, fSmall, 13.0f, ImVec2(cMin.x + 60.0f, cMin.y + 33.0f), std::max(40.0f, cW - 68.0f),
             ToU32(ColTextMuted), grp.countLabel.c_str());
 
         ImGui::Dummy(ImVec2(0.0f, cardGap - 2.0f));
@@ -722,7 +759,7 @@ void ArtistPage::Render(
             rememberedTrackIdx = memIt->second;
         }
 
-        constexpr float kRowH = 38.0f;
+        constexpr float kRowH = 42.0f;
 
         for (int row = 0; row < static_cast<int>(currentAlb.tracks.size()); ++row) {
             const TrackItem& tr = currentAlb.tracks[static_cast<size_t>(row)];
@@ -734,13 +771,13 @@ void ArtistPage::Render(
             ImGui::PushID(row);
             const ImVec2 rMin = ImGui::GetCursorScreenPos();
             const float rW = std::max(120.0f, ImGui::GetContentRegionAvail().x - 4.0f);
-            const float rH = 36.0f;
+            const float rH = 40.0f;
 
-            const float starW = (rating > 0) ? 38.0f : 26.0f;
-            const float starH = 22.0f;
-            const float durW = 46.0f;
-            const float skipW = 46.0f;
-            const float skipH = 22.0f;
+            const float starW = (rating > 0) ? 40.0f : 28.0f;
+            const float starH = 24.0f;
+            const float durW = 50.0f;
+            const float skipW = 48.0f;
+            const float skipH = 24.0f;
             const float starX = rMin.x + rW - starW - 6.0f;
             const float starY = rMin.y + (rH - starH) * 0.5f;
             const float durRightX = starX - 8.0f;
@@ -763,6 +800,24 @@ void ArtistPage::Render(
                 ImGui::EndDragDropSource();
             }
 
+            if (ImGui::BeginPopupContextItem("##ArtistTrackCtx")) {
+                if (ImGui::MenuItem(u8"Добавить трек в „Слушать позже“") && callbacks.onAddTrackListenLater) {
+                    callbacks.onAddTrackListenLater(tr.filePath);
+                }
+                if (ImGui::MenuItem(u8"Добавить альбом в „Слушать позже“") && callbacks.onAddAlbumListenLater) {
+                    SavedAlbumRef ref;
+                    ref.titleLower = currentAlb.titleLower;
+                    ref.artistLower = artistLower_;
+                    ref.title = currentAlb.title;
+                    ref.artist = artistName_;
+                    callbacks.onAddAlbumListenLater(ref);
+                }
+                if (ImGui::MenuItem(u8"Трек в очередь") && callbacks.onEnqueueAll) {
+                    callbacks.onEnqueueAll({ tr.filePath });
+                }
+                ImGui::EndPopup();
+            }
+
             float& hAnim = trackRowHoverAnim_[static_cast<size_t>(row)];
             hAnim += ((rowHover ? 1.0f : 0.0f) - hAnim) * hoverSpeed;
 
@@ -780,12 +835,12 @@ void ArtistPage::Render(
 
             char numBuf[16];
             std::snprintf(numBuf, sizeof(numBuf), "%d", row + 1);
-            AddClippedText(tdl, fSmall, 13.0f, ImVec2(rMin.x + 10.0f, rMin.y + 11.0f), 26.0f,
+            AddClippedText(tdl, fSmall, 14.0f, ImVec2(rMin.x + 10.0f, rMin.y + 12.0f), 28.0f,
                 ToU32(isPlaying ? ColAccentHover : ColTextMuted), numBuf);
 
             const ImVec4 titleCol = isPlaying ? ColAccentHover : (isSkipped ? ColTextMuted : ColTextPrimary);
-            AddClippedText(tdl, isPlaying ? fBold : fBody, 14.5f, ImVec2(rMin.x + 38.0f, rMin.y + 10.0f),
-                std::max(40.0f, rowPlayW - 44.0f), ToU32(titleCol), tr.title.c_str());
+            AddClippedText(tdl, isPlaying ? fBold : fBody, 15.5f, ImVec2(rMin.x + 40.0f, rMin.y + 11.0f),
+                std::max(40.0f, rowPlayW - 46.0f), ToU32(titleCol), tr.title.c_str());
 
             // Smart Skip button (#1E2631 off / #DC2626 on)
             ImGui::SetCursorScreenPos(ImVec2(skipX, skipY));
@@ -808,8 +863,8 @@ void ArtistPage::Render(
             ImGui::PopStyleColor(5);
 
             // Duration
-            const float dTextW = fSmall->CalcTextSizeA(13.0f, 100.0f, 0.0f, tr.durationText.c_str()).x;
-            AddClippedText(tdl, fSmall, 13.0f, ImVec2(durRightX - dTextW, rMin.y + 11.0f),
+            const float dTextW = fSmall->CalcTextSizeA(14.0f, 100.0f, 0.0f, tr.durationText.c_str()).x;
+            AddClippedText(tdl, fSmall, 14.0f, ImVec2(durRightX - dTextW, rMin.y + 12.0f),
                 durW, ToU32(ColTextSecond), tr.durationText.c_str());
 
             // Star rating button
@@ -864,41 +919,47 @@ void ArtistPage::Render(
     ImGui::PopFont();
 
     const float mGap = 8.0f;
-    const float mH = 66.0f;
+    const float mH = 74.0f;
     const float mY = rwPos.y + 24.0f;
-    const float statW = std::clamp((rightW - mGap * 2.0f) * 0.25f, 58.0f, 76.0f);
-    const float genreW = std::max(84.0f, rightW - statW * 2.0f - mGap * 2.0f);
+    const float statW = std::floor(std::clamp((rightW - mGap * 2.0f) * 0.25f, 60.0f, 78.0f));
+    const float genreW = std::max(80.0f, std::floor(rightW - statW * 2.0f - mGap * 2.0f));
 
     auto drawMetricCard = [&](float mx, float cardW, const char* value, const char* label) {
         rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBgCard), 8.0f);
         rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
 
         const ImVec2 vSz = fBold->CalcTextSizeA(15.5f, cardW - 6.0f, 0.0f, value);
-        rdl->AddText(fBold, 15.5f, ImVec2(mx + (cardW - vSz.x) * 0.5f, mY + 14.0f), ToU32(ColTextPrimary), value);
+        rdl->AddText(fBold, 15.5f, ImVec2(mx + (cardW - vSz.x) * 0.5f, mY + 18.0f), ToU32(ColTextPrimary), value);
 
         const ImVec2 lSz = fSmall->CalcTextSizeA(10.5f, cardW - 4.0f, 0.0f, label);
-        rdl->AddText(fSmall, 10.5f, ImVec2(mx + (cardW - lSz.x) * 0.5f, mY + 39.0f), ToU32(ColTextMuted), label);
+        rdl->AddText(fSmall, 10.5f, ImVec2(mx + (cardW - lSz.x) * 0.5f, mY + 44.0f), ToU32(ColTextMuted), label);
     };
 
     drawMetricCard(rwPos.x, statW, trackCountText_.c_str(), u8"ТРЕКОВ");
     drawMetricCard(rwPos.x + statW + mGap, statW, totalDurationText_.c_str(), u8"ДЛИТ.");
 
-    // ЖАНРЫ raised into the same top row alongside ТРЕКОВ and ДЛИТ.
+    // ЖАНРЫ card strictly locked to rightW boundary with clean wrapped multi-line clipping
     const float gx = rwPos.x + (statW + mGap) * 2.0f;
-    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gx + genreW, mY + mH), ToU32(ColBgCard), 8.0f);
-    rdl->AddRect(ImVec2(gx, mY), ImVec2(gx + genreW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
-    AddClippedText(rdl, fSmall, 10.5f, ImVec2(gx + 10.0f, mY + 10.0f), genreW - 18.0f, ToU32(ColTextMuted), u8"ЖАНРЫ");
+    const float gRight = std::min(rwPos.x + rightW, gx + genreW);
+    const float clampedGenreW = std::max(40.0f, gRight - gx);
+    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gRight, mY + mH), ToU32(ColBgCard), 8.0f);
+    rdl->AddRect(ImVec2(gx, mY), ImVec2(gRight, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+    AddClippedText(rdl, fSmall, 10.5f, ImVec2(gx + 10.0f, mY + 10.0f), std::max(20.0f, clampedGenreW - 20.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
 
-    const ImVec4 gClip(gx + 10.0f, mY + 26.0f, gx + genreW - 10.0f, mY + mH - 6.0f);
-    rdl->AddText(fSmall, 12.5f, ImVec2(gx + 10.0f, mY + 27.0f), ToU32(ColTextPrimary), genresText_.c_str(), nullptr, std::max(40.0f, genreW - 20.0f), &gClip);
+    const ImVec2 gClipMin(gx + 10.0f, mY + 26.0f);
+    const ImVec2 gClipMax(gRight - 10.0f, mY + mH - 8.0f);
+    const float wrapW = std::max(24.0f, gClipMax.x - gClipMin.x);
+    rdl->PushClipRect(gClipMin, gClipMax, true);
+    rdl->AddText(fSmall, 12.5f, gClipMin, ToU32(ColTextPrimary), genresText_.c_str(), nullptr, wrapW);
+    rdl->PopClipRect();
 
     ImGui::SetCursorPos(ImVec2((statW + mGap) * 2.0f, 24.0f));
-    ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(genreW, mH));
+    ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(clampedGenreW, mH));
     if (ImGui::IsItemHovered() && !genresText_.empty()) {
         ImGui::SetTooltip("%s", genresText_.c_str());
     }
 
-    float cursorY = 108.0f;
+    float cursorY = 114.0f;
     ImGui::SetCursorPos(ImVec2(2.0f, cursorY));
     ImGui::PushFont(fSmall);
     ImGui::TextColored(ColTextMuted, u8"ТОП ТРЕКИ ИСПОЛНИТЕЛЯ");
@@ -923,7 +984,7 @@ void ArtistPage::Render(
         ImGui::PushID(1000 + i);
         const ImVec2 pMin = ImGui::GetCursorScreenPos();
         const float pW = std::max(100.0f, ImGui::GetContentRegionAvail().x);
-        const float pH = 30.0f;
+        const float pH = 34.0f;
 
         ImGui::InvisibleButton("##TopTrackRow", ImVec2(pW, pH));
         const bool hovered = ImGui::IsItemHovered();
@@ -937,6 +998,20 @@ void ArtistPage::Render(
             ImGui::Text("%s — %s", tr.artist.c_str(), tr.title.c_str());
             ImGui::EndDragDropSource();
         }
+        if (ImGui::BeginPopupContextItem("##ArtistTopTrackCtx")) {
+            if (ImGui::MenuItem(u8"Добавить трек в „Слушать позже“") && callbacks.onAddTrackListenLater) {
+                callbacks.onAddTrackListenLater(tr.filePath);
+            }
+            if (ImGui::MenuItem(u8"Добавить альбом в „Слушать позже“") && callbacks.onAddAlbumListenLater) {
+                SavedAlbumRef ref;
+                ref.titleLower = tr.albumLower;
+                ref.artistLower = tr.artistLower;
+                ref.title = tr.album;
+                ref.artist = tr.artist;
+                callbacks.onAddAlbumListenLater(ref);
+            }
+            ImGui::EndPopup();
+        }
 
         const ImVec2 pMax(pMin.x + pW, pMin.y + pH);
         if (isPlaying) {
@@ -947,17 +1022,17 @@ void ArtistPage::Render(
 
         char idxBuf[12];
         std::snprintf(idxBuf, sizeof(idxBuf), "%d", i + 1);
-        AddClippedText(topDl, fSmall, 12.5f, ImVec2(pMin.x + 8.0f, pMin.y + 8.0f), 18.0f,
+        AddClippedText(topDl, fSmall, 13.0f, ImVec2(pMin.x + 8.0f, pMin.y + 9.0f), 20.0f,
             ToU32(isPlaying ? ColAccentHover : ColTextMuted), idxBuf);
 
         ImGui::PushFont(fSmall);
         const float dW = ImGui::CalcTextSize(tr.durationText.c_str()).x;
         ImGui::PopFont();
 
-        AddClippedText(topDl, isPlaying ? fBold : fSmall, 13.5f, ImVec2(pMin.x + 28.0f, pMin.y + 8.0f),
+        AddClippedText(topDl, isPlaying ? fBold : fSmall, 14.5f, ImVec2(pMin.x + 28.0f, pMin.y + 9.0f),
             std::max(30.0f, pW - 42.0f - dW), ToU32(isPlaying ? ColAccentHover : ColTextPrimary), tr.title.c_str());
 
-        AddClippedText(topDl, fSmall, 12.5f, ImVec2(pMin.x + pW - dW - 8.0f, pMin.y + 8.0f),
+        AddClippedText(topDl, fSmall, 13.0f, ImVec2(pMin.x + pW - dW - 8.0f, pMin.y + 9.0f),
             dW + 4.0f, ToU32(ColTextSecond), tr.durationText.c_str());
 
         ImGui::PopID();

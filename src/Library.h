@@ -47,8 +47,26 @@ public:
     static std::vector<AlbumItem> BuildAlbums(const std::vector<TrackItem>& tracks);
     static std::vector<ArtistSummaryItem> BuildArtists(const std::vector<TrackItem>& tracks);
 
+    // Custom tabs & navigation order (persisted in library.json)
+    void GetTabsSnapshot(std::vector<CustomTabItem>& out) const;
+    void SetTabs(std::vector<CustomTabItem> tabs);
+    void AddTrackToCustomTab(const std::string& tabId, const std::string& utf8FilePath);
+    void RemoveTrackFromCustomTab(const std::string& tabId, const std::string& utf8FilePath);
+    void AddAlbumToCustomTab(const std::string& tabId, const SavedAlbumRef& albumRef);
+    void RemoveAlbumFromCustomTab(const std::string& tabId, const std::string& titleLower, const std::string& artistLower);
+    void ClearCustomTab(const std::string& tabId);
+
+    // Isolated "Слушать позже" list (persisted in library.json)
+    void GetListenLaterSnapshot(std::vector<std::string>& outTracks, std::vector<SavedAlbumRef>& outAlbums) const;
+    void AddTrackToListenLater(const std::string& utf8FilePath);
+    void RemoveTrackFromListenLater(const std::string& utf8FilePath);
+    void AddAlbumToListenLater(const SavedAlbumRef& albumRef);
+    void RemoveAlbumFromListenLater(const std::string& titleLower, const std::string& artistLower);
+    void ClearListenLater();
+
 private:
     void EnsureDirectories();
+    void EnsureDefaultTabsLocked();
     void ScanWorker(std::wstring folderWide);
     std::string SaveCoverBytes(const unsigned char* data, size_t size);
     std::string FindFolderCover(const std::wstring& dirPath);
@@ -61,6 +79,9 @@ private:
 
     mutable std::mutex dataMutex_;
     std::vector<TrackItem> tracks_;
+    std::vector<CustomTabItem> tabs_;
+    std::vector<std::string> listenLaterTracks_;
+    std::vector<SavedAlbumRef> listenLaterAlbums_;
 
     mutable std::mutex statusMutex_;
     std::string statusText_;

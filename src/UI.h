@@ -55,16 +55,22 @@ private:
     void RebuildLookupMap();
 
     void RenderTopBar(float width);
+    void RenderTier2SearchBar(float width);
+    void RenderTier3ControlBar(float width);
     void RenderViewModeCombo(float width);
     void RenderQueueSidebar(float width, float height);
     void RenderBottomBar(float width, float height);
     void RenderMiniPlayer(float width, float height);
     void RenderRepeatCountModal();
     void RenderRatingPopup();
+    void RenderTabNameModal();
 
     void RenderTracksTab();
     void RenderArtistsTab();
     void RenderAlbumsTab();
+    void RenderListenLaterTab();
+    void RenderSettingsTab();
+    void RenderCustomTab();
     void RenderAlbumDetailTab();
     void RenderArtistDetailTab();
 
@@ -79,6 +85,7 @@ private:
     void NavigateToAlbum(const std::string& albumTitle, const std::string& artistName);
     void NavigateToArtist(const std::string& artistName);
     void NavigateBack();
+    const CustomTabItem* FindActiveCustomTab() const;
 
     bool StartPlaybackFile(const std::string& filePath, PlaySource source, int queueIdx = -1);
     void PlayTrackByIndex(size_t allTracksIdx, const std::vector<size_t>* newContext = nullptr);
@@ -125,6 +132,9 @@ private:
     std::vector<TrackItem> allTracks_;
     std::vector<AlbumItem> allAlbums_;
     std::vector<ArtistSummaryItem> allArtists_;
+    std::vector<CustomTabItem> tabs_;
+    std::vector<std::string> listenLaterTracks_;
+    std::vector<SavedAlbumRef> listenLaterAlbums_;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
     // Filtered & sorted view indices
@@ -139,6 +149,7 @@ private:
 
     // UI state
     ActiveTab activeTab_ = ActiveTab::Tracks;
+    std::string activeCustomTabId_;
     std::vector<NavEntry> backStack_;
     std::string activeAlbumTitleLower_;
     std::string activeAlbumArtistLower_;
@@ -150,8 +161,16 @@ private:
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;
     bool pendingAlbumDetailScroll_ = false;
 
+    // Tab creation / rename modal
+    bool openTabModalRequested_ = false;
+    bool focusTabModalInput_ = false;
+    bool tabModalIsRename_ = false;
+    std::string tabModalTargetId_;
+    std::string tabModalBuffer_;
+
     std::string searchText_;
     std::string searchLower_;
+    SearchField searchField_ = SearchField::All;
     bool focusSearchRequested_ = false;
 
     SortMode sortMode_ = SortMode::TitleAsc;

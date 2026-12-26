@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 struct TrackItem {
     std::string filePath;
@@ -61,15 +62,41 @@ struct QueueItem {
     int remainingRepeats = 1;
 };
 
+struct SavedAlbumRef {
+    std::string titleLower;
+    std::string artistLower;
+    std::string title;
+    std::string artist;
+};
+
+struct CustomTabItem {
+    std::string id;
+    std::string title;
+    std::string kind = "custom"; // "tracks", "listen_later", "settings", "custom"
+    bool isBuiltIn = false;
+    std::vector<std::string> trackPaths;
+    std::vector<SavedAlbumRef> albums;
+};
+
 enum class PlaySource {
     MainList,
     Queue
+};
+
+enum class SearchField {
+    All,
+    Title,
+    Artist,
+    Album
 };
 
 enum class ActiveTab {
     Tracks,
     Artists,
     Albums,
+    ListenLater,
+    Settings,
+    CustomTab,
     AlbumDetail,
     ArtistDetail
 };

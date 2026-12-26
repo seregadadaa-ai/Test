@@ -239,18 +239,14 @@ void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
 
 void ResetMiniWindowSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
-    RECT rc{};
-    GetWindowRect(hwnd, &rc);
-    const int cx = (rc.left + rc.right) / 2;
-    const int cy = (rc.top + rc.bottom) / 2;
     SetWindowPos(
         hwnd,
-        HWND_TOP,
-        cx - kMiniDefaultW / 2,
-        cy - kMiniDefaultH / 2,
+        nullptr,
+        0,
+        0,
         kMiniDefaultW,
         kMiniDefaultH,
-        SWP_NOZORDER | SWP_NOACTIVATE);
+        SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
     SyncSwapChainSizeFromClient(hwnd);
 }
 

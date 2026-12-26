@@ -161,13 +161,17 @@ std::string ArtistPhotoService::UrlEncodeUtf8(const std::string& value) {
 
 std::string ArtistPhotoService::GetOrRequestPhotoPath(const std::string& artistName) {
     if (!initialized_.load()) return {};
+    if (artistName.empty()) return {};
 
-    const std::string trimmed = TextUtil::Trim(artistName);
-    const std::string key = TextUtil::ToLowerUtf8(trimmed);
+    // Fast non-blocking lookup: never touch the filesystem or block the 144 FPS UI thread.
+    // All fs::exists checks and WinHTTP downloads run strictly in WorkerLoop().
+    const std::string key = TextUtil::ToLowerUtf8(TextUtil::Trim(artistName));
     if (IsPlaceholderArtist(key)) return {};
 
+    bool queuedNow = false;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock()) return {};
         auto it = resolvedPaths_.find(key);
         if (it != resolvedPaths_.end()) {
             return it->second;
@@ -176,10 +180,13 @@ std::string ArtistPhotoService::GetOrRequestPhotoPath(const std::string& artistN
             return {};
         }
         requestedKeys_.insert(key);
-        pendingQueue_.push_back(trimmed);
+        pendingQueue_.push_back(TextUtil::Trim(artistName));
+        queuedNow = true;
     }
 
-    cv_.notify_one();
+    if (queuedNow) {
+        cv_.notify_one();
+    }
     return {};
 }
 

@@ -1973,6 +1973,16 @@ void Library::LoadStats() {
             ev.genre = j.value("genre", "");
             ev.year = j.value("year", 0);
             ev.durationSeconds = j.value("durationSeconds", 0.0);
+            ev.actualListenedSeconds = j.value("actualListenedSeconds", 0.0);
+            ev.isSoundtrack = j.value("isSoundtrack", false);
+            if (!ev.isSoundtrack && !ev.genre.empty()) {
+                const std::string gLow = TextUtil::ToLowerUtf8(ev.genre);
+                if (gLow.find("soundtrack") != std::string::npos ||
+                    gLow.find(u8"саундтрек") != std::string::npos ||
+                    gLow.find("ost") != std::string::npos) {
+                    ev.isSoundtrack = true;
+                }
+            }
             ev.timestamp = j.value("timestamp", int64_t{ 0 });
             if (ev.timestamp > 0) {
                 loaded.push_back(std::move(ev));
@@ -2024,6 +2034,8 @@ void Library::SaveStats() {
             { "genre", ev.genre },
             { "year", ev.year },
             { "durationSeconds", ev.durationSeconds },
+            { "actualListenedSeconds", ev.actualListenedSeconds },
+            { "isSoundtrack", ev.isSoundtrack },
             { "timestamp", ev.timestamp }
         });
     }
@@ -2039,7 +2051,7 @@ void Library::SaveStats() {
     }
 
     nlohmann::json root = {
-        { "version", 2 },
+        { "version", 3 },
         { "events", std::move(arr) },
         { "ratingHistory", std::move(histArr) }
     };
@@ -2055,7 +2067,7 @@ void Library::SaveStats() {
     MoveFileExW(tmpPath.c_str(), statsPathWide_.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
-void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec) {
+void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds) {
     ListenEvent ev;
     ev.trackPath = track.filePath;
     ev.title = track.title;
@@ -2064,6 +2076,14 @@ void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec
     ev.genre = track.genre;
     ev.year = track.year;
     ev.durationSeconds = track.durationSeconds;
+    const double clampedActual = (actualListenedSeconds > 0.0)
+        ? ((track.durationSeconds > 0.0) ? std::min(actualListenedSeconds, track.durationSeconds) : actualListenedSeconds)
+        : track.durationSeconds;
+    ev.actualListenedSeconds = std::max(0.0, clampedActual);
+    const std::string gLow = TextUtil::ToLowerUtf8(track.genre);
+    ev.isSoundtrack = (gLow.find("soundtrack") != std::string::npos ||
+                       gLow.find(u8"саундтрек") != std::string::npos ||
+                       gLow.find("ost") != std::string::npos);
     ev.timestamp = (unixTimestampSec > 0) ? unixTimestampSec : CurrentUnixSeconds();
 
     {

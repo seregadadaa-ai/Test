@@ -72,6 +72,7 @@ private:
     void RenderTabNameModal();
     void RenderCustomTagsModal();
     void RenderClearPlaylistConfirmModal();
+    void RenderListenLaterConfirmModal();
 
     void RenderTracksTab();
     void RenderDiscographyTab();
@@ -157,6 +158,8 @@ private:
     std::vector<size_t> filteredTrackIndices_;
     std::vector<size_t> filteredAlbumIndices_;
     std::vector<size_t> filteredArtistIndices_;
+    std::vector<ArtistSummaryItem> cachedVisibleArtists_;
+    std::vector<AlbumItem> cachedVisibleAlbums_;
     std::vector<size_t> detailTrackIndices_;
     std::vector<AlbumItem> detailArtistAlbums_;
 
@@ -264,4 +267,17 @@ private:
     bool miniVolPopupOpen_ = false;
     float miniVolPopupHoverGrace_ = 0.0f;
     bool openClearPlaylistModalRequested_ = false;
+
+    enum class ListenLaterConfirmAction {
+        None,
+        RemoveTrack,
+        RemoveAlbum,
+        ClearAll
+    };
+    bool openListenLaterConfirmRequested_ = false;
+    ListenLaterConfirmAction listenLaterConfirmAction_ = ListenLaterConfirmAction::None;
+    std::string listenLaterConfirmTitle_;
+    std::string listenLaterConfirmTrackPath_;
+    std::string listenLaterConfirmAlbumTitleLower_;
+    std::string listenLaterConfirmAlbumArtistLower_;
 };

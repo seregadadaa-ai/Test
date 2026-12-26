@@ -25,7 +25,7 @@ public:
     // Listening statistics persisted in %LocalAppData%\MusicPlayer\stats.json
     void LoadStats();
     void SaveStats();
-    void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec);
+    void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds = 0.0);
     void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
     void GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const;
     bool RemoveRatingHistoryEntry(const std::string& trackPath, int64_t timestamp, int oldRating, int newRating);

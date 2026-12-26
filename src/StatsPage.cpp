@@ -482,7 +482,45 @@ void StatsPage::Render(
         cutoffSec = nowSec - 7LL * 86400LL;
     } else if (period_ == Period::Month) {
         cutoffSec = nowSec - 30LL * 86400LL;
+    } else if (period_ == Period::Year) {
+        cutoffSec = nowSec - 365LL * 86400LL;
     }
+
+    auto isSoundtrackGenre = [](const std::string& g) {
+        if (g.empty()) return false;
+        const std::string low = TextUtil::ToLowerUtf8(g);
+        return low.find("soundtrack") != std::string::npos ||
+               low.find(u8"саундтрек") != std::string::npos ||
+               low.find("ost") != std::string::npos;
+    };
+
+    auto eventListenedSec = [](const ListenEvent& ev) {
+        if (ev.actualListenedSeconds > 0.0) return ev.actualListenedSeconds;
+        return std::max(0.0, ev.durationSeconds);
+    };
+
+    struct DecadeTrackStat {
+        std::string title;
+        std::string artist;
+        std::string coverPath;
+        std::string trackPath;
+        int year = 0;
+        int playCount = 0;
+    };
+
+    constexpr size_t kDecadeCount = 9; // До 1950, 1950s..2010s, 2020е
+    auto yearToDecadeIdx = [](int year) -> int {
+        if (year <= 0) return -1;
+        if (year < 1950) return 0;
+        if (year < 1960) return 1;
+        if (year < 1970) return 2;
+        if (year < 1980) return 3;
+        if (year < 1990) return 4;
+        if (year < 2000) return 5;
+        if (year < 2010) return 6;
+        if (year < 2020) return 7;
+        return 8;
+    };
 
     // Filter events by active period
     std::vector<ListenEvent> events;
@@ -492,19 +530,23 @@ void StatsPage::Render(
     std::set<int64_t> activeDayIndices;
     std::vector<int64_t> sortedTimestamps;
     std::array<int, 24> hourCounts{};
+    std::array<double, 24> hourSeconds{};
     std::unordered_map<std::string, int> genreCounts;
-    std::array<int, 8> decadeCounts{}; // До 1960, 1960s, 1970s, 1980s, 1990s, 2000s, 2010s, 2020s
+    std::array<int, kDecadeCount> decadeCounts{};
+    std::array<std::unordered_map<std::string, DecadeTrackStat>, kDecadeCount> decadeTrackMaps;
 
     for (const auto& ev : allEvents) {
         if (cutoffSec > 0 && ev.timestamp < cutoffSec) continue;
         events.push_back(ev);
-        totalSeconds += std::max(0.0, ev.durationSeconds);
+        const double realSec = eventListenedSec(ev);
+        totalSeconds += realSec;
         uniqueAlbums.insert(TextUtil::ToLowerUtf8(ev.artist) + "\n" + TextUtil::ToLowerUtf8(ev.album));
         const std::tm tmEv = ToLocalTm(ev.timestamp);
         activeDayIndices.insert(DayIndexFromTm(tmEv));
         sortedTimestamps.push_back(ev.timestamp);
         if (tmEv.tm_hour >= 0 && tmEv.tm_hour < 24) {
             hourCounts[static_cast<size_t>(tmEv.tm_hour)]++;
+            hourSeconds[static_cast<size_t>(tmEv.tm_hour)] += realSec;
         }
 
         // Genres (split on ; or ,)
@@ -513,16 +555,25 @@ void StatsPage::Render(
             if (!gTrim.empty()) genreCounts[gTrim]++;
         }
 
-        // Decades
-        if (ev.year > 0) {
-            if (ev.year < 1960) decadeCounts[0]++;
-            else if (ev.year < 1970) decadeCounts[1]++;
-            else if (ev.year < 1980) decadeCounts[2]++;
-            else if (ev.year < 1990) decadeCounts[3]++;
-            else if (ev.year < 2000) decadeCounts[4]++;
-            else if (ev.year < 2010) decadeCounts[5]++;
-            else if (ev.year < 2020) decadeCounts[6]++;
-            else decadeCounts[7]++;
+        // Decades & per-decade track breakdown for hover tooltip
+        const int decIdx = yearToDecadeIdx(ev.year);
+        if (decIdx >= 0 && decIdx < static_cast<int>(kDecadeCount)) {
+            decadeCounts[static_cast<size_t>(decIdx)]++;
+            const std::string tk = ev.trackPath.empty()
+                ? (TextUtil::ToLowerUtf8(ev.artist) + "\n" + TextUtil::ToLowerUtf8(ev.title))
+                : ev.trackPath;
+            auto& entry = decadeTrackMaps[static_cast<size_t>(decIdx)][tk];
+            if (entry.title.empty()) {
+                entry.title = ev.title;
+                entry.artist = ev.artist;
+                entry.trackPath = ev.trackPath;
+                entry.year = ev.year;
+                auto pit = pathToIndex.find(ev.trackPath);
+                if (pit != pathToIndex.end() && pit->second < allTracks.size()) {
+                    entry.coverPath = allTracks[pit->second].coverPath;
+                }
+            }
+            entry.playCount++;
         }
     }
 
@@ -593,7 +644,7 @@ void StatsPage::Render(
         auto it = dateKeyToGrid.find(key);
         if (it != dateKeyToGrid.end()) {
             gridDays[it->second].playCount += 1;
-            gridDays[it->second].totalSeconds += std::max(0.0, ev.durationSeconds);
+            gridDays[it->second].totalSeconds += eventListenedSec(ev);
             if (gridDays[it->second].totalSeconds > maxDaySeconds) {
                 maxDaySeconds = gridDays[it->second].totalSeconds;
             }
@@ -730,6 +781,9 @@ void StatsPage::Render(
         ++playedCountInFeed;
         if (activityFilter_ == ActivityFilter::Rated) continue;
         if (activityFilter_ == ActivityFilter::Albums) continue;
+        if (activityFilter_ == ActivityFilter::Soundtracks) {
+            if (!(ev.isSoundtrack || isSoundtrackGenre(ev.genre))) continue;
+        }
 
         ActivityRow row;
         row.title = ev.title + u8" — " + ev.artist;
@@ -737,7 +791,7 @@ void StatsPage::Render(
         row.trackPath = ev.trackPath;
         row.albumTitle = ev.album;
         row.albumArtist = ev.artist;
-        row.durationText = TextUtil::FormatDuration(ev.durationSeconds);
+        row.durationText = TextUtil::FormatDuration(eventListenedSec(ev));
         row.timestamp = ev.timestamp;
         auto pit = pathToIndex.find(ev.trackPath);
         if (pit != pathToIndex.end() && pit->second < allTracks.size()) {
@@ -747,11 +801,33 @@ void StatsPage::Render(
         activityRows.push_back(std::move(row));
     }
 
+    // Include soundtrack library tracks when "Саундтреки" filter is active
+    if (activityFilter_ == ActivityFilter::Soundtracks) {
+        std::unordered_set<std::string> alreadyShown;
+        for (const auto& r : activityRows) alreadyShown.insert(r.trackPath);
+        for (const auto& tr : allTracks) {
+            if (!isSoundtrackGenre(tr.genre)) continue;
+            if (alreadyShown.count(tr.filePath) != 0) continue;
+            if (activityRows.size() > 120) break;
+            ActivityRow row;
+            row.title = tr.title;
+            row.subtitle = tr.artist + (tr.album.empty() ? std::string{} : (u8" • " + tr.album));
+            row.coverPath = tr.coverPath;
+            row.trackPath = tr.filePath;
+            row.albumTitle = tr.album;
+            row.albumArtist = tr.artist;
+            row.durationText = tr.durationText;
+            row.rating = tr.rating;
+            row.isRatedOnly = true;
+            activityRows.push_back(std::move(row));
+        }
+    }
+
     // Include rated tracks & rated albums in Activity Feed
     for (const auto& tr : allTracks) {
         if (tr.rating <= 0) continue;
         ++ratedCountTotal;
-        if (activityFilter_ == ActivityFilter::Albums) continue;
+        if (activityFilter_ == ActivityFilter::Albums || activityFilter_ == ActivityFilter::Soundtracks) continue;
         if (activityRows.size() > 80) continue;
         ActivityRow row;
         row.title = tr.title;
@@ -805,8 +881,9 @@ void StatsPage::Render(
 
     const float wPerW = CalcPillButtonWidth(fSmall, u8"Неделя##StPerW", 11.0f);
     const float wPerM = CalcPillButtonWidth(fSmall, u8"Месяц##StPerM", 11.0f);
+    const float wPerY = CalcPillButtonWidth(fSmall, u8"Год##StPerY", 11.0f);
     const float wPerA = CalcPillButtonWidth(fSmall, u8"Всё время##StPerA", 11.0f);
-    const float periodClusterW = wPerW + wPerM + wPerA + 12.0f;
+    const float periodClusterW = wPerW + wPerM + wPerY + wPerA + 18.0f;
     ImGui::SameLine(std::max(padX + 260.0f, padX + pageW - periodClusterW - 16.0f));
     if (RenderSegmentedPillButton(u8"Неделя##StPerW", period_ == Period::Week, fSmall, 28.0f, 11.0f)) {
         period_ = Period::Week;
@@ -814,6 +891,10 @@ void StatsPage::Render(
     ImGui::SameLine(0.0f, 6.0f);
     if (RenderSegmentedPillButton(u8"Месяц##StPerM", period_ == Period::Month, fSmall, 28.0f, 11.0f)) {
         period_ = Period::Month;
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (RenderSegmentedPillButton(u8"Год##StPerY", period_ == Period::Year, fSmall, 28.0f, 11.0f)) {
+        period_ = Period::Year;
     }
     ImGui::SameLine(0.0f, 6.0f);
     if (RenderSegmentedPillButton(u8"Всё время##StPerA", period_ == Period::AllTime, fSmall, 28.0f, 11.0f)) {
@@ -842,7 +923,9 @@ void StatsPage::Render(
         ImGui::Dummy(ImVec2(kpiW, kpiH));
     };
 
-    const char* perSuffix = (period_ == Period::Week) ? u8"за неделю" : (period_ == Period::Month ? u8"за месяц" : u8"за всё время");
+    const char* perSuffix = (period_ == Period::Week) ? u8"за неделю"
+        : (period_ == Period::Month ? u8"за месяц"
+        : (period_ == Period::Year ? u8"за год" : u8"за всё время"));
     drawKpiCard(0,
         u8"ВСЕГО ПРОСЛУШАНО",
         FormatMinutesCompactRu(totalSeconds),
@@ -968,8 +1051,9 @@ void StatsPage::Render(
         const float wActAll = CalcPillButtonWidth(fSmall, u8"Все##ActAll", 10.0f);
         const float wActTrk = CalcPillButtonWidth(fSmall, u8"Треки##ActTrk", 10.0f);
         const float wActAlb = CalcPillButtonWidth(fSmall, u8"Альбомы##ActAlb", 10.0f);
+        const float wActOst = CalcPillButtonWidth(fSmall, u8"Саундтреки##ActOst", 10.0f);
         const float wActRat = CalcPillButtonWidth(fSmall, u8"Оценённые##ActRat", 10.0f);
-        const float filterW = wActAll + wActTrk + wActAlb + wActRat + 15.0f;
+        const float filterW = wActAll + wActTrk + wActAlb + wActOst + wActRat + 20.0f;
         const float filterStartX = std::max(280.0f, pageW - filterW - 16.0f);
         ImGui::SetCursorPos(ImVec2(filterStartX, 11.0f));
         if (RenderSegmentedPillButton(u8"Все##ActAll", activityFilter_ == ActivityFilter::All, fSmall, 26.0f, 10.0f)) {
@@ -982,6 +1066,10 @@ void StatsPage::Render(
         ImGui::SameLine(0.0f, 5.0f);
         if (RenderSegmentedPillButton(u8"Альбомы##ActAlb", activityFilter_ == ActivityFilter::Albums, fSmall, 26.0f, 10.0f)) {
             activityFilter_ = ActivityFilter::Albums;
+        }
+        ImGui::SameLine(0.0f, 5.0f);
+        if (RenderSegmentedPillButton(u8"Саундтреки##ActOst", activityFilter_ == ActivityFilter::Soundtracks, fSmall, 26.0f, 10.0f)) {
+            activityFilter_ = ActivityFilter::Soundtracks;
         }
         ImGui::SameLine(0.0f, 5.0f);
         if (RenderSegmentedPillButton(u8"Оценённые##ActRat", activityFilter_ == ActivityFilter::Rated, fSmall, 26.0f, 10.0f)) {
@@ -1003,7 +1091,7 @@ void StatsPage::Render(
         if (activityRows.empty()) {
             ImGui::SetCursorPos(ImVec2(18.0f, 58.0f));
             ImGui::PushFont(fBody);
-            ImGui::TextColored(ColTextMuted, u8"Пока нет записей прослушиваний за выбранный период. Включите трек и послушайте 25 секунд.");
+            ImGui::TextColored(ColTextMuted, u8"Пока нет записей прослушиваний за выбранный период. Включите трек и послушайте от 30 секунд (или 50% длины).");
             ImGui::PopFont();
         } else {
             for (size_t i = 0; i < visibleActCount; ++i) {
@@ -1270,15 +1358,32 @@ void StatsPage::Render(
 
         const float kTwoPi = 6.283185307f;
         const float slice = kTwoPi / 24.0f;
+
+        // Detect hovered hour wedge directly from mouse polar coordinates
+        int hoveredHour = -1;
+        const ImVec2 mp = ImGui::GetIO().MousePos;
+        const float mdx = mp.x - center.x;
+        const float mdy = mp.y - center.y;
+        const float dist = std::sqrt(mdx * mdx + mdy * mdy);
+        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+            dist >= innerR && dist <= outerR + 6.0f) {
+            float ang = std::atan2(mdy, mdx) + 1.5707963f; // 0 at 12 o'clock (00:00)
+            if (ang < 0.0f) ang += kTwoPi;
+            if (ang >= kTwoPi) ang -= kTwoPi;
+            hoveredHour = std::clamp(static_cast<int>(ang / slice), 0, 23);
+        }
+
         for (int h = 0; h < 24; ++h) {
             const float a0 = -1.5707963f + static_cast<float>(h) * slice;
             const float a1 = a0 + slice - 0.03f;
-            const float rOut = (maxHourCnt > 0 && hourCounts[static_cast<size_t>(h)] > 0)
-                ? (innerR + (outerR - innerR) * (0.35f + 0.65f * static_cast<float>(hourCounts[static_cast<size_t>(h)]) / static_cast<float>(maxHourCnt)))
+            const int cnt = hourCounts[static_cast<size_t>(h)];
+            const float rOut = (maxHourCnt > 0 && cnt > 0)
+                ? (innerR + (outerR - innerR) * (0.35f + 0.65f * static_cast<float>(cnt) / static_cast<float>(maxHourCnt)))
                 : outerR;
-            const ImU32 fill = (hourCounts[static_cast<size_t>(h)] > 0)
-                ? U32(ColAccent)
-                : IM_COL32(28, 36, 48, 220);
+            const bool isHov = (h == hoveredHour);
+            ImU32 fill = (cnt > 0)
+                ? (isHov ? IM_COL32(96, 165, 250, 255) : U32(ColAccent))
+                : (isHov ? IM_COL32(52, 66, 88, 240) : IM_COL32(28, 36, 48, 220));
 
             ImVec2 quad[4] = {
                 ImVec2(center.x + std::cos(a0) * innerR, center.y + std::sin(a0) * innerR),
@@ -1287,6 +1392,16 @@ void StatsPage::Render(
                 ImVec2(center.x + std::cos(a1) * innerR, center.y + std::sin(a1) * innerR)
             };
             dl->AddQuadFilled(quad[0], quad[1], quad[2], quad[3], fill);
+        }
+
+        if (hoveredHour >= 0) {
+            const int cnt = hourCounts[static_cast<size_t>(hoveredHour)];
+            const long long mins = static_cast<long long>(std::llround(hourSeconds[static_cast<size_t>(hoveredHour)] / 60.0));
+            ImGui::BeginTooltip();
+            ImGui::PushFont(fSmall);
+            ImGui::Text(u8"Час %02d:00 — %d треков • %lld мин", hoveredHour, cnt, mins);
+            ImGui::PopFont();
+            ImGui::EndTooltip();
         }
 
         dl->AddCircleFilled(center, innerR, U32(ColBgCard), 32);
@@ -1311,7 +1426,7 @@ void StatsPage::Render(
         ImGui::Dummy(ImVec2(chartW, chartH));
     }
 
-    // 5c. Music by Decades (Segmented Green Bars)
+    // 5c. Music by Decades (Interactive Segmented Green Bars with 32x32 mini-cover tooltip)
     ImGui::SetCursorPos(ImVec2(padX + (chartW + chartGap) * 2.0f, curY));
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1321,8 +1436,8 @@ void StatsPage::Render(
         dl->AddRect(pMin, pMax, U32(ColBorder), 10.0f, 0, 1.0f);
         AddClippedText(dl, fBold, 15.0f, ImVec2(pMin.x + 18.0f, pMin.y + 14.0f), chartW - 36.0f, U32(ColTextPrimary), u8"Музыка по десятилетиям");
 
-        static const char* kDecLabels[8] = {
-            u8"До 1960", "1960s", "1970s", "1980s", "1990s", "2000s", "2010s", "2020s"
+        static const char* kDecLabels[kDecadeCount] = {
+            u8"До 1950", "1950s", "1960s", "1970s", "1980s", "1990s", "2000s", "2010s", u8"2020е"
         };
         int maxDec = 1;
         for (int cnt : decadeCounts) {
@@ -1335,10 +1450,21 @@ void StatsPage::Render(
         constexpr int kSegs = 22;
         const float segGap = 2.0f;
         const float segW = std::max(2.0f, (barTotalW - segGap * (kSegs - 1)) / static_cast<float>(kSegs));
+        const float decRowStep = 20.0f;
+        const ImVec2 mp = ImGui::GetIO().MousePos;
 
-        for (int i = 0; i < 8; ++i) {
-            const float ry = pMin.y + 46.0f + static_cast<float>(i) * 22.0f;
-            dl->AddText(fSmall, 11.5f, ImVec2(pMin.x + 18.0f, ry - 1.0f), U32(ColTextSecond), kDecLabels[i]);
+        int hoveredDec = -1;
+        for (int i = 0; i < static_cast<int>(kDecadeCount); ++i) {
+            const float ry = pMin.y + 42.0f + static_cast<float>(i) * decRowStep;
+            const bool isHov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                               (mp.x >= pMin.x + 10.0f && mp.x <= pMax.x - 10.0f &&
+                                mp.y >= ry - 2.0f && mp.y < ry + decRowStep - 2.0f);
+            if (isHov) {
+                hoveredDec = i;
+                dl->AddRectFilled(ImVec2(pMin.x + 10.0f, ry - 2.0f), ImVec2(pMax.x - 10.0f, ry + 15.0f), IM_COL32(255, 255, 255, 16), 4.0f);
+            }
+
+            dl->AddText(fSmall, 11.5f, ImVec2(pMin.x + 18.0f, ry - 1.0f), U32(isHov ? ColTextPrimary : ColTextSecond), kDecLabels[i]);
 
             const int cnt = decadeCounts[static_cast<size_t>(i)];
             const int litSegs = (cnt > 0) ? std::max(1, static_cast<int>(std::lround(static_cast<float>(cnt) / static_cast<float>(maxDec) * kSegs))) : 0;
@@ -1346,11 +1472,50 @@ void StatsPage::Render(
             for (int s = 0; s < kSegs; ++s) {
                 const float sx = barLeft + static_cast<float>(s) * (segW + segGap);
                 const ImU32 col = (s < litSegs) ? U32(ColGreen) : IM_COL32(28, 36, 48, 220);
-                dl->AddRectFilled(ImVec2(sx, ry + 1.0f), ImVec2(sx + segW, ry + 12.0f), col, 1.5f);
+                dl->AddRectFilled(ImVec2(sx, ry + 1.0f), ImVec2(sx + segW, ry + 11.0f), col, 1.5f);
             }
             char cbuf[16];
             std::snprintf(cbuf, sizeof(cbuf), "%d", cnt);
             dl->AddText(fSmall, 11.5f, ImVec2(barRight + 10.0f, ry - 1.0f), U32(cnt > 0 ? ColTextPrimary : ColTextMuted), cbuf);
+        }
+
+        if (hoveredDec >= 0 && decadeCounts[static_cast<size_t>(hoveredDec)] > 0) {
+            std::vector<DecadeTrackStat> topDec;
+            const auto& dmap = decadeTrackMaps[static_cast<size_t>(hoveredDec)];
+            topDec.reserve(dmap.size());
+            for (const auto& kv : dmap) topDec.push_back(kv.second);
+            std::sort(topDec.begin(), topDec.end(), [](const DecadeTrackStat& a, const DecadeTrackStat& b) {
+                if (a.playCount != b.playCount) return a.playCount > b.playCount;
+                return a.title < b.title;
+            });
+            const size_t showN = std::min<size_t>(topDec.size(), 5);
+
+            ImGui::BeginTooltip();
+            ImGui::PushFont(fBold);
+            ImGui::TextColored(ColTextPrimary, u8"%s — топ треки (%d просл.)", kDecLabels[hoveredDec], decadeCounts[static_cast<size_t>(hoveredDec)]);
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            ImDrawList* tipDl = ImGui::GetWindowDrawList();
+            for (size_t ti = 0; ti < showN; ++ti) {
+                const auto& dtItem = topDec[ti];
+                const ImVec2 rowStart = ImGui::GetCursorScreenPos();
+                const float tipRowW = 280.0f;
+                const float tipRowH = 36.0f;
+                ImGui::Dummy(ImVec2(tipRowW, tipRowH));
+                DrawCoverRounded(textures, tipDl, dtItem.coverPath,
+                    ImVec2(rowStart.x, rowStart.y + 2.0f),
+                    ImVec2(rowStart.x + 32.0f, rowStart.y + 34.0f), 4.0f, dtItem.trackPath);
+                AddClippedText(tipDl, fBold, 12.5f, ImVec2(rowStart.x + 40.0f, rowStart.y + 2.0f), 192.0f, U32(ColTextPrimary), dtItem.title.c_str());
+                char subBuf[192];
+                std::snprintf(subBuf, sizeof(subBuf), "%s • %d", dtItem.artist.c_str(), dtItem.year);
+                AddClippedText(tipDl, fSmall, 11.0f, ImVec2(rowStart.x + 40.0f, rowStart.y + 19.0f), 192.0f, U32(ColTextMuted), subBuf);
+                char cntBuf[24];
+                std::snprintf(cntBuf, sizeof(cntBuf), u8"×%d", dtItem.playCount);
+                const ImVec2 cSz = fSmall->CalcTextSizeA(11.5f, 48.0f, 0.0f, cntBuf);
+                tipDl->AddText(fSmall, 11.5f, ImVec2(rowStart.x + tipRowW - cSz.x - 4.0f, rowStart.y + 10.0f), U32(ColGreen), cntBuf);
+            }
+            ImGui::EndTooltip();
         }
         ImGui::Dummy(ImVec2(chartW, chartH));
     }

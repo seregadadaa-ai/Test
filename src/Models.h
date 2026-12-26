@@ -79,6 +79,8 @@ struct ListenEvent {
     std::string genre;
     int year = 0;
     double durationSeconds = 0.0;
+    double actualListenedSeconds = 0.0;
+    bool isSoundtrack = false;
     int64_t timestamp = 0;
 };
 

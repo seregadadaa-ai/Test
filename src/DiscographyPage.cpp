@@ -301,11 +301,43 @@ std::string FindLocalFolderCoverPath(const fs::path& dir) {
         L"albumart.jpg", L"artwork.jpg", L"artwork.png"
     };
     std::error_code ec;
-    for (const wchar_t* name : kNames) {
-        fs::path candidate = dir / name;
-        if (fs::is_regular_file(candidate, ec)) {
-            return TextUtil::WideToUtf8(candidate.wstring());
+    auto probeDir = [&](const fs::path& d) -> std::string {
+        if (d.empty() || !fs::is_directory(d, ec)) return {};
+        for (const wchar_t* name : kNames) {
+            fs::path candidate = d / name;
+            if (fs::is_regular_file(candidate, ec)) {
+                return TextUtil::WideToUtf8(candidate.wstring());
+            }
         }
+        // Fallback: first JPEG/PNG whose stem contains cover/front/folder/artwork
+        for (fs::directory_iterator it(d, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+            if (ec) {
+                ec.clear();
+                continue;
+            }
+            if (!it->is_regular_file(ec)) continue;
+            const std::string ext = TextUtil::ToLowerUtf8(TextUtil::WideToUtf8(it->path().extension().wstring()));
+            if (ext != ".jpg" && ext != ".jpeg" && ext != ".png") continue;
+            const std::string stem = TextUtil::ToLowerUtf8(TextUtil::WideToUtf8(it->path().stem().wstring()));
+            if (stem.find("cover") != std::string::npos ||
+                stem.find("front") != std::string::npos ||
+                stem.find("folder") != std::string::npos ||
+                stem.find("artwork") != std::string::npos) {
+                return TextUtil::WideToUtf8(it->path().wstring());
+            }
+        }
+        return {};
+    };
+
+    if (std::string direct = probeDir(dir); !direct.empty()) {
+        return direct;
+    }
+    // Check parent directory for multi-disc layouts (e.g. "Album/CD1/track.mp3")
+    const fs::path parent = dir.parent_path();
+    const std::string leafLower = TextUtil::ToLowerUtf8(TextUtil::WideToUtf8(dir.filename().wstring()));
+    if (!parent.empty() && parent != dir &&
+        (leafLower.rfind("cd", 0) == 0 || leafLower.rfind("disc", 0) == 0 || leafLower.rfind("disk", 0) == 0)) {
+        return probeDir(parent);
     }
     return {};
 }
@@ -931,7 +963,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             auto& si = modalStudioInputs_[static_cast<size_t>(i)];
             ImGui::PushID(1000 + i);
 
-            const float cardH = si.bonusTrackPaths.empty() ? 156.0f : 176.0f;
+            const float cardH = si.bonusTrackPaths.empty() ? 168.0f : 190.0f;
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.102f, 0.137f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
@@ -955,27 +987,27 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
                 ImGui::PopStyleColor(2);
             }
 
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            const float browseW = 86.0f;
-            const float inputW = std::max(120.0f, cInnerW - browseW - 8.0f);
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            const float browseW = 92.0f;
+            const float inputW = std::max(120.0f, cInnerW - browseW - 10.0f);
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));
             ImGui::SetNextItemWidth(inputW);
             ImGui::InputTextWithHint("##StudioFolder", u8"Выберите папку со студийным альбомом (или основную папку)...", &si.folderPath);
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(2);
 
-            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::SameLine(0.0f, 10.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ColBgCardHover);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.215f, 0.285f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
             ImGui::PushFont(fSmall);
-            if (ImGui::Button(u8"Обзор...##StdBr", ImVec2(browseW, 32.0f))) {
+            if (ImGui::Button(u8"Обзор...##StdBr", ImVec2(browseW, 34.0f))) {
                 const std::string picked = PickFolderWin32(hwnd);
                 if (!picked.empty()) si.folderPath = picked;
             }
@@ -983,7 +1015,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(3);
 
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
             // Bonus tracks nested box matching reference screenshot #3
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.088f, 0.100f, 0.106f, 1.0f));
@@ -1064,44 +1096,54 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             DrawDashedRect(ImGui::GetWindowDrawList(), dMin, dMax, IM_COL32(72, 108, 158, 175), 1.0f, 5.0f, 4.0f);
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 16.0f));
-        ImGui::PushFont(fSmall);
+        ImGui::Dummy(ImVec2(0.0f, 18.0f));
+        ImGui::PushFont(fBold);
         ImGui::TextColored(ColTextSecond, u8"Дополнительные категории релизов (необязательно)");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
         auto renderOptFolderRow = [&](const char* id, const char* title, const char* hint, std::string& field) {
             ImGui::PushID(id);
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColTextPrimary, "%s", title);
             ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
-            const float browseW = 86.0f;
-            const float inputW = std::max(120.0f, innerW - browseW - 8.0f);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            const float rowStartY = ImGui::GetCursorPosY();
+            const float browseW = 92.0f;
+            const float rowGap = 10.0f;
+            const float rowH = 34.0f;
+            const float inputW = std::max(140.0f, innerW - browseW - rowGap);
+
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 8.0f));
             ImGui::SetNextItemWidth(inputW);
             ImGui::InputTextWithHint("##OptFolder", hint, &field);
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(2);
-            ImGui::SameLine(0.0f, 8.0f);
+
+            ImGui::SetCursorPos(ImVec2(inputW + rowGap, rowStartY));
             ImGui::PushStyleColor(ImGuiCol_Button, ColBgCardHover);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.215f, 0.285f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
             ImGui::PushFont(fSmall);
-            if (ImGui::Button(u8"Обзор...##OptBr", ImVec2(browseW, 32.0f))) {
+            if (ImGui::Button(u8"Обзор...##OptBr", ImVec2(browseW, rowH))) {
                 const std::string picked = PickFolderWin32(hwnd);
                 if (!picked.empty()) field = picked;
             }
             ImGui::PopFont();
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(3);
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+
+            // Lock next element cleanly below the entire row height
+            ImGui::SetCursorPosY(rowStartY + rowH + 2.0f);
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
             ImGui::PopID();
         };
 
@@ -1297,7 +1339,7 @@ void DiscographyPage::Render(
                         cardBodyH += 28.0f;
                         hasAny = true;
                     }
-                    cardBodyH += 56.0f;
+                    cardBodyH += 62.0f;
                     if (expandedReleaseKeys_.count(rel.key)) {
                         cardBodyH += static_cast<float>(rel.tracks.size()) * 34.0f + 8.0f;
                     }
@@ -1402,11 +1444,12 @@ void DiscographyPage::Render(
                     const int relPct = relTotal > 0 ? static_cast<int>(std::llround(100.0 * relListened / relTotal)) : 0;
 
                     ImGui::PushID(rel.key.c_str());
+                    const float relRowH = 56.0f;
                     const ImVec2 rMin(cPos.x + 16.0f, cPos.y + curY);
-                    const ImVec2 rMax(rMin.x + cW, rMin.y + 50.0f);
+                    const ImVec2 rMax(rMin.x + cW, rMin.y + relRowH);
 
                     ImGui::SetCursorPos(ImVec2(16.0f, curY));
-                    if (ImGui::InvisibleButton("##RelRowBtn", ImVec2(cW, 50.0f))) {
+                    if (ImGui::InvisibleButton("##RelRowBtn", ImVec2(cW, relRowH))) {
                         if (isExp) expandedReleaseKeys_.erase(rel.key);
                         else expandedReleaseKeys_.insert(rel.key);
                     }
@@ -1423,14 +1466,14 @@ void DiscographyPage::Render(
                     cdl->AddRectFilled(rMin, rMax, rowBg, 7.0f);
                     cdl->AddRect(rMin, rMax, ToU32(isExp ? ColBorderSoft : ColBorder), 7.0f, 0, 1.0f);
 
-                    // Expand chevron
-                    DrawExpandTriangle(cdl, ImVec2(rMin.x + 16.0f, rMin.y + 25.0f), isExp, ToU32(ColTextSecond));
+                    // Expand chevron centered vertically
+                    DrawExpandTriangle(cdl, ImVec2(rMin.x + 16.0f, rMin.y + relRowH * 0.5f), isExp, ToU32(ColTextSecond));
 
-                    // 36x36 rounded cover
+                    // 44x44 rounded cover (rounding 6px) with TagLib embedded fallback
                     const std::string relAudioFallback = rel.tracks.empty() ? std::string{} : rel.tracks.front().filePath;
-                    const ImVec2 covMin(rMin.x + 32.0f, rMin.y + 7.0f);
-                    const ImVec2 covMax(covMin.x + 36.0f, covMin.y + 36.0f);
-                    DrawCoverRounded(textures, cdl, rel.coverPath, relAudioFallback, covMin, covMax, 5.0f);
+                    const ImVec2 covMin(rMin.x + 32.0f, rMin.y + 6.0f);
+                    const ImVec2 covMax(covMin.x + 44.0f, covMin.y + 44.0f);
+                    DrawCoverRounded(textures, cdl, rel.coverPath, relAudioFallback, covMin, covMax, 6.0f);
 
                     // Right progress cluster: badge | year | bar | X% (a/b)
                     const BadgeStyle bs = GetCategoryBadge(rel.category);
@@ -1449,11 +1492,11 @@ void DiscographyPage::Render(
                     // Album title
                     const float titleX = covMax.x + 14.0f;
                     const float titleMaxW = std::max(80.0f, badgeLeft - titleX - 12.0f);
-                    DrawClippedText(cdl, fBold, 15.0f, ImVec2(titleX, rMin.y + 16.0f), titleMaxW, ToU32(ColTextPrimary), rel.title.c_str());
+                    DrawClippedText(cdl, fBold, 15.0f, ImVec2(titleX, rMin.y + 19.0f), titleMaxW, ToU32(ColTextPrimary), rel.title.c_str());
 
                     // Type badge
-                    const ImVec2 bMin(badgeLeft, rMin.y + 14.0f);
-                    const ImVec2 bMax(badgeLeft + badgeW, rMin.y + 36.0f);
+                    const ImVec2 bMin(badgeLeft, rMin.y + 17.0f);
+                    const ImVec2 bMax(badgeLeft + badgeW, rMin.y + 39.0f);
                     cdl->AddRectFilled(bMin, bMax, bs.bg, 4.0f);
                     cdl->AddRect(bMin, bMax, bs.border, 4.0f, 0, 1.0f);
                     cdl->AddText(fSmall, 11.5f, ImVec2(bMin.x + 9.0f, bMin.y + 4.0f), bs.text, bs.label);
@@ -1462,11 +1505,11 @@ void DiscographyPage::Render(
                     if (rel.year > 0) {
                         char yBuf[16];
                         std::snprintf(yBuf, sizeof(yBuf), "%d", rel.year);
-                        cdl->AddText(fSmall, 12.5f, ImVec2(yearLeft, rMin.y + 18.0f), ToU32(ColTextMuted), yBuf);
+                        cdl->AddText(fSmall, 12.5f, ImVec2(yearLeft, rMin.y + 21.0f), ToU32(ColTextMuted), yBuf);
                     }
 
                     // Horizontal progress bar
-                    const float barY = rMin.y + 22.0f;
+                    const float barY = rMin.y + 25.0f;
                     cdl->AddRectFilled(ImVec2(barLeft, barY), ImVec2(barRight, barY + 6.0f), IM_COL32(31, 41, 55, 255), 3.0f);
                     if (relTotal > 0 && relListened > 0) {
                         const float fillFrac = std::clamp(static_cast<float>(relListened) / static_cast<float>(relTotal), 0.0f, 1.0f);
@@ -1478,10 +1521,10 @@ void DiscographyPage::Render(
                     char pBuf[48];
                     std::snprintf(pBuf, sizeof(pBuf), "%d%% (%zu/%zu)", relPct, relListened, relTotal);
                     const ImVec2 pSz = fSmall->CalcTextSizeA(12.5f, progTextW + 10.0f, 0.0f, pBuf);
-                    cdl->AddText(fSmall, 12.5f, ImVec2(progTextRight - pSz.x, rMin.y + 18.0f),
+                    cdl->AddText(fSmall, 12.5f, ImVec2(progTextRight - pSz.x, rMin.y + 21.0f),
                         ToU32(relListened >= relTotal && relTotal > 0 ? ColGreen : ColTextSecond), pBuf);
 
-                    curY += 56.0f;
+                    curY += 62.0f;
 
                     // Expanded tracks list
                     if (isExp) {

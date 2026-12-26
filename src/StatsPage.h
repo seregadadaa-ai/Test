@@ -27,6 +27,7 @@ public:
     enum class Period {
         Week,
         Month,
+        Year,
         AllTime
     };
 
@@ -34,6 +35,7 @@ public:
         All,
         Tracks,
         Albums,
+        Soundtracks,
         Rated
     };
 

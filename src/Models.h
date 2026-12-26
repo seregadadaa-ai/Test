@@ -3,9 +3,11 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 struct TrackItem {
@@ -26,6 +28,9 @@ struct TrackItem {
     int year = 0;
     bool isSkipped = false;
     int rating = 0;
+    int customOrderIndex = 0;
+    int64_t addedTimestamp = 0;
+    int64_t lastPlayedTimestamp = 0;
 };
 
 struct AlbumItem {
@@ -40,19 +45,43 @@ struct AlbumItem {
     double totalDurationSeconds = 0.0;
 };
 
+struct ArtistSummaryItem {
+    std::string name;
+    std::string nameLower;
+    std::string coverPath;
+    std::string subtitleText;
+    int albumCount = 0;
+    int trackCount = 0;
+    double totalDurationSeconds = 0.0;
+};
+
+struct QueueItem {
+    std::string filePath;
+    int repeatCount = 1;
+    int remainingRepeats = 1;
+};
+
+enum class PlaySource {
+    MainList,
+    Queue
+};
+
 enum class ActiveTab {
     Tracks,
+    Artists,
     Albums,
     AlbumDetail,
     ArtistDetail
 };
 
 enum class SortMode {
+    Custom,
     TitleAsc,
     ArtistAsc,
-    AlbumAsc,
-    DurationDesc,
-    SizeDesc
+    QualityDesc,
+    SizeDesc,
+    RecentlyAddedDesc,
+    RecentlyPlayedDesc
 };
 
 enum class RowScale {
@@ -100,6 +129,59 @@ inline std::string ToLowerUtf8(const std::string& utf8) {
     if (wide.empty()) return {};
     CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));
     return WideToUtf8(wide);
+}
+
+inline bool IsSupportedAudioExtension(const std::string& lowerExt) {
+    return lowerExt == ".mp3" || lowerExt == ".flac" || lowerExt == ".wav" ||
+           lowerExt == ".ogg" || lowerExt == ".m4a" || lowerExt == ".aac" ||
+           lowerExt == ".wma" || lowerExt == ".opus" || lowerExt == ".mp2";
+}
+
+inline int ComputeQualityScore(const std::string& qualityText) {
+    if (qualityText.empty()) return 0;
+    std::string lower;
+    lower.reserve(qualityText.size());
+    for (unsigned char c : qualityText) {
+        lower.push_back(static_cast<char>(std::tolower(c)));
+    }
+
+    int base = 0;
+    if (lower.find("flac") != std::string::npos || lower.find("alac") != std::string::npos) {
+        base = 500000;
+    } else if (lower.find("wav") != std::string::npos) {
+        base = 400000;
+    } else if (lower.find("opus") != std::string::npos) {
+        base = 120000;
+    } else if (lower.find("ogg") != std::string::npos || lower.find("m4a") != std::string::npos || lower.find("aac") != std::string::npos) {
+        base = 110000;
+    } else if (lower.find("mp3") != std::string::npos) {
+        base = 100000;
+    } else {
+        base = 50000;
+    }
+
+    // Parse bit depth / sample rate / bitrate numbers ("FLAC 24b/96k", "MP3 320k", "WAV 44.1k")
+    int bits = 0;
+    double rateOrKbps = 0.0;
+    for (size_t i = 0; i < lower.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(lower[i]))) continue;
+        char* endPtr = nullptr;
+        const double val = std::strtod(lower.c_str() + i, &endPtr);
+        const size_t nextIdx = static_cast<size_t>(endPtr - lower.c_str());
+        if (nextIdx < lower.size() && lower[nextIdx] == 'b') {
+            bits = static_cast<int>(val);
+        } else if (nextIdx < lower.size() && lower[nextIdx] == 'k') {
+            rateOrKbps = val;
+        } else if (rateOrKbps == 0.0) {
+            rateOrKbps = val;
+        }
+        i = nextIdx;
+    }
+
+    if (base >= 400000) {
+        return base + bits * 1000 + static_cast<int>(std::lround(rateOrKbps * 10.0));
+    }
+    return base + static_cast<int>(std::lround(rateOrKbps));
 }
 
 inline std::string NormalizeArtist(const std::string& s) {
@@ -155,6 +237,15 @@ inline std::string FormatAlbumCountRu(size_t count) {
     if (mod10 == 1) return std::to_string(count) + u8" альбом";
     if (mod10 >= 2 && mod10 <= 4) return std::to_string(count) + u8" альбома";
     return std::to_string(count) + u8" альбомов";
+}
+
+inline std::string FormatArtistCountRu(size_t count) {
+    const size_t mod100 = count % 100;
+    const size_t mod10 = count % 10;
+    if (mod100 >= 11 && mod100 <= 14) return std::to_string(count) + u8" исполнителей";
+    if (mod10 == 1) return std::to_string(count) + u8" исполнитель";
+    if (mod10 >= 2 && mod10 <= 4) return std::to_string(count) + u8" исполнителя";
+    return std::to_string(count) + u8" исполнителей";
 }
 
 inline std::string FormatLongDurationRu(double totalSeconds) {

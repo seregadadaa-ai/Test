@@ -32,6 +32,12 @@ public:
     void Render();
     void OnTrackEnded();
 
+    // Window / OS integration entry points (called from main.cpp)
+    void EnterMiniMode();
+    bool IsMiniMode() const { return isMiniMode_; }
+    void HandleDroppedPaths(const std::vector<std::wstring>& pathsWide, POINT clientPt);
+    void OpenStartupFile(const std::wstring& filePathWide);
+
 private:
     struct NavEntry {
         ActiveTab tab = ActiveTab::Tracks;
@@ -49,6 +55,7 @@ private:
     void RebuildLookupMap();
 
     void RenderTopBar(float width);
+    void RenderViewModeCombo(float width);
     void RenderQueueSidebar(float width, float height);
     void RenderBottomBar(float width, float height);
     void RenderMiniPlayer(float width, float height);
@@ -56,21 +63,26 @@ private:
     void RenderRatingPopup();
 
     void RenderTracksTab();
+    void RenderArtistsTab();
     void RenderAlbumsTab();
     void RenderAlbumDetailTab();
     void RenderArtistDetailTab();
 
-    void RenderTrackTable(const char* tableId, const std::vector<size_t>& indices, bool showArtist, bool showAlbum);
+    void RenderTrackTable(const char* tableId, const std::vector<size_t>& indices, bool showArtist, bool showAlbum, bool allowCustomReorder);
     void RenderTrackContextMenu(const TrackItem& track, const std::vector<size_t>& contextList, size_t trackIndex);
     void RenderCoverBox(const std::string& coverPath, float size, float rounding, const char* fallbackId);
+    void RenderCoverBoxFit(const std::string& coverPath, float w, float h, float rounding);
     void RenderAlbumCardGrid(const char* id, const std::vector<AlbumItem>& albums, float cardWidth);
+    void RenderArtistCardGrid(const char* id, const std::vector<ArtistSummaryItem>& artists, float cardWidth);
 
     void NavigateTo(const NavEntry& entry);
     void NavigateToAlbum(const std::string& albumTitle, const std::string& artistName);
     void NavigateToArtist(const std::string& artistName);
     void NavigateBack();
 
+    bool StartPlaybackFile(const std::string& filePath, PlaySource source, int queueIdx = -1);
     void PlayTrackByIndex(size_t allTracksIdx, const std::vector<size_t>* newContext = nullptr);
+    void PlayQueueItem(int queueIdx);
     void PlayPrev();
     void PlayNext();
     void EnqueueTrack(const std::string& filePath);
@@ -78,6 +90,7 @@ private:
     void EnqueueArtist(const std::string& artistLower);
     void PlayAlbumImmediately(const std::string& albumTitleLower, const std::string& artistLower);
     void PlayArtistImmediately(const std::string& artistLower);
+    void SaveQueuePlaylistDialog();
     void ToggleTrackSkipped(const std::string& utf8FilePath, bool newSkipped);
     bool IsTrackSkipped(const std::string& utf8FilePath) const;
     void SetTrackRating(const std::string& utf8FilePath, int rating);
@@ -85,6 +98,7 @@ private:
     void OpenRatingPopup(const std::string& utf8FilePath);
 
     std::string PickFolderDialog();
+    std::string PickSavePlaylistDialog();
     void RevealInExplorer(const std::string& utf8FilePath);
     const TrackItem* FindTrackByPath(const std::string& utf8Path) const;
 
@@ -99,6 +113,7 @@ private:
     std::function<void()> onMinimizeWindow_;
     std::function<void()> onCloseWindow_;
     bool isMiniMode_ = false;
+    bool miniShowQueue_ = false;
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
@@ -109,11 +124,13 @@ private:
     uint64_t libraryVersion_ = 0;
     std::vector<TrackItem> allTracks_;
     std::vector<AlbumItem> allAlbums_;
+    std::vector<ArtistSummaryItem> allArtists_;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
-    // Filtered & sorted view indices into allTracks_
+    // Filtered & sorted view indices
     std::vector<size_t> filteredTrackIndices_;
     std::vector<size_t> filteredAlbumIndices_;
+    std::vector<size_t> filteredArtistIndices_;
     std::vector<size_t> detailTrackIndices_;
     std::vector<AlbumItem> detailArtistAlbums_;
 
@@ -140,12 +157,18 @@ private:
     SortMode sortMode_ = SortMode::TitleAsc;
     RowScale rowScale_ = RowScale::Medium;
 
-    // Playback queue & context
-    std::vector<std::string> queuePaths_;
+    // Queue panel visibility & OS drop hit rect
+    bool showQueue_ = true;
+    RECT queuePanelClientRect_{ 0, 0, 0, 0 };
+
+    // Playback queue & context (independent repeat counters)
+    std::vector<QueueItem> queueItems_;
     std::vector<std::string> playbackContextPaths_;
     std::string currentPlayingPath_;
+    PlaySource playSource_ = PlaySource::MainList;
+    int currentQueueIndex_ = -1;
 
-    // Playback repeat & order modes
+    // Main-list repeat & order modes (NEVER touched by queue playback)
     bool repeatOffActive_ = true;
     int repeatRemaining_ = 0;
     int repeatEditValue_ = 0;

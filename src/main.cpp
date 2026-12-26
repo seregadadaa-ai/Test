@@ -8,12 +8,16 @@
 #include <windowsx.h>
 #include <d3d11.h>
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 
 #include <tchar.h>
+
+#include <string>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -26,6 +30,7 @@ ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 UINT g_ResizeWidth = 0;
 UINT g_ResizeHeight = 0;
 HWND g_MainHwnd = nullptr;
+MusicPlayerUI* g_UI = nullptr;
 bool g_IsMiniMode = false;
 RECT g_SavedNormalRect{ 100, 100, 1380, 880 };
 bool g_SavedMaximized = false;
@@ -92,7 +97,6 @@ void CleanupDeviceD3D() {
 }
 
 void EnableDarkTitleBar(HWND hwnd) {
-    // Dynamically resolve DwmSetWindowAttribute so builds succeed on older and newer Windows SDKs.
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
     if (!dwm) return;
     using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -181,8 +185,27 @@ void ResetMiniWindowSize(HWND hwnd) {
         SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+std::wstring ParseStartupAudioArg() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return {};
+
+    std::wstring chosen;
+    for (int i = 1; i < argc; ++i) {
+        if (!argv[i] || argv[i][0] == L'\0') continue;
+        std::wstring candidate(argv[i]);
+        const DWORD attrs = GetFileAttributesW(candidate.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            chosen = std::move(candidate);
+            break;
+        }
+    }
+    LocalFree(argv);
+    return chosen;
+}
+
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    // Handle 8-way resize borders FIRST in mini-player mode so edges & corners always resize smoothly.
+    // 8-way resize borders FIRST in mini-player mode so edges & corners always resize smoothly.
     if (msg == WM_NCHITTEST && g_IsMiniMode) {
         POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         RECT rc{};
@@ -214,9 +237,38 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_ResizeWidth = LOWORD(lParam);
         g_ResizeHeight = HIWORD(lParam);
         return 0;
-    case WM_SYSCOMMAND:
-        if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
+    case WM_SYSCOMMAND: {
+        const WPARAM cmd = (wParam & 0xFFF0);
+        if (cmd == SC_KEYMENU) return 0;
+        // Intercept titlebar minimize "—" button to switch into the floating mini-player instead of hiding to taskbar.
+        if (cmd == SC_MINIMIZE && !g_IsMiniMode && g_UI) {
+            g_UI->EnterMiniMode();
+            return 0;
+        }
         break;
+    }
+    case WM_DROPFILES: {
+        HDROP hDrop = reinterpret_cast<HDROP>(wParam);
+        POINT dropPt{};
+        DragQueryPoint(hDrop, &dropPt);
+        const UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
+        std::vector<std::wstring> paths;
+        paths.reserve(count);
+        for (UINT i = 0; i < count; ++i) {
+            const UINT len = DragQueryFileW(hDrop, i, nullptr, 0);
+            if (len == 0) continue;
+            std::wstring buf(len + 1, L'\0');
+            if (DragQueryFileW(hDrop, i, buf.data(), len + 1) > 0) {
+                buf.resize(len);
+                paths.push_back(std::move(buf));
+            }
+        }
+        DragFinish(hDrop);
+        if (g_UI && !paths.empty()) {
+            g_UI->HandleDroppedPaths(paths, dropPt);
+        }
+        return 0;
+    }
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
         if (g_IsMiniMode) {
@@ -240,7 +292,6 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    // Pre-painted dark background brush (#0F141A) eliminates white startup flash
     HBRUSH darkBrush = CreateSolidBrush(RGB(15, 20, 26));
 
     WNDCLASSEXW wc{};
@@ -269,6 +320,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     g_MainHwnd = hwnd;
     EnableDarkTitleBar(hwnd);
+    DragAcceptFiles(hwnd, TRUE);
 
     if (!CreateDeviceD3D(hwnd)) {
         CleanupDeviceD3D();
@@ -282,17 +334,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
-    // Initialize Dear ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr; // Zero disk clutter; fast deterministic startup
+    io.IniFilename = nullptr;
 
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
-    // Core subsystems (library.json loads instantaneously before first frame)
     AudioEngine audio;
     audio.Init();
 
@@ -306,12 +356,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     artistPhotos.Init();
 
     MusicPlayerUI ui(audio, library, textures, artistPhotos);
+    g_UI = &ui;
     ui.Init(hwnd);
     ui.SetWindowCallbacks(
         [](bool enableMini) { ApplyMiniModeWindow(g_MainHwnd, enableMini); },
         []() { ResetMiniWindowSize(g_MainHwnd); },
         []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
+
+    // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.
+    const std::wstring startupFile = ParseStartupAudioArg();
+    if (!startupFile.empty()) {
+        ui.OpenStartupFile(startupFile);
+    }
 
     constexpr float clearColorFull[4] = { 0.059f, 0.078f, 0.102f, 1.00f }; // #0F141A
     constexpr float clearColorMini[4] = { 0.082f, 0.110f, 0.141f, 1.00f }; // #151C24
@@ -336,10 +393,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             CreateRenderTarget();
         }
 
-        // Upload up to 6 decoded cover textures per frame (keeps frame times rock solid)
         textures.PumpUploads(6);
 
-        // Advance queue / playlist cleanly on natural track EOF
         if (audio.ConsumeTrackEnded()) {
             ui.OnTrackEnded();
         }
@@ -355,10 +410,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, g_IsMiniMode ? clearColorMini : clearColorFull);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-        g_pSwapChain->Present(1, 0); // VSync
+        g_pSwapChain->Present(1, 0);
     }
 
-    // Clean teardown in reverse dependency order
+    g_UI = nullptr;
     artistPhotos.Shutdown();
     library.CancelScan();
     audio.Shutdown();

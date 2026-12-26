@@ -8,18 +8,35 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
 namespace {
 
 constexpr uint64_t kMaxTagReadBytes = 16 * 1024 * 1024;
+
+int64_t CurrentUnixSeconds() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::seconds>(now).count();
+}
+
+int64_t FileLastWriteUnixSeconds(const fs::path& p) {
+    std::error_code ec;
+    const auto ft = fs::last_write_time(p, ec);
+    if (ec) return CurrentUnixSeconds();
+    const auto sysNow = std::chrono::system_clock::now();
+    const auto fileNow = fs::file_time_type::clock::now();
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(ft - fileNow + sysNow);
+    return std::chrono::duration_cast<std::chrono::seconds>(sctp.time_since_epoch()).count();
+}
 
 uint64_t Fnv1a64(const unsigned char* data, size_t len) {
     uint64_t hash = 14695981039346656037ULL;
@@ -51,9 +68,7 @@ std::string ToUpperAscii(std::string s) {
 }
 
 bool IsSupportedAudioExt(const std::string& lowerExt) {
-    return lowerExt == ".mp3" || lowerExt == ".flac" || lowerExt == ".wav" ||
-           lowerExt == ".ogg" || lowerExt == ".m4a" || lowerExt == ".aac" ||
-           lowerExt == ".wma" || lowerExt == ".opus" || lowerExt == ".mp2";
+    return TextUtil::IsSupportedAudioExtension(lowerExt);
 }
 
 uint32_t ReadBE32(const unsigned char* p) {
@@ -73,7 +88,7 @@ uint32_t ReadSyncsafe32(const unsigned char* p) {
     return (static_cast<uint32_t>(p[0] & 0x7F) << 21) |
            (static_cast<uint32_t>(p[1] & 0x7F) << 14) |
            (static_cast<uint32_t>(p[2] & 0x7F) << 7) |
-           static_cast<uint32_t>(p[3] & 0x7F);
+           (static_cast<uint32_t>(p[3] & 0x7F));
 }
 
 uint32_t ReadLE32(const unsigned char* p) {
@@ -124,7 +139,6 @@ std::string DecodeSingleByteTag(const unsigned char* data, size_t len) {
         return TextUtil::Trim(std::string(reinterpret_cast<const char*>(data), len));
     }
 
-    // Legacy Russian MP3 tags frequently store Windows-1251 bytes inside Latin-1 frames.
     const int wlen = MultiByteToWideChar(1251, 0, reinterpret_cast<const char*>(data), static_cast<int>(len), nullptr, 0);
     if (wlen <= 0) return {};
     std::wstring wide(static_cast<size_t>(wlen), L'\0');
@@ -138,12 +152,12 @@ std::string DecodeId3Text(const unsigned char* data, size_t len) {
     const unsigned char* payload = data + 1;
     size_t plen = len - 1;
 
-    if (encoding == 3) { // UTF-8
+    if (encoding == 3) {
         while (plen > 0 && payload[plen - 1] == 0) --plen;
         return TextUtil::Trim(std::string(reinterpret_cast<const char*>(payload), plen));
     }
 
-    if (encoding == 1 || encoding == 2) { // UTF-16 with BOM or UTF-16BE
+    if (encoding == 1 || encoding == 2) {
         bool bigEndian = (encoding == 2);
         if (plen >= 2) {
             if (payload[0] == 0xFF && payload[1] == 0xFE) {
@@ -170,7 +184,6 @@ std::string DecodeId3Text(const unsigned char* data, size_t len) {
         return TextUtil::Trim(TextUtil::WideToUtf8(wide));
     }
 
-    // encoding == 0 (ISO-8859-1 / legacy CP1251)
     return DecodeSingleByteTag(payload, plen);
 }
 
@@ -264,19 +277,16 @@ void ParseApicFrame(const unsigned char* data, size_t len, bool isId3v22, std::v
 
     if (isId3v22) {
         if (pos + 4 >= len) return;
-        pos += 3; // 3-byte image format ("JPG"/"PNG")
+        pos += 3;
     } else {
-        // Null-terminated MIME type
         while (pos < len && data[pos] != 0) ++pos;
         if (pos + 2 >= len) return;
         ++pos;
     }
 
-    // Picture type byte (prefer front cover, accept first valid image)
     ++pos;
     if (pos >= len) return;
 
-    // Null-terminated description
     if (encoding == 1 || encoding == 2) {
         while (pos + 1 < len && !(data[pos] == 0 && data[pos + 1] == 0)) pos += 2;
         pos += 2;
@@ -306,7 +316,6 @@ void ParseId3Tags(FILE* f, uint64_t fileSize, ParsedTags& tags) {
             std::vector<unsigned char> buf(tagSize);
             if (std::fread(buf.data(), 1, tagSize, f) == tagSize) {
                 size_t pos = 0;
-                // Skip ID3v2.3 / v2.4 extended header if present
                 if ((major == 3 || major == 4) && (flags & 0x40) && pos + 4 <= buf.size()) {
                     const uint32_t extSize = (major == 4)
                         ? ReadSyncsafe32(buf.data() + pos)
@@ -360,7 +369,6 @@ void ParseId3Tags(FILE* f, uint64_t fileSize, ParsedTags& tags) {
         }
     }
 
-    // ID3v1 fallback at EOF (128 bytes)
     if (fileSize >= 128 && (tags.title.empty() || tags.artist.empty() || tags.album.empty() || tags.genre.empty())) {
         if (std::fseek(f, -128, SEEK_END) == 0) {
             unsigned char v1[128];
@@ -390,7 +398,7 @@ void ParseFlacMetadata(FILE* f, ParsedTags& tags) {
 
         if (blockLen > kMaxTagReadBytes) break;
 
-        if (blockType == 0 && blockLen >= 18) { // STREAMINFO
+        if (blockType == 0 && blockLen >= 18) {
             std::vector<unsigned char> buf(blockLen);
             if (std::fread(buf.data(), 1, blockLen, f) != blockLen) break;
             const uint32_t sampleRate =
@@ -410,7 +418,7 @@ void ParseFlacMetadata(FILE* f, ParsedTags& tags) {
             if (sampleRate > 0 && totalSamples > 0) {
                 tags.flacDurationSeconds = static_cast<double>(totalSamples) / static_cast<double>(sampleRate);
             }
-        } else if (blockType == 4) { // VORBIS_COMMENT
+        } else if (blockType == 4) {
             std::vector<unsigned char> buf(blockLen);
             if (std::fread(buf.data(), 1, blockLen, f) != blockLen) break;
             size_t pos = 0;
@@ -442,12 +450,12 @@ void ParseFlacMetadata(FILE* f, ParsedTags& tags) {
                     }
                 }
             }
-        } else if (blockType == 6 && tags.coverBytes.empty()) { // PICTURE
+        } else if (blockType == 6 && tags.coverBytes.empty()) {
             std::vector<unsigned char> buf(blockLen);
             if (std::fread(buf.data(), 1, blockLen, f) != blockLen) break;
             size_t pos = 0;
             if (pos + 8 <= buf.size()) {
-                pos += 4; // picture type
+                pos += 4;
                 const uint32_t mimeLen = ReadBE32(buf.data() + pos);
                 pos += 4;
                 if (mimeLen <= buf.size() - pos) {
@@ -458,7 +466,7 @@ void ParseFlacMetadata(FILE* f, ParsedTags& tags) {
                         if (descLen <= buf.size() - pos) {
                             pos += descLen;
                             if (pos + 20 <= buf.size()) {
-                                pos += 16; // width, height, depth, indexed colors
+                                pos += 16;
                                 const uint32_t dataLen = ReadBE32(buf.data() + pos);
                                 pos += 4;
                                 if (dataLen > 64 && dataLen <= buf.size() - pos) {
@@ -547,6 +555,24 @@ void PopulateDerivedFields(TrackItem& t) {
     t.albumLower = TextUtil::ToLowerUtf8(t.album);
 }
 
+void EnsureValidCustomOrder(std::vector<TrackItem>& tracks) {
+    bool allZero = true;
+    for (const auto& t : tracks) {
+        if (t.customOrderIndex != 0) {
+            allZero = false;
+            break;
+        }
+    }
+    if (allZero && !tracks.empty()) {
+        std::sort(tracks.begin(), tracks.end(), [](const TrackItem& a, const TrackItem& b) {
+            return a.titleLower < b.titleLower;
+        });
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            tracks[i].customOrderIndex = static_cast<int>(i);
+        }
+    }
+}
+
 } // namespace
 
 Library::Library() {
@@ -594,6 +620,7 @@ void Library::LoadIndex() {
     std::vector<TrackItem> loaded;
     loaded.reserve(doc["tracks"].size());
 
+    int fallbackIdx = 0;
     for (const auto& j : doc["tracks"]) {
         if (!j.is_object()) continue;
         TrackItem t;
@@ -611,13 +638,15 @@ void Library::LoadIndex() {
         t.year = j.value("year", 0);
         t.isSkipped = j.value("isSkipped", false);
         t.rating = std::clamp(j.value("rating", 0), 0, 10);
+        t.customOrderIndex = j.value("customOrderIndex", fallbackIdx);
+        t.addedTimestamp = j.value("addedTimestamp", int64_t{ 0 });
+        t.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
+        ++fallbackIdx;
         PopulateDerivedFields(t);
         loaded.push_back(std::move(t));
     }
 
-    std::sort(loaded.begin(), loaded.end(), [](const TrackItem& a, const TrackItem& b) {
-        return a.titleLower < b.titleLower;
-    });
+    EnsureValidCustomOrder(loaded);
 
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -649,12 +678,15 @@ void Library::SaveIndex() {
             { "durationSeconds", t.durationSeconds },
             { "year", t.year },
             { "isSkipped", t.isSkipped },
-            { "rating", t.rating }
+            { "rating", t.rating },
+            { "customOrderIndex", t.customOrderIndex },
+            { "addedTimestamp", t.addedTimestamp },
+            { "lastPlayedTimestamp", t.lastPlayedTimestamp }
         });
     }
 
     nlohmann::json root = {
-        { "version", 1 },
+        { "version", 2 },
         { "tracks", std::move(arr) }
     };
 
@@ -687,6 +719,124 @@ void Library::CancelScan() {
         scanThread_.join();
     }
     scanning_.store(false);
+}
+
+std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstring>& pathsWide) {
+    std::vector<std::string> resultPaths;
+    std::vector<std::pair<std::wstring, uint64_t>> filesToImport;
+    std::error_code ec;
+
+    for (const auto& rawPath : pathsWide) {
+        if (rawPath.empty()) continue;
+        const fs::path p(rawPath);
+        if (!fs::exists(p, ec)) {
+            ec.clear();
+            continue;
+        }
+        if (fs::is_directory(p, ec)) {
+            ec.clear();
+            for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end;
+                 it != end;
+                 it.increment(ec)) {
+                if (ec) {
+                    ec.clear();
+                    continue;
+                }
+                if (!it->is_regular_file(ec)) {
+                    ec.clear();
+                    continue;
+                }
+                const std::string ext = ToLowerAscii(TextUtil::WideToUtf8(it->path().extension().wstring()));
+                if (!IsSupportedAudioExt(ext)) continue;
+                const uint64_t fsz = it->file_size(ec);
+                if (ec) {
+                    ec.clear();
+                    continue;
+                }
+                filesToImport.emplace_back(it->path().wstring(), fsz);
+            }
+        } else if (fs::is_regular_file(p, ec)) {
+            const std::string ext = ToLowerAscii(TextUtil::WideToUtf8(p.extension().wstring()));
+            if (!IsSupportedAudioExt(ext)) continue;
+            const uint64_t fsz = fs::file_size(p, ec);
+            if (ec) {
+                ec.clear();
+                continue;
+            }
+            filesToImport.emplace_back(p.wstring(), fsz);
+        }
+    }
+
+    if (filesToImport.empty()) {
+        return resultPaths;
+    }
+
+    std::unordered_map<std::string, size_t> existingIdx;
+    int maxOrder = -1;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        existingIdx.reserve(tracks_.size());
+        for (size_t i = 0; i < tracks_.size(); ++i) {
+            existingIdx[tracks_[i].filePath] = i;
+            if (tracks_[i].customOrderIndex > maxOrder) maxOrder = tracks_[i].customOrderIndex;
+        }
+    }
+
+    std::unordered_map<std::wstring, std::string> folderCoverCache;
+    std::vector<TrackItem> newTracks;
+    std::unordered_set<std::string> seenResult;
+
+    for (const auto& entry : filesToImport) {
+        const std::string utf8Path = TextUtil::WideToUtf8(entry.first);
+        if (seenResult.insert(utf8Path).second) {
+            resultPaths.push_back(utf8Path);
+        }
+
+        auto exIt = existingIdx.find(utf8Path);
+        if (exIt != existingIdx.end()) {
+            continue;
+        }
+
+        TrackItem parsed = ParseTrackFile(entry.first, entry.second);
+        if (parsed.coverPath.empty()) {
+            const std::wstring dir = fs::path(entry.first).parent_path().wstring();
+            auto cit = folderCoverCache.find(dir);
+            if (cit == folderCoverCache.end()) {
+                std::string found = FindFolderCover(dir);
+                folderCoverCache[dir] = found;
+                parsed.coverPath = std::move(found);
+            } else {
+                parsed.coverPath = cit->second;
+            }
+        }
+        parsed.customOrderIndex = ++maxOrder;
+        parsed.addedTimestamp = CurrentUnixSeconds();
+        newTracks.push_back(std::move(parsed));
+    }
+
+    if (!newTracks.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(dataMutex_);
+            std::unordered_set<std::string> present;
+            present.reserve(tracks_.size());
+            for (const auto& t : tracks_) present.insert(t.filePath);
+
+            int curMax = -1;
+            for (const auto& t : tracks_) {
+                if (t.customOrderIndex > curMax) curMax = t.customOrderIndex;
+            }
+            for (auto& nt : newTracks) {
+                if (present.insert(nt.filePath).second) {
+                    nt.customOrderIndex = ++curMax;
+                    tracks_.push_back(std::move(nt));
+                }
+            }
+        }
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+
+    return resultPaths;
 }
 
 std::string Library::GetStatusText() const {
@@ -760,6 +910,100 @@ bool Library::SetTrackRating(const std::string& utf8FilePath, int rating) {
     return updated;
 }
 
+bool Library::MarkTrackPlayed(const std::string& utf8FilePath, int64_t unixTimestampSec) {
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& t : tracks_) {
+            if (t.filePath == utf8FilePath) {
+                t.lastPlayedTimestamp = unixTimestampSec;
+                updated = true;
+                break;
+            }
+        }
+    }
+    if (updated) {
+        SaveIndex();
+    }
+    return updated;
+}
+
+bool Library::ReorderTrackCustom(
+    const std::string& draggedPath,
+    const std::string& targetPath,
+    bool insertAfter,
+    const std::vector<std::string>& visibleOrderPaths) {
+    if (draggedPath.empty() || targetPath.empty() || draggedPath == targetPath) {
+        return false;
+    }
+
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (tracks_.size() < 2) return false;
+
+        std::unordered_map<std::string, size_t> idxByPath;
+        idxByPath.reserve(tracks_.size());
+        for (size_t i = 0; i < tracks_.size(); ++i) {
+            idxByPath[tracks_[i].filePath] = i;
+        }
+        if (!idxByPath.count(draggedPath) || !idxByPath.count(targetPath)) {
+            return false;
+        }
+
+        // Build complete ordered path list: visible order first (if any), then remaining tracks in customOrderIndex order.
+        std::vector<std::string> order;
+        order.reserve(tracks_.size());
+        std::unordered_set<std::string> added;
+        added.reserve(tracks_.size());
+
+        for (const auto& p : visibleOrderPaths) {
+            if (idxByPath.count(p) && added.insert(p).second) {
+                order.push_back(p);
+            }
+        }
+
+        std::vector<size_t> remaining;
+        for (size_t i = 0; i < tracks_.size(); ++i) {
+            if (!added.count(tracks_[i].filePath)) {
+                remaining.push_back(i);
+            }
+        }
+        std::sort(remaining.begin(), remaining.end(), [&](size_t a, size_t b) {
+            if (tracks_[a].customOrderIndex != tracks_[b].customOrderIndex) {
+                return tracks_[a].customOrderIndex < tracks_[b].customOrderIndex;
+            }
+            return tracks_[a].titleLower < tracks_[b].titleLower;
+        });
+        for (size_t i : remaining) {
+            order.push_back(tracks_[i].filePath);
+        }
+
+        auto dragIt = std::find(order.begin(), order.end(), draggedPath);
+        if (dragIt == order.end()) return false;
+        order.erase(dragIt);
+
+        auto targIt = std::find(order.begin(), order.end(), targetPath);
+        if (targIt == order.end()) return false;
+        if (insertAfter) ++targIt;
+        order.insert(targIt, draggedPath);
+
+        for (size_t i = 0; i < order.size(); ++i) {
+            const size_t trackIdx = idxByPath[order[i]];
+            if (tracks_[trackIdx].customOrderIndex != static_cast<int>(i)) {
+                tracks_[trackIdx].customOrderIndex = static_cast<int>(i);
+                changed = true;
+            }
+        }
+    }
+
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+    return changed;
+}
+
 std::string Library::SaveCoverBytes(const unsigned char* data, size_t size) {
     if (!data || size < 64) return {};
 
@@ -812,6 +1056,7 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
     const fs::path p(filePathWide);
     t.filePath = TextUtil::WideToUtf8(filePathWide);
     t.fileSizeBytes = fileSizeBytes;
+    t.addedTimestamp = FileLastWriteUnixSeconds(p);
 
     const std::string lowerExt = ToLowerAscii(TextUtil::WideToUtf8(p.extension().wstring()));
     ParsedTags tags;
@@ -832,7 +1077,6 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
     t.genre = TextUtil::Trim(tags.genre);
     t.year = tags.year;
 
-    // Filename & parent folder fallbacks when tags are incomplete
     std::string stem = StripLeadingTrackNumber(TextUtil::Trim(TextUtil::WideToUtf8(p.stem().wstring())));
     if (t.title.empty()) {
         const size_t dash = stem.find(" - ");
@@ -850,7 +1094,6 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
         }
     }
 
-    // Duration & audio stream quality
     int sampleRate = tags.sampleRate;
     int bitsPerSample = tags.bitsPerSample;
     if (lowerExt == ".flac" && tags.flacDurationSeconds > 0.0) {
@@ -889,14 +1132,15 @@ void Library::ScanWorker(std::wstring folderWide) {
         return;
     }
 
-    // Build lookup map of existing tracks so rescans skip unchanged files instantaneously.
     std::unordered_map<std::string, TrackItem> existingMap;
     std::unordered_map<std::wstring, std::string> folderCoverCache;
+    int maxOrder = -1;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         existingMap.reserve(tracks_.size());
         for (const auto& t : tracks_) {
             existingMap[t.filePath] = t;
+            if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
         }
     }
 
@@ -948,7 +1192,6 @@ void Library::ScanWorker(std::wstring folderWide) {
 
         TrackItem parsed = ParseTrackFile(entry.path, entry.size);
 
-        // Fallback to cover.jpg / folder.jpg in the same directory when embedded artwork is absent.
         if (parsed.coverPath.empty()) {
             const std::wstring dir = fs::path(entry.path).parent_path().wstring();
             auto cit = folderCoverCache.find(dir);
@@ -961,16 +1204,19 @@ void Library::ScanWorker(std::wstring folderWide) {
             }
         }
 
-        // Preserve existing user metadata (isSkipped & rating) when a track is re-parsed on rescan.
         if (it != existingMap.end()) {
             parsed.isSkipped = it->second.isSkipped;
             parsed.rating = it->second.rating;
+            parsed.customOrderIndex = it->second.customOrderIndex;
+            parsed.addedTimestamp = it->second.addedTimestamp > 0 ? it->second.addedTimestamp : parsed.addedTimestamp;
+            parsed.lastPlayedTimestamp = it->second.lastPlayedTimestamp;
+        } else {
+            parsed.customOrderIndex = ++maxOrder;
         }
 
         existingMap[utf8Path] = std::move(parsed);
         ++newlyAddedOrUpdated;
 
-        // Publish progressive snapshots every 150 new tracks so the table populates live.
         if (newlyAddedOrUpdated % 150 == 0) {
             std::vector<TrackItem> snapshot;
             snapshot.reserve(existingMap.size());
@@ -1059,6 +1305,56 @@ std::vector<AlbumItem> Library::BuildAlbums(const std::vector<TrackItem>& tracks
     std::sort(result.begin(), result.end(), [](const AlbumItem& a, const AlbumItem& b) {
         if (a.titleLower != b.titleLower) return a.titleLower < b.titleLower;
         return a.artistLower < b.artistLower;
+    });
+
+    return result;
+}
+
+std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem>& tracks) {
+    struct ArtistAgg {
+        ArtistSummaryItem item;
+        std::unordered_set<std::string> albumKeys;
+    };
+
+    std::unordered_map<std::string, ArtistAgg> map;
+    map.reserve(tracks.size() / 12 + 16);
+
+    for (const auto& t : tracks) {
+        auto it = map.find(t.artistLower);
+        if (it == map.end()) {
+            ArtistAgg agg;
+            agg.item.name = t.artist;
+            agg.item.nameLower = t.artistLower;
+            agg.item.coverPath = t.coverPath;
+            agg.item.trackCount = 1;
+            agg.item.totalDurationSeconds = t.durationSeconds;
+            agg.albumKeys.insert(t.albumLower);
+            map.emplace(t.artistLower, std::move(agg));
+        } else {
+            auto& agg = it->second;
+            agg.item.trackCount += 1;
+            agg.item.totalDurationSeconds += t.durationSeconds;
+            agg.albumKeys.insert(t.albumLower);
+            if (agg.item.coverPath.empty() && !t.coverPath.empty()) {
+                agg.item.coverPath = t.coverPath;
+            }
+        }
+    }
+
+    std::vector<ArtistSummaryItem> result;
+    result.reserve(map.size());
+    for (auto& kv : map) {
+        auto& agg = kv.second;
+        agg.item.albumCount = static_cast<int>(agg.albumKeys.size());
+        agg.item.subtitleText =
+            TextUtil::FormatAlbumCountRu(static_cast<size_t>(agg.item.albumCount)) +
+            u8" • " +
+            TextUtil::FormatTrackCountRu(static_cast<size_t>(agg.item.trackCount));
+        result.push_back(std::move(agg.item));
+    }
+
+    std::sort(result.begin(), result.end(), [](const ArtistSummaryItem& a, const ArtistSummaryItem& b) {
+        return a.nameLower < b.nameLower;
     });
 
     return result;

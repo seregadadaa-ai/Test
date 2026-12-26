@@ -25,6 +25,10 @@ public:
     void StartScanFolder(const std::string& utf8Folder);
     void CancelScan();
 
+    // Synchronously imports audio files/folders (used by Explorer Drag & Drop and CLI file launch).
+    // Returns ordered UTF-8 file paths of valid imported/existing audio files.
+    std::vector<std::string> AddPathsImmediate(const std::vector<std::wstring>& pathsWide);
+
     bool IsScanning() const { return scanning_.load(); }
     uint64_t GetVersion() const { return version_.load(); }
     std::string GetStatusText() const;
@@ -33,8 +37,15 @@ public:
     bool RemoveTrack(const std::string& utf8FilePath);
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
+    bool MarkTrackPlayed(const std::string& utf8FilePath, int64_t unixTimestampSec);
+    bool ReorderTrackCustom(
+        const std::string& draggedPath,
+        const std::string& targetPath,
+        bool insertAfter,
+        const std::vector<std::string>& visibleOrderPaths);
 
     static std::vector<AlbumItem> BuildAlbums(const std::vector<TrackItem>& tracks);
+    static std::vector<ArtistSummaryItem> BuildArtists(const std::vector<TrackItem>& tracks);
 
 private:
     void EnsureDirectories();

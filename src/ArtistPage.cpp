@@ -13,6 +13,11 @@
 
 namespace {
 
+struct ArtistAlbumDragPayload {
+    char titleLower[256];
+    char artistLower[256];
+};
+
 constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.078f, 0.102f, 1.00f); // #0F141A
 constexpr ImVec4 ColBgBanner    = ImVec4(0.075f, 0.102f, 0.141f, 1.00f); // #131A24
 constexpr ImVec4 ColBgCard      = ImVec4(0.094f, 0.125f, 0.165f, 1.00f); // #18202A
@@ -535,6 +540,15 @@ void ArtistPage::Render(
         const bool hovered = ImGui::IsItemHovered();
         if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            ArtistAlbumDragPayload payload{};
+            std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", grp.titleLower.c_str());
+            std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", artistLower_.c_str());
+            ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
+            ImGui::Text(u8"Альбом: %s", grp.title.c_str());
+            ImGui::EndDragDropSource();
+        }
+
         float& anim = albumCardHoverAnim_[static_cast<size_t>(i)];
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
@@ -743,6 +757,12 @@ void ArtistPage::Render(
             const bool rowHover = ImGui::IsItemHovered();
             if (rowHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
+                ImGui::Text("%s — %s", tr.artist.c_str(), tr.title.c_str());
+                ImGui::EndDragDropSource();
+            }
+
             float& hAnim = trackRowHoverAnim_[static_cast<size_t>(row)];
             hAnim += ((rowHover ? 1.0f : 0.0f) - hAnim) * hoverSpeed;
 
@@ -844,55 +864,41 @@ void ArtistPage::Render(
     ImGui::PopFont();
 
     const float mGap = 8.0f;
-    const float mW = (rightW - mGap * 2.0f) / 3.0f;
     const float mH = 66.0f;
     const float mY = rwPos.y + 24.0f;
+    const float statW = std::clamp((rightW - mGap * 2.0f) * 0.25f, 58.0f, 76.0f);
+    const float genreW = std::max(84.0f, rightW - statW * 2.0f - mGap * 2.0f);
 
-    auto drawMetricCard = [&](int colIdx, const char* value, const char* label) {
-        const float mx = rwPos.x + colIdx * (mW + mGap);
-        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + mW, mY + mH), ToU32(ColBgCard), 8.0f);
-        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + mW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+    auto drawMetricCard = [&](float mx, float cardW, const char* value, const char* label) {
+        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBgCard), 8.0f);
+        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
 
-        ImGui::PushFont(fBold);
-        const ImVec2 vSz = ImGui::CalcTextSize(value);
-        rdl->AddText(fBold, 16.0f, ImVec2(mx + (mW - vSz.x) * 0.5f, mY + 14.0f), ToU32(ColTextPrimary), value);
-        ImGui::PopFont();
+        const ImVec2 vSz = fBold->CalcTextSizeA(15.5f, cardW - 6.0f, 0.0f, value);
+        rdl->AddText(fBold, 15.5f, ImVec2(mx + (cardW - vSz.x) * 0.5f, mY + 14.0f), ToU32(ColTextPrimary), value);
 
-        ImGui::PushFont(fSmall);
-        const ImVec2 lSz = ImGui::CalcTextSize(label);
-        rdl->AddText(fSmall, 11.5f, ImVec2(mx + (mW - lSz.x) * 0.5f, mY + 38.0f), ToU32(ColTextMuted), label);
-        ImGui::PopFont();
+        const ImVec2 lSz = fSmall->CalcTextSizeA(10.5f, cardW - 4.0f, 0.0f, label);
+        rdl->AddText(fSmall, 10.5f, ImVec2(mx + (cardW - lSz.x) * 0.5f, mY + 39.0f), ToU32(ColTextMuted), label);
     };
 
-    drawMetricCard(0, albumCountText_.c_str(), u8"АЛЬБОМОВ");
-    drawMetricCard(1, trackCountText_.c_str(), u8"ТРЕКОВ");
-    drawMetricCard(2, totalDurationText_.c_str(), u8"ДЛИТ.");
+    drawMetricCard(rwPos.x, statW, trackCountText_.c_str(), u8"ТРЕКОВ");
+    drawMetricCard(rwPos.x + statW + mGap, statW, totalDurationText_.c_str(), u8"ДЛИТ.");
+
+    // ЖАНРЫ raised into the same top row alongside ТРЕКОВ and ДЛИТ.
+    const float gx = rwPos.x + (statW + mGap) * 2.0f;
+    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gx + genreW, mY + mH), ToU32(ColBgCard), 8.0f);
+    rdl->AddRect(ImVec2(gx, mY), ImVec2(gx + genreW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+    AddClippedText(rdl, fSmall, 10.5f, ImVec2(gx + 10.0f, mY + 10.0f), genreW - 18.0f, ToU32(ColTextMuted), u8"ЖАНРЫ");
+
+    const ImVec4 gClip(gx + 10.0f, mY + 26.0f, gx + genreW - 10.0f, mY + mH - 6.0f);
+    rdl->AddText(fSmall, 12.5f, ImVec2(gx + 10.0f, mY + 27.0f), ToU32(ColTextPrimary), genresText_.c_str(), nullptr, std::max(40.0f, genreW - 20.0f), &gClip);
+
+    ImGui::SetCursorPos(ImVec2((statW + mGap) * 2.0f, 24.0f));
+    ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(genreW, mH));
+    if (ImGui::IsItemHovered() && !genresText_.empty()) {
+        ImGui::SetTooltip("%s", genresText_.c_str());
+    }
 
     float cursorY = 108.0f;
-    ImGui::SetCursorPos(ImVec2(2.0f, cursorY));
-    ImGui::PushFont(fSmall);
-    ImGui::TextColored(ColTextMuted, u8"ЖАНРЫ");
-    ImGui::PopFont();
-    cursorY += 22.0f;
-
-    ImGui::SetCursorPos(ImVec2(0.0f, cursorY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
-    ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
-    const float genreBoxH = 66.0f;
-    ImGui::BeginChild("##ArtistGenresBox", ImVec2(rightW, genreBoxH), ImGuiChildFlags_Border,
-        ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(2);
-    ImGui::PushFont(fSmall);
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(ColTextPrimary, "%s", genresText_.c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::PopFont();
-    ImGui::EndChild();
-
-    cursorY += genreBoxH + 18.0f;
     ImGui::SetCursorPos(ImVec2(2.0f, cursorY));
     ImGui::PushFont(fSmall);
     ImGui::TextColored(ColTextMuted, u8"ТОП ТРЕКИ ИСПОЛНИТЕЛЯ");
@@ -925,6 +931,11 @@ void ArtistPage::Render(
             if (callbacks.onPlayTrack) {
                 callbacks.onPlayTrack(tr.filePath, allTrackPaths_);
             }
+        }
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
+            ImGui::Text("%s — %s", tr.artist.c_str(), tr.title.c_str());
+            ImGui::EndDragDropSource();
         }
 
         const ImVec2 pMax(pMin.x + pW, pMin.y + pH);

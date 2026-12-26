@@ -25,16 +25,22 @@ public:
     void Shutdown();
 
     // Call ONLY from the DX11 render thread.
-    // Returns cached SRV immediately, or schedules an async background decode and returns nullptr.
-    ID3D11ShaderResourceView* GetOrRequest(const std::string& utf8Path);
+    // Returns cached 400x400 SRV immediately, or schedules an async background decode and returns nullptr.
+    // If fallbackAudioPath is provided and an existing cached cover on disk is smaller than 400 px,
+    // it is automatically regenerated at 400x400 (JPEG 90%) from the audio file's embedded/folder cover.
+    ID3D11ShaderResourceView* GetOrRequest(const std::string& utf8Path, const std::string& fallbackAudioPath = {});
 
-    // Returns cached 512x512 HD SRV immediately (for mini-player), or schedules async decode and returns nullptr.
+    // Returns cached 512x512 HD SRV immediately, or schedules async decode and returns nullptr.
     ID3D11ShaderResourceView* GetOrRequestHD(const std::string& utf8Path);
+
+    // Returns cached original full-resolution cover texture (500–1500+ px) extracted directly
+    // from audioFilePath's embedded tags (or folder cover). Keeps only the active track's HD texture in RAM/VRAM.
+    ID3D11ShaderResourceView* GetOriginalCoverTexture(const std::string& audioFilePath);
 
     // Returns cached 48x48 box-blurred SRV immediately, or schedules async decode+blur and returns nullptr.
     ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path);
 
-    // Releases normal, HD & blurred cached textures for utf8Path so the next request reloads fresh pixels.
+    // Releases normal, HD, original & blurred cached textures for utf8Path so the next request reloads fresh pixels.
     void Invalidate(const std::string& utf8Path);
 
     // Uploads up to maxPerFrame decoded RGBA textures to DX11. Call once per frame on render thread.
@@ -45,22 +51,31 @@ public:
 
     void Clear();
 
-    // Decodes an image from memory, downsamples proportionally to <= maxDim, and saves as JPEG (Unicode path).
+    // Decodes an image from memory, downsamples proportionally to <= maxDim, and saves as JPEG quality 90% (Unicode path).
     static bool SaveThumbnailJpeg(
         const unsigned char* data,
         size_t size,
         const std::wstring& outPath,
-        int maxDim = 512);
+        int maxDim = 400);
+
+    // Fast header-only dimension probe for an image file on disk (Unicode path).
+    static bool GetImageFileDimensions(const std::wstring& pathWide, int& outW, int& outH);
+
+    // Extracts raw original cover image bytes directly from an audio file via TagLib
+    // (MP3 APIC, FLAC Picture, MP4 covr, Ogg Vorbis/Opus Picture), or falls back to folder cover.
+    static bool ExtractOriginalCoverBytes(const std::wstring& audioPathWide, std::vector<unsigned char>& outBytes);
 
 private:
     enum class Variant {
         Normal,
         Blurred,
-        HD
+        HD,
+        Original
     };
 
     struct DecodeRequest {
         std::string path;
+        std::string fallbackAudioPath;
         Variant variant = Variant::Normal;
     };
 
@@ -83,6 +98,7 @@ private:
     std::unordered_map<std::string, ID3D11ShaderResourceView*> srvs_;
     std::unordered_set<std::string> failedPaths_;
     std::unordered_set<std::string> pendingPaths_;
+    std::unordered_set<std::string> upgradeAttemptedPaths_;
 
     std::unordered_map<std::string, ID3D11ShaderResourceView*> blurredSrvs_;
     std::unordered_set<std::string> blurredFailedPaths_;
@@ -91,6 +107,13 @@ private:
     std::unordered_map<std::string, ID3D11ShaderResourceView*> hdSrvs_;
     std::unordered_set<std::string> hdFailedPaths_;
     std::unordered_set<std::string> hdPendingPaths_;
+
+    // Single active original full-resolution cover texture (for mini-player)
+    std::string originalTargetAudioPath_;
+    std::string originalLoadedAudioPath_;
+    ID3D11ShaderResourceView* originalSrv_ = nullptr;
+    bool originalPending_ = false;
+    bool originalFailed_ = false;
 
     // Background worker sync
     std::mutex reqMutex_;

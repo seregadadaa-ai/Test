@@ -1328,10 +1328,20 @@ std::string Library::SaveCoverBytes(const unsigned char* data, size_t size) {
 
     std::error_code ec;
     if (fs::exists(fs::path(outWide), ec)) {
+        int existingW = 0;
+        int existingH = 0;
+        if (TextureCache::GetImageFileDimensions(outWide, existingW, existingH) &&
+            std::max(existingW, existingH) >= 400) {
+            return outUtf8;
+        }
+        // Existing cached file is missing metadata or smaller than 400 px: regenerate from source bytes
+        if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 400)) {
+            return outUtf8;
+        }
         return outUtf8;
     }
 
-    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 512)) {
+    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 400)) {
         return outUtf8;
     }
     return {};

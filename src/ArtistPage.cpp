@@ -523,7 +523,7 @@ void ArtistPage::Render(
     ImGui::PopStyleColor(3);
     DrawVectorPlus(bdl, ImVec2(nameX + 146.0f + 16.0f, bPos.y + btnY + 15.0f), 5.2f, ToU32(ColTextPrimary));
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(u8"Добавить все треки в очередь");
+        ImGui::SetTooltip(u8"Добавить все треки в плейлист");
     }
 
     const float backBtnW = 152.0f;
@@ -626,7 +626,7 @@ void ArtistPage::Render(
                 ref.artist = artistName_;
                 callbacks.onAddAlbumListenLater(ref);
             }
-            if (ImGui::MenuItem(u8"Добавить альбом в очередь") && callbacks.onEnqueueAll) {
+            if (ImGui::MenuItem(u8"Добавить альбом в плейлист") && callbacks.onEnqueueAll) {
                 callbacks.onEnqueueAll(grp.trackPaths);
             }
             ImGui::EndPopup();
@@ -860,7 +860,7 @@ void ArtistPage::Render(
                     ref.artist = artistName_;
                     callbacks.onAddAlbumListenLater(ref);
                 }
-                if (ImGui::MenuItem(u8"Трек в очередь") && callbacks.onEnqueueAll) {
+                if (ImGui::MenuItem(u8"Добавить трек в плейлист") && callbacks.onEnqueueAll) {
                     callbacks.onEnqueueAll({ tr.filePath });
                 }
                 if (callbacks.onEditTags) {

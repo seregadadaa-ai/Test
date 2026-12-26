@@ -130,6 +130,28 @@ void SetWindowCornerRounding(HWND hwnd, bool rounded) {
     FreeLibrary(dwm);
 }
 
+void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
+    if (!g_pSwapChain || !g_pd3dDevice || !g_pd3dDeviceContext || width == 0 || height == 0) {
+        return;
+    }
+    if (width == g_SwapChainW && height == g_SwapChainH && g_mainRenderTargetView) {
+        return;
+    }
+    g_pd3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+    CleanupRenderTarget();
+    if (SUCCEEDED(g_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
+        g_SwapChainW = width;
+        g_SwapChainH = height;
+        CreateRenderTarget();
+        g_ResizeWidth = 0;
+        g_ResizeHeight = 0;
+    } else {
+        g_ResizeWidth = width;
+        g_ResizeHeight = height;
+    }
+    (void)hwnd;
+}
+
 void SyncSwapChainSizeFromClient(HWND hwnd) {
     if (!hwnd) return;
     RECT crc{};
@@ -137,10 +159,28 @@ void SyncSwapChainSizeFromClient(HWND hwnd) {
         const UINT cw = static_cast<UINT>(crc.right - crc.left);
         const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
         if (cw > 0 && ch > 0) {
-            g_ResizeWidth = cw;
-            g_ResizeHeight = ch;
+            ResizeSwapChainImmediate(hwnd, cw, ch);
         }
     }
+}
+
+void EnablePerMonitorDpiAwareness() {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        using SetDpiContextFn = BOOL(WINAPI*)(HANDLE);
+        auto setCtx = reinterpret_cast<SetDpiContextFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
+        if (setCtx) {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (DPI_AWARENESS_CONTEXT)-4
+            if (setCtx(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)))) {
+                return;
+            }
+            // Fallback to PER_MONITOR_AWARE (-3)
+            if (setCtx(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-3)))) {
+                return;
+            }
+        }
+    }
+    SetProcessDPIAware();
 }
 
 void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
@@ -261,11 +301,21 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     switch (msg) {
-    case WM_SIZE:
+    case WM_SIZE: {
         if (wParam == SIZE_MINIMIZED) return 0;
+        RECT crc{};
+        if (GetClientRect(hWnd, &crc)) {
+            const UINT cw = static_cast<UINT>(crc.right - crc.left);
+            const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
+            if (cw > 0 && ch > 0) {
+                ResizeSwapChainImmediate(hWnd, cw, ch);
+                return 0;
+            }
+        }
         g_ResizeWidth = LOWORD(lParam);
         g_ResizeHeight = HIWORD(lParam);
         return 0;
+    }
     case WM_SYSCOMMAND: {
         const WPARAM cmd = (wParam & 0xFFF0);
         if (cmd == SC_KEYMENU) return 0;
@@ -319,6 +369,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+    EnablePerMonitorDpiAwareness();
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     HBRUSH darkBrush = CreateSolidBrush(RGB(15, 20, 26));

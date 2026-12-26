@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -49,11 +50,17 @@ public:
     static bool ProbeAudioInfo(const std::string& utf8Path, AudioProbeInfo& outInfo);
 
 private:
-    void DestroyCurrentSoundLocked();
+    void DestroySlotLocked(int slot);
+    void ReapExpiredFadeSlotsLocked();
 
     mutable std::mutex mutex_;
     ma_engine* engine_ = nullptr;
-    ma_sound* sound_ = nullptr;
+    ma_sound* sounds_[2] = { nullptr, nullptr };
+    bool slotAllocated_[2] = { false, false };
+    bool slotFadingOut_[2] = { false, false };
+    std::chrono::steady_clock::time_point slotFadeStopAt_[2]{};
+    int activeSlot_ = 0;
+
     bool initialized_ = false;
     bool hasSound_ = false;
     bool isPlaying_ = false;

@@ -69,6 +69,7 @@ private:
     void RenderRatingPopup();
     void RenderTabNameModal();
     void RenderCustomTagsModal();
+    void RenderClearPlaylistConfirmModal();
 
     void RenderTracksTab();
     void RenderArtistsTab();
@@ -82,7 +83,7 @@ private:
 
     void RenderTrackTable(const char* tableId, const std::vector<size_t>& indices, bool showArtist, bool showAlbum, bool allowCustomReorder);
     void RenderTrackContextMenu(const TrackItem& track, const std::vector<size_t>& contextList, size_t trackIndex);
-    void RenderCoverBox(const std::string& coverPath, float size, float rounding, const char* fallbackId);
+    void RenderCoverBox(const std::string& coverPath, float size, float rounding, const char* fallbackId, const std::string& fallbackAudioPath = {});
     void RenderCoverBoxFit(const std::string& coverPath, float w, float h, float rounding, uint32_t roundFlags = 0);
     void RenderAlbumCardGrid(const char* id, const std::vector<AlbumItem>& albums, float cardWidth);
     void RenderArtistCardGrid(const char* id, const std::vector<ArtistSummaryItem>& artists, float cardWidth);
@@ -131,6 +132,7 @@ private:
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
+    ImFont* fontSubHeader_ = nullptr;
     ImFont* fontHeader_ = nullptr;
     ImFont* fontStat_ = nullptr;
     ImFont* fontSmall_ = nullptr;
@@ -256,4 +258,5 @@ private:
     float modalBackdropAlpha_ = 0.0f;
     bool miniVolPopupOpen_ = false;
     float miniVolPopupHoverGrace_ = 0.0f;
+    bool openClearPlaylistModalRequested_ = false;
 };

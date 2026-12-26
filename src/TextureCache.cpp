@@ -2,10 +2,29 @@
 
 #include "Models.h"
 
+// TagLib headers (static build via TAGLIB_STATIC)
+#include <tbytevector.h>
+#include <tstring.h>
+#include <tstringlist.h>
+#include <mpegfile.h>
+#include <id3v2tag.h>
+#include <attachedpictureframe.h>
+#include <flacfile.h>
+#include <flacpicture.h>
+#include <xiphcomment.h>
+#include <mp4file.h>
+#include <mp4tag.h>
+#include <mp4coverart.h>
+#include <mp4item.h>
+#include <vorbisfile.h>
+#include <opusfile.h>
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_FAILURE_STRINGS
@@ -14,12 +33,23 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
+namespace fs = std::filesystem;
+
 namespace {
 
-constexpr int kMaxCoverUploadDim = 256;
+constexpr int kMaxCoverUploadDim = 400;
 constexpr int kMaxCoverHdUploadDim = 512;
+constexpr int kMaxOriginalUploadDim = 2048;
+constexpr int kCoverJpegQuality = 90;
 constexpr int kMaxSourceDim = 8192;
-constexpr size_t kMaxCoverFileBytes = 25 * 1024 * 1024;
+constexpr size_t kMaxCoverFileBytes = 32 * 1024 * 1024;
+
+std::string ToLowerAsciiLocal(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
+}
 
 bool ReadWholeFileWide(const std::wstring& path, std::vector<unsigned char>& out) {
     out.clear();
@@ -138,7 +168,6 @@ void BoxBlur4Passes(std::vector<unsigned char>& rgba, int w, int h) {
     std::vector<unsigned char> tmp(rgba.size());
 
     for (int pass = 0; pass < 4; ++pass) {
-        // Horizontal pass (radius 1, 3-tap average with edge clamping)
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
                 const int xm = std::max(0, x - 1);
@@ -153,7 +182,6 @@ void BoxBlur4Passes(std::vector<unsigned char>& rgba, int w, int h) {
                 tmp[ic + 3] = 255;
             }
         }
-        // Vertical pass (radius 1, 3-tap average with edge clamping)
         for (int y = 0; y < h; ++y) {
             const int ym = std::max(0, y - 1);
             const int yp = std::min(h - 1, y + 1);
@@ -176,6 +204,26 @@ void StbiWriteToFileCallback(void* context, void* data, int size) {
     if (f && data && size > 0) {
         std::fwrite(data, 1, static_cast<size_t>(size), f);
     }
+}
+
+bool TryReadFolderCoverBytes(const fs::path& audioPath, std::vector<unsigned char>& outBytes) {
+    if (!audioPath.has_parent_path()) return false;
+    static const wchar_t* kNames[] = {
+        L"cover.jpg", L"cover.jpeg", L"cover.png",
+        L"folder.jpg", L"folder.jpeg", L"folder.png",
+        L"front.jpg", L"front.png"
+    };
+    const fs::path dir = audioPath.parent_path();
+    std::error_code ec;
+    for (const wchar_t* name : kNames) {
+        const fs::path candidate = dir / name;
+        if (fs::exists(candidate, ec) && fs::is_regular_file(candidate, ec)) {
+            if (ReadWholeFileWide(candidate.wstring(), outBytes) && !outBytes.empty()) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -244,6 +292,7 @@ void TextureCache::Clear() {
     srvs_.clear();
     failedPaths_.clear();
     pendingPaths_.clear();
+    upgradeAttemptedPaths_.clear();
 
     for (auto& kv : blurredSrvs_) {
         if (kv.second) {
@@ -262,6 +311,15 @@ void TextureCache::Clear() {
     hdSrvs_.clear();
     hdFailedPaths_.clear();
     hdPendingPaths_.clear();
+
+    if (originalSrv_) {
+        originalSrv_->Release();
+        originalSrv_ = nullptr;
+    }
+    originalTargetAudioPath_.clear();
+    originalLoadedAudioPath_.clear();
+    originalPending_ = false;
+    originalFailed_ = false;
 }
 
 void TextureCache::Invalidate(const std::string& utf8Path) {
@@ -274,6 +332,7 @@ void TextureCache::Invalidate(const std::string& utf8Path) {
     }
     failedPaths_.erase(utf8Path);
     pendingPaths_.erase(utf8Path);
+    upgradeAttemptedPaths_.erase(utf8Path);
 
     auto bit = blurredSrvs_.find(utf8Path);
     if (bit != blurredSrvs_.end()) {
@@ -290,9 +349,19 @@ void TextureCache::Invalidate(const std::string& utf8Path) {
     }
     hdFailedPaths_.erase(utf8Path);
     hdPendingPaths_.erase(utf8Path);
+
+    if (originalTargetAudioPath_ == utf8Path || originalLoadedAudioPath_ == utf8Path) {
+        if (originalSrv_) {
+            originalSrv_->Release();
+            originalSrv_ = nullptr;
+        }
+        originalLoadedAudioPath_.clear();
+        originalPending_ = false;
+        originalFailed_ = false;
+    }
 }
 
-ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path) {
+ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path, const std::string& fallbackAudioPath) {
     if (!device_ || utf8Path.empty()) return nullptr;
 
     auto it = srvs_.find(utf8Path);
@@ -306,9 +375,13 @@ ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path
 
     if (pendingPaths_.find(utf8Path) == pendingPaths_.end()) {
         pendingPaths_.insert(utf8Path);
+        std::string audioForUpgrade;
+        if (!fallbackAudioPath.empty() && upgradeAttemptedPaths_.insert(utf8Path).second) {
+            audioForUpgrade = fallbackAudioPath;
+        }
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, Variant::Normal });
+            requests_.push({ utf8Path, std::move(audioForUpgrade), Variant::Normal });
         }
         reqCv_.notify_one();
     }
@@ -332,11 +405,42 @@ ID3D11ShaderResourceView* TextureCache::GetOrRequestHD(const std::string& utf8Pa
         hdPendingPaths_.insert(utf8Path);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, Variant::HD });
+            requests_.push({ utf8Path, {}, Variant::HD });
         }
         reqCv_.notify_one();
     }
 
+    return nullptr;
+}
+
+ID3D11ShaderResourceView* TextureCache::GetOriginalCoverTexture(const std::string& audioFilePath) {
+    if (!device_ || audioFilePath.empty()) return nullptr;
+
+    if (originalTargetAudioPath_ != audioFilePath) {
+        if (originalSrv_) {
+            originalSrv_->Release();
+            originalSrv_ = nullptr;
+        }
+        originalTargetAudioPath_ = audioFilePath;
+        originalLoadedAudioPath_.clear();
+        originalPending_ = false;
+        originalFailed_ = false;
+    }
+
+    if (originalSrv_ && originalLoadedAudioPath_ == audioFilePath) {
+        return originalSrv_;
+    }
+    if (originalFailed_) {
+        return nullptr;
+    }
+    if (!originalPending_) {
+        originalPending_ = true;
+        {
+            std::lock_guard<std::mutex> lock(reqMutex_);
+            requests_.push({ audioFilePath, audioFilePath, Variant::Original });
+        }
+        reqCv_.notify_one();
+    }
     return nullptr;
 }
 
@@ -356,7 +460,7 @@ ID3D11ShaderResourceView* TextureCache::GetBlurredTexture(const std::string& utf
         blurredPendingPaths_.insert(utf8Path);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, Variant::Blurred });
+            requests_.push({ utf8Path, {}, Variant::Blurred });
         }
         reqCv_.notify_one();
     }
@@ -375,6 +479,28 @@ void TextureCache::PumpUploads(int maxPerFrame) {
             if (decoded_.empty()) break;
             item = std::move(decoded_.front());
             decoded_.pop();
+        }
+
+        if (item.variant == Variant::Original) {
+            if (item.path != originalTargetAudioPath_) {
+                continue;
+            }
+            originalPending_ = false;
+            if (!item.ok || item.width <= 0 || item.height <= 0 || item.rgba.empty()) {
+                originalFailed_ = true;
+                continue;
+            }
+            ID3D11ShaderResourceView* srv = CreateSrvFromRgba(item.rgba.data(), item.width, item.height);
+            if (srv) {
+                if (originalSrv_) originalSrv_->Release();
+                originalSrv_ = srv;
+                originalLoadedAudioPath_ = item.path;
+                originalFailed_ = false;
+                ++uploaded;
+            } else {
+                originalFailed_ = true;
+            }
+            continue;
         }
 
         auto& pendingSet = (item.variant == Variant::Blurred)
@@ -427,8 +553,32 @@ void TextureCache::WorkerLoop() {
         result.path = req.path;
         result.variant = req.variant;
 
+        if (req.variant == Variant::Original) {
+            std::vector<unsigned char> coverBytes;
+            const std::wstring audioWide = TextUtil::Utf8ToWide(req.path);
+            if (!audioWide.empty() && ExtractOriginalCoverBytes(audioWide, coverBytes)) {
+                int w = 0;
+                int h = 0;
+                int comp = 0;
+                unsigned char* pixels = stbi_load_from_memory(
+                    coverBytes.data(),
+                    static_cast<int>(coverBytes.size()),
+                    &w, &h, &comp, 4);
+                if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
+                    ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxOriginalUploadDim);
+                    result.ok = true;
+                }
+                if (pixels) stbi_image_free(pixels);
+            }
+            std::lock_guard<std::mutex> lock(doneMutex_);
+            decoded_.push(std::move(result));
+            continue;
+        }
+
         std::vector<unsigned char> fileBytes;
         const std::wstring wpath = TextUtil::Utf8ToWide(req.path);
+        bool decodedOk = false;
+
         if (ReadWholeFileWide(wpath, fileBytes)) {
             int w = 0;
             int h = 0;
@@ -445,18 +595,67 @@ void TextureCache::WorkerLoop() {
                     BoxBlur4Passes(result.rgba, kBlurDim, kBlurDim);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
+                    decodedOk = true;
                 } else if (req.variant == Variant::HD) {
                     ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverHdUploadDim);
+                    decodedOk = true;
                 } else {
-                    ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                    // Auto-upgrade legacy cached thumbnails < 400 px from the original audio file
+                    bool upgraded = false;
+                    if (std::max(w, h) < kMaxCoverUploadDim && !req.fallbackAudioPath.empty()) {
+                        std::vector<unsigned char> origBytes;
+                        const std::wstring audioWide = TextUtil::Utf8ToWide(req.fallbackAudioPath);
+                        if (!audioWide.empty() && ExtractOriginalCoverBytes(audioWide, origBytes)) {
+                            int ow = 0;
+                            int oh = 0;
+                            int ocomp = 0;
+                            unsigned char* origPixels = stbi_load_from_memory(
+                                origBytes.data(),
+                                static_cast<int>(origBytes.size()),
+                                &ow, &oh, &ocomp, 4);
+                            if (origPixels && ow > 0 && oh > 0 && ow <= kMaxSourceDim && oh <= kMaxSourceDim &&
+                                std::max(ow, oh) > std::max(w, h)) {
+                                ResizeRgbaBilinear(origPixels, ow, oh, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                                SaveThumbnailJpeg(origBytes.data(), origBytes.size(), wpath, kMaxCoverUploadDim);
+                                upgraded = true;
+                                decodedOk = true;
+                            }
+                            if (origPixels) stbi_image_free(origPixels);
+                        }
+                    }
+                    if (!upgraded) {
+                        ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                        decodedOk = true;
+                    }
                 }
-                result.ok = true;
             }
             if (pixels) {
                 stbi_image_free(pixels);
             }
         }
 
+        // If cached file was missing/corrupt on disk, try extracting directly from audio file
+        if (!decodedOk && req.variant == Variant::Normal && !req.fallbackAudioPath.empty()) {
+            std::vector<unsigned char> origBytes;
+            const std::wstring audioWide = TextUtil::Utf8ToWide(req.fallbackAudioPath);
+            if (!audioWide.empty() && ExtractOriginalCoverBytes(audioWide, origBytes)) {
+                int ow = 0;
+                int oh = 0;
+                int ocomp = 0;
+                unsigned char* origPixels = stbi_load_from_memory(
+                    origBytes.data(),
+                    static_cast<int>(origBytes.size()),
+                    &ow, &oh, &ocomp, 4);
+                if (origPixels && ow > 0 && oh > 0 && ow <= kMaxSourceDim && oh <= kMaxSourceDim) {
+                    ResizeRgbaBilinear(origPixels, ow, oh, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                    SaveThumbnailJpeg(origBytes.data(), origBytes.size(), wpath, kMaxCoverUploadDim);
+                    decodedOk = true;
+                }
+                if (origPixels) stbi_image_free(origPixels);
+            }
+        }
+
+        result.ok = decodedOk;
         std::lock_guard<std::mutex> lock(doneMutex_);
         decoded_.push(std::move(result));
     }
@@ -468,7 +667,7 @@ ID3D11ShaderResourceView* TextureCache::CreateSrvFromRgba(const unsigned char* r
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(width);
     desc.Height = static_cast<UINT>(height);
-    desc.MipLevels = 0; // Full mipmap chain for razor-sharp mini-covers under D3D11_FILTER_MIN_MAG_MIP_LINEAR
+    desc.MipLevels = 0; // Full mipmap chain for razor-sharp covers under D3D11_FILTER_MIN_MAG_MIP_LINEAR
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
@@ -548,7 +747,142 @@ bool TextureCache::SaveThumbnailJpeg(
     FILE* f = _wfopen(outPath.c_str(), L"wb");
     if (!f) return false;
 
-    const int ok = stbi_write_jpg_to_func(StbiWriteToFileCallback, f, dstW, dstH, 3, rgb.data(), 84);
+    const int ok = stbi_write_jpg_to_func(StbiWriteToFileCallback, f, dstW, dstH, 3, rgb.data(), kCoverJpegQuality);
     std::fclose(f);
     return ok != 0;
+}
+
+bool TextureCache::GetImageFileDimensions(const std::wstring& pathWide, int& outW, int& outH) {
+    outW = 0;
+    outH = 0;
+    if (pathWide.empty()) return false;
+
+    std::vector<unsigned char> bytes;
+    if (!ReadWholeFileWide(pathWide, bytes) || bytes.empty()) {
+        return false;
+    }
+
+    int comp = 0;
+    if (stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &outW, &outH, &comp) != 0) {
+        return outW > 0 && outH > 0;
+    }
+    return false;
+}
+
+bool TextureCache::ExtractOriginalCoverBytes(const std::wstring& audioPathWide, std::vector<unsigned char>& outBytes) {
+    outBytes.clear();
+    if (audioPathWide.empty()) return false;
+
+    std::error_code ec;
+    const fs::path p(audioPathWide);
+    if (!fs::exists(p, ec) || !fs::is_regular_file(p, ec)) {
+        return false;
+    }
+
+    const std::string ext = ToLowerAsciiLocal(TextUtil::WideToUtf8(p.extension().wstring()));
+    TagLib::FileName fn(audioPathWide.c_str());
+
+    if (ext == ".mp3") {
+        TagLib::MPEG::File file(fn, false);
+        if (file.isValid()) {
+            if (auto* id3v2 = file.ID3v2Tag()) {
+                const auto& apic = id3v2->frameListMap()["APIC"];
+                if (!apic.isEmpty()) {
+                    // Prefer FrontCover if multiple pictures exist, otherwise first APIC frame
+                    TagLib::ID3v2::AttachedPictureFrame* chosen = nullptr;
+                    for (auto* frame : apic) {
+                        auto* pic = dynamic_cast<TagLib::ID3v2::AttachedPictureFrame*>(frame);
+                        if (!pic || pic->picture().isEmpty()) continue;
+                        if (!chosen) chosen = pic;
+                        if (pic->type() == TagLib::ID3v2::AttachedPictureFrame::FrontCover) {
+                            chosen = pic;
+                            break;
+                        }
+                    }
+                    if (chosen) {
+                        const auto bv = chosen->picture();
+                        outBytes.assign(
+                            reinterpret_cast<const unsigned char*>(bv.data()),
+                            reinterpret_cast<const unsigned char*>(bv.data()) + bv.size());
+                        return !outBytes.empty();
+                    }
+                }
+            }
+        }
+    } else if (ext == ".flac") {
+        TagLib::FLAC::File file(fn, false);
+        if (file.isValid()) {
+            const auto pics = file.pictureList();
+            if (!pics.isEmpty()) {
+                TagLib::FLAC::Picture* chosen = nullptr;
+                for (auto* pic : pics) {
+                    if (!pic || pic->data().isEmpty()) continue;
+                    if (!chosen) chosen = pic;
+                    if (pic->type() == TagLib::FLAC::Picture::FrontCover) {
+                        chosen = pic;
+                        break;
+                    }
+                }
+                if (chosen) {
+                    const auto bv = chosen->data();
+                    outBytes.assign(
+                        reinterpret_cast<const unsigned char*>(bv.data()),
+                        reinterpret_cast<const unsigned char*>(bv.data()) + bv.size());
+                    return !outBytes.empty();
+                }
+            }
+        }
+    } else if (ext == ".m4a" || ext == ".mp4" || ext == ".aac") {
+        TagLib::MP4::File file(fn, false);
+        if (file.isValid()) {
+            if (auto* mp4Tag = file.tag()) {
+                if (mp4Tag->contains("covr")) {
+                    const auto covr = mp4Tag->item("covr").toCoverArtList();
+                    if (!covr.isEmpty()) {
+                        const auto bv = covr.front().data();
+                        if (!bv.isEmpty()) {
+                            outBytes.assign(
+                                reinterpret_cast<const unsigned char*>(bv.data()),
+                                reinterpret_cast<const unsigned char*>(bv.data()) + bv.size());
+                            return !outBytes.empty();
+                        }
+                    }
+                }
+            }
+        }
+    } else if (ext == ".ogg") {
+        TagLib::Ogg::Vorbis::File file(fn, false);
+        if (file.isValid()) {
+            if (auto* xiph = file.tag()) {
+                const auto pics = xiph->pictureList();
+                if (!pics.isEmpty() && pics.front()) {
+                    const auto bv = pics.front()->data();
+                    if (!bv.isEmpty()) {
+                        outBytes.assign(
+                            reinterpret_cast<const unsigned char*>(bv.data()),
+                            reinterpret_cast<const unsigned char*>(bv.data()) + bv.size());
+                        return !outBytes.empty();
+                    }
+                }
+            }
+        }
+    } else if (ext == ".opus") {
+        TagLib::Ogg::Opus::File file(fn, false);
+        if (file.isValid()) {
+            if (auto* xiph = file.tag()) {
+                const auto pics = xiph->pictureList();
+                if (!pics.isEmpty() && pics.front()) {
+                    const auto bv = pics.front()->data();
+                    if (!bv.isEmpty()) {
+                        outBytes.assign(
+                            reinterpret_cast<const unsigned char*>(bv.data()),
+                            reinterpret_cast<const unsigned char*>(bv.data()) + bv.size());
+                        return !outBytes.empty();
+                    }
+                }
+            }
+        }
+    }
+
+    return TryReadFolderCoverBytes(p, outBytes);
 }

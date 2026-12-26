@@ -78,8 +78,8 @@ void DrawMiniNote(ImDrawList* dl, ImVec2 c, float sz, ImU32 col) {
         col);
 }
 
-void DrawCoverRounded(TextureCache& textures, ImDrawList* dl, const std::string& path, ImVec2 pMin, ImVec2 pMax, float rounding) {
-    ID3D11ShaderResourceView* srv = textures.GetOrRequest(path);
+void DrawCoverRounded(TextureCache& textures, ImDrawList* dl, const std::string& path, ImVec2 pMin, ImVec2 pMax, float rounding, const std::string& fallbackAudioPath = {}) {
+    ID3D11ShaderResourceView* srv = textures.GetOrRequest(path, fallbackAudioPath);
     if (srv) {
         if (ID3D11SamplerState* samp = textures.GetLinearSampler()) {
             dl->AddCallback(StatsApplyLinearSampler, samp);
@@ -1040,9 +1040,9 @@ void StatsPage::Render(
                         for (size_t hi = vec.size(); hi > startIdx; --hi) {
                             const auto& entry = vec[hi - 1];
                             char pText[64];
-                            std::snprintf(pText, sizeof(pText), u8"★ %d → ★ %d", entry.oldRating, entry.newRating);
-                            const ImVec2 pSz = fBold->CalcTextSizeA(11.5f, 160.0f, 0.0f, pText);
-                            const float pw = pSz.x + 28.0f; // padding + close '×'
+                            std::snprintf(pText, sizeof(pText), u8"%d → %d", entry.oldRating, entry.newRating);
+                            const ImVec2 pSz = fBold->CalcTextSizeA(12.0f, 160.0f, 0.0f, pText);
+                            const float pw = pSz.x + 40.0f; // vector star + padding + close '×'
                             if (cursorRight - pw < rMin.x + 240.0f) break;
                             HistPillLayout pl;
                             pl.entry = entry;
@@ -1057,9 +1057,16 @@ void StatsPage::Render(
                     }
                 }
 
-                // Track row interaction (double-click plays, right-click opens full track context menu)
+                // Track row interaction (ImGui::Selectable: double-click plays, right-click opens full track context menu)
                 const float rowClickW = std::max(80.0f, rW - (histPills.empty() ? 0.0f : (pillsTotalW + curBadgeW + 64.0f)));
-                ImGui::InvisibleButton("##ActRow", ImVec2(rowClickW, rH));
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+                ImGui::SetNextItemAllowOverlap();
+                ImGui::Selectable("##ActRow", false,
+                    ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick,
+                    ImVec2(rowClickW, rH));
+                ImGui::PopStyleColor(3);
                 const bool hov = ImGui::IsItemHovered();
                 const bool dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                 const bool rightClk = hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
@@ -1094,12 +1101,12 @@ void StatsPage::Render(
                 adl->AddRectFilled(rMin, rMax, U32(bgVec), 7.0f);
                 DrawCoverRounded(textures, adl, row.coverPath,
                     ImVec2(rMin.x + 8.0f, rMin.y + 5.0f),
-                    ImVec2(rMin.x + 38.0f, rMin.y + 35.0f), 5.0f);
+                    ImVec2(rMin.x + 38.0f, rMin.y + 35.0f), 5.0f, row.trackPath);
 
                 const float rightReserve = 128.0f + pillsTotalW;
                 const float textW = std::max(80.0f, rW - 50.0f - rightReserve);
-                AddClippedText(adl, fBold, 14.0f, ImVec2(rMin.x + 48.0f, rMin.y + 4.0f), textW, U32(ColTextPrimary), row.title.c_str());
-                AddClippedText(adl, fSmall, 12.0f, ImVec2(rMin.x + 48.0f, rMin.y + 21.0f), textW, U32(ColTextMuted), row.subtitle.c_str());
+                AddClippedText(adl, fBold, 15.0f, ImVec2(rMin.x + 48.0f, rMin.y + 3.0f), textW, U32(ColTextPrimary), row.title.c_str());
+                AddClippedText(adl, fSmall, 13.0f, ImVec2(rMin.x + 48.0f, rMin.y + 21.0f), textW, U32(ColTextMuted), row.subtitle.c_str());
 
                 // Render chronological rating history pills with hover tooltip & delete '×'
                 for (size_t pi = 0; pi < histPills.size(); ++pi) {
@@ -1139,8 +1146,9 @@ void StatsPage::Render(
                     adl->AddRectFilled(pMin, pMax, pFill, 11.0f);
                     adl->AddRect(pMin, pMax, pBrd, 11.0f, 0, 1.0f);
 
-                    const ImVec2 lblSz = fBold->CalcTextSizeA(11.5f, 160.0f, 0.0f, pl.label.c_str());
-                    adl->AddText(fBold, 11.5f, ImVec2(pMin.x + 9.0f, pMin.y + (ph - lblSz.y) * 0.5f - 0.5f), pFg, pl.label.c_str());
+                    DrawStarFilled(adl, ImVec2(pMin.x + 12.0f, pMin.y + ph * 0.5f), 4.8f, pFg);
+                    const ImVec2 lblSz = fBold->CalcTextSizeA(12.0f, 160.0f, 0.0f, pl.label.c_str());
+                    adl->AddText(fBold, 12.0f, ImVec2(pMin.x + 21.0f, pMin.y + (ph - lblSz.y) * 0.5f - 0.5f), pFg, pl.label.c_str());
 
                     const ImVec2 xSz = fSmall->CalcTextSizeA(11.0f, 20.0f, 0.0f, u8"×");
                     adl->AddText(fSmall, 11.0f,
@@ -1391,7 +1399,14 @@ void StatsPage::Render(
                 const float rw = leftBotW - 28.0f;
                 const ImVec2 rMin(tWin.x + 14.0f, tWin.y + ly);
                 const ImVec2 rMax(rMin.x + rw, rMin.y + 42.0f);
-                ImGui::InvisibleButton("##TopTrk", ImVec2(rw, 42.0f));
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+                ImGui::SetNextItemAllowOverlap();
+                ImGui::Selectable("##TopTrk", false,
+                    ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick,
+                    ImVec2(rw, 42.0f));
+                ImGui::PopStyleColor(3);
                 const bool hov = ImGui::IsItemHovered();
                 const bool dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                 const bool rightClk = hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
@@ -1417,14 +1432,14 @@ void StatsPage::Render(
                 tdl->AddRectFilled(rMin, rMax, U32(bgVec), 7.0f);
                 char rankBuf[8];
                 std::snprintf(rankBuf, sizeof(rankBuf), "%zu", i + 1);
-                tdl->AddText(fSmall, 12.0f, ImVec2(rMin.x + 10.0f, rMin.y + 13.0f), U32(ColTextMuted), rankBuf);
+                tdl->AddText(fSmall, 13.0f, ImVec2(rMin.x + 10.0f, rMin.y + 13.0f), U32(ColTextMuted), rankBuf);
                 DrawCoverRounded(textures, tdl, e.coverPath,
-                    ImVec2(rMin.x + 28.0f, rMin.y + 6.0f), ImVec2(rMin.x + 58.0f, rMin.y + 36.0f), 5.0f);
-                AddClippedText(tdl, fBold, 13.5f, ImVec2(rMin.x + 68.0f, rMin.y + 5.0f), rw - 138.0f, U32(ColTextPrimary), e.title.c_str());
-                AddClippedText(tdl, fSmall, 11.5f, ImVec2(rMin.x + 68.0f, rMin.y + 22.0f), rw - 138.0f, U32(ColTextMuted), e.subtitle.c_str());
+                    ImVec2(rMin.x + 28.0f, rMin.y + 6.0f), ImVec2(rMin.x + 58.0f, rMin.y + 36.0f), 5.0f, e.trackPath);
+                AddClippedText(tdl, fBold, 14.5f, ImVec2(rMin.x + 68.0f, rMin.y + 4.0f), rw - 142.0f, U32(ColTextPrimary), e.title.c_str());
+                AddClippedText(tdl, fSmall, 12.5f, ImVec2(rMin.x + 68.0f, rMin.y + 22.0f), rw - 142.0f, U32(ColTextMuted), e.subtitle.c_str());
                 const std::string pTxt = std::to_string(e.playCount) + u8" просл.";
-                const ImVec2 psz = fSmall->CalcTextSizeA(11.5f, 80.0f, 0.0f, pTxt.c_str());
-                tdl->AddText(fSmall, 11.5f, ImVec2(rMax.x - 10.0f - psz.x, rMin.y + 14.0f), U32(ColTextSecond), pTxt.c_str());
+                const ImVec2 psz = fSmall->CalcTextSizeA(12.5f, 90.0f, 0.0f, pTxt.c_str());
+                tdl->AddText(fSmall, 12.5f, ImVec2(rMax.x - 10.0f - psz.x, rMin.y + 13.0f), U32(ColTextSecond), pTxt.c_str());
                 ImGui::PopID();
                 ly += 48.0f;
             }
@@ -1604,7 +1619,7 @@ void StatsPage::Render(
 
             if (hasTile) {
                 const auto& tile = orderedCollage[static_cast<size_t>(i)];
-                DrawCoverRounded(textures, cdl, tile.coverPath, tMin, tMax, 8.0f);
+                DrawCoverRounded(textures, cdl, tile.coverPath, tMin, tMax, 8.0f, tile.trackPath);
                 const bool isPicked = (collageClickSwapIdx_ == i);
                 cdl->AddRect(tMin, tMax, isPicked ? U32(ColAccent) : (hov ? U32(ColAccentHover) : U32(ColBorderSoft)),
                     8.0f, 0, isPicked ? 2.2f : 1.0f);
@@ -1615,12 +1630,12 @@ void StatsPage::Render(
                         IM_COL32(8, 12, 18, 195), 8.0f, ImDrawFlags_RoundCornersBottom);
                     if (collageShowLabels_) {
                         std::string lbl = tile.title;
-                        if (tile.rating > 0) lbl += " ★" + std::to_string(tile.rating);
-                        AddClippedText(cdl, fSmall, 11.0f, ImVec2(tMin.x + 6.0f, tMax.y - 28.0f), tileSz - 12.0f, U32(ColTextPrimary), lbl.c_str());
+                        if (tile.rating > 0) lbl += " (" + std::to_string(tile.rating) + "/10)";
+                        AddClippedText(cdl, fSmall, 11.5f, ImVec2(tMin.x + 6.0f, tMax.y - 28.0f), tileSz - 12.0f, U32(ColTextPrimary), lbl.c_str());
                     }
                     if (collageShowPlays_) {
                         const std::string pStr = std::to_string(tile.playCount) + u8" просл.";
-                        AddClippedText(cdl, fSmall, 10.5f, ImVec2(tMin.x + 6.0f, tMax.y - 14.0f), tileSz - 12.0f, U32(ColTextSecond), pStr.c_str());
+                        AddClippedText(cdl, fSmall, 11.0f, ImVec2(tMin.x + 6.0f, tMax.y - 14.0f), tileSz - 12.0f, U32(ColTextSecond), pStr.c_str());
                     }
                 }
 

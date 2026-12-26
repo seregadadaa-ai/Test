@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArtistPage.h"
+#include "DiscographyPage.h"
 #include "Models.h"
 #include "StatsPage.h"
 #include "TagEditor.h"
@@ -73,6 +74,7 @@ private:
     void RenderClearPlaylistConfirmModal();
 
     void RenderTracksTab();
+    void RenderDiscographyTab();
     void RenderArtistsTab();
     void RenderAlbumsTab();
     void RenderStatsTab();
@@ -183,6 +185,7 @@ private:
     std::string activeArtistLower_;
     std::string activeArtistDisplayName_;
     ArtistPage artistPage_;
+    DiscographyPage discographyPage_;
     StatsPage statsPage_;
     TagEditor tagEditor_;
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;

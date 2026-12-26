@@ -598,6 +598,13 @@ void Library::EnsureDefaultTabsLocked() {
         tTracks.isBuiltIn = true;
         tabs_.push_back(std::move(tTracks));
 
+        CustomTabItem tDisc;
+        tDisc.id = "builtin_discography";
+        tDisc.title = u8"ДИСКОГРАФИИ";
+        tDisc.kind = "discography";
+        tDisc.isBuiltIn = true;
+        tabs_.push_back(std::move(tDisc));
+
         CustomTabItem tStats;
         tStats.id = "builtin_stats";
         tStats.title = u8"СТАТИСТИКА";
@@ -628,6 +635,21 @@ void Library::EnsureDefaultTabsLocked() {
         tTracks.kind = "tracks";
         tTracks.isBuiltIn = true;
         tabs_.insert(tabs_.begin(), std::move(tTracks));
+    }
+    if (!hasKind("discography")) {
+        CustomTabItem tDisc;
+        tDisc.id = "builtin_discography";
+        tDisc.title = u8"ДИСКОГРАФИИ";
+        tDisc.kind = "discography";
+        tDisc.isBuiltIn = true;
+        size_t insertAt = 0;
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "tracks") {
+                insertAt = i + 1;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tDisc));
     }
     if (!hasKind("stats")) {
         CustomTabItem tStats;

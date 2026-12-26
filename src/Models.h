@@ -92,7 +92,7 @@ struct RatingChangeEntry {
 struct CustomTabItem {
     std::string id;
     std::string title;
-    std::string kind = "custom"; // "tracks", "stats", "listen_later", "settings", "custom"
+    std::string kind = "custom"; // "tracks", "discography", "stats", "listen_later", "settings", "custom"
     std::string folderPath;      // Optional bound folder for folder-based custom sections
     bool isBuiltIn = false;
     std::vector<std::string> trackPaths;
@@ -114,6 +114,7 @@ enum class SearchField {
 
 enum class ActiveTab {
     Tracks,
+    Discography,
     Artists,
     Albums,
     Stats,

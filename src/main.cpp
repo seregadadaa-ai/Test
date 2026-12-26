@@ -457,7 +457,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     constexpr float clearColorFull[4] = { 0.051f, 0.071f, 0.094f, 1.00f }; // #0D1218
-    constexpr float clearColorMini[4] = { 0.078f, 0.106f, 0.141f, 1.00f }; // #141B24
+    constexpr float clearColorMini[4] = { 0.075f, 0.102f, 0.133f, 1.00f }; // #131A22
 
     bool done = false;
     while (!done) {

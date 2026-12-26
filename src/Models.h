@@ -24,6 +24,8 @@ struct TrackItem {
     std::string titleLower;
     std::string artistLower;
     std::string albumLower;
+    std::string customTags;
+    std::string customTagsLower;
     uint64_t fileSizeBytes = 0;
     double durationSeconds = 0.0;
     int year = 0;
@@ -80,6 +82,13 @@ struct ListenEvent {
     int64_t timestamp = 0;
 };
 
+struct RatingChangeEntry {
+    std::string trackPath;
+    int oldRating = 0;
+    int newRating = 0;
+    int64_t timestamp = 0;
+};
+
 struct CustomTabItem {
     std::string id;
     std::string title;
@@ -99,7 +108,8 @@ enum class SearchField {
     All,
     Title,
     Artist,
-    Album
+    Album,
+    CustomTags
 };
 
 enum class ActiveTab {

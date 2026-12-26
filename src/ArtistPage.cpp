@@ -420,14 +420,57 @@ void ArtistPage::Render(
     const float totalW = ImGui::GetContentRegionAvail().x;
     const float totalH = ImGui::GetContentRegionAvail().y;
     const float innerW = std::max(320.0f, totalW - padX * 2.0f);
+    const int nAlb = static_cast<int>(albums_.size());
+    if (nAlb > 0 && (selectedAlbumIdx_ < 0 || selectedAlbumIdx_ >= nAlb)) {
+        selectedAlbumIdx_ = 0;
+    }
+
+    // Translucent glass palette layered over the full-page blurred selected album cover
+    const ImVec4 colPanelGlass = ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 27, 36, 165));
+    const ImVec4 colPanelBorder = ImGui::ColorConvertU32ToFloat4(IM_COL32(255, 255, 255, 25));
+
+    // FULL-PAGE atmospheric blurred background behind banner, left albums, center carousel, and right info panel
+    {
+        ImDrawList* rootDl = ImGui::GetWindowDrawList();
+        const ImVec2 rootMin = ImGui::GetWindowPos();
+        const ImVec2 rootMax(rootMin.x + totalW, rootMin.y + totalH);
+        std::string bgCoverPath = !artistPhotoOverridePath.empty() ? artistPhotoOverridePath : avatarCoverPath_;
+        if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb &&
+            !albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath.empty()) {
+            bgCoverPath = albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath;
+        }
+        ID3D11ShaderResourceView* blurSrv = textures.GetBlurredTexture(bgCoverPath);
+        if (blurSrv && totalW > 1.0f && totalH > 1.0f) {
+            const float boxAspect = totalW / totalH;
+            ImVec2 uv0(0.0f, 0.0f);
+            ImVec2 uv1(1.0f, 1.0f);
+            if (boxAspect > 1.0f) {
+                const float padV = (1.0f - (1.0f / boxAspect)) * 0.5f;
+                uv0.y = padV;
+                uv1.y = 1.0f - padV;
+            } else {
+                const float padU = (1.0f - boxAspect) * 0.5f;
+                uv0.x = padU;
+                uv1.x = 1.0f - padU;
+            }
+            if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
+                rootDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
+                rootDl->AddImage(ToImTex(blurSrv), rootMin, rootMax, uv0, uv1, IM_COL32_WHITE);
+                rootDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+            } else {
+                rootDl->AddImage(ToImTex(blurSrv), rootMin, rootMax, uv0, uv1, IM_COL32_WHITE);
+            }
+            rootDl->AddRectFilled(rootMin, rootMax, IM_COL32(12, 16, 22, 170));
+        }
+    }
 
     // =========================================================================
     // 1. TOP HEADER BANNER
     // =========================================================================
     const float bannerH = 98.0f;
     ImGui::SetCursorPos(ImVec2(padX, padY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgBanner);
-    ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelGlass);
+    ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
     ImGui::BeginChild("##ArtistHeaderBanner", ImVec2(innerW, bannerH), ImGuiChildFlags_Border,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -513,7 +556,6 @@ void ArtistPage::Render(
     const float rightW = std::clamp(innerW * 0.27f, 260.0f, 316.0f);
     const float centerW = std::max(260.0f, innerW - leftW - rightW - colGap * 2.0f);
 
-    const int nAlb = static_cast<int>(albums_.size());
     if (nAlb > 0) {
         if (selectedAlbumIdx_ < 0 || selectedAlbumIdx_ >= nAlb) selectedAlbumIdx_ = 0;
         // Exponentially smooth visualAlbumIndex_ toward selectedAlbumIdx_ (shortest circular wrap)
@@ -529,46 +571,13 @@ void ArtistPage::Render(
 
     // ---- LEFT COLUMN: АЛЬБОМЫ — N ----
     ImGui::SetCursorPos(ImVec2(padX, bodyY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
-    ImGui::BeginChild("##ArtistLeftCol", ImVec2(leftW, bodyH), ImGuiChildFlags_None,
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelGlass);
+    ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+    ImGui::BeginChild("##ArtistLeftCol", ImVec2(leftW, bodyH), ImGuiChildFlags_Border,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::PopStyleColor();
-
-    // Atmospheric blurred background of the currently selected album behind the entire left albums column
-    if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb) {
-        ID3D11ShaderResourceView* blurSrv = textures.GetBlurredTexture(albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath);
-        ImDrawList* bgDl = ImGui::GetWindowDrawList();
-        const ImVec2 lpMin = ImGui::GetWindowPos();
-        const ImVec2 lpMax(lpMin.x + ImGui::GetWindowWidth(), lpMin.y + ImGui::GetWindowHeight());
-        constexpr float kBgRound = 10.0f;
-
-        if (blurSrv && (lpMax.y - lpMin.y) > 1.0f && (lpMax.x - lpMin.x) > 1.0f) {
-            const float boxW = lpMax.x - lpMin.x;
-            const float boxH = lpMax.y - lpMin.y;
-            const float boxAspect = boxW / boxH;
-            ImVec2 uv0(0.0f, 0.0f);
-            ImVec2 uv1(1.0f, 1.0f);
-            if (boxAspect > 1.0f) {
-                const float padV = (1.0f - (1.0f / boxAspect)) * 0.5f;
-                uv0.y = padV;
-                uv1.y = 1.0f - padV;
-            } else {
-                const float padU = (1.0f - boxAspect) * 0.5f;
-                uv0.x = padU;
-                uv1.x = 1.0f - padU;
-            }
-            const ImU32 imgTint = IM_COL32(255, 255, 255, 140);
-            if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
-                bgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, imgTint, kBgRound);
-                bgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-            } else {
-                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, imgTint, kBgRound);
-            }
-            bgDl->AddRectFilled(lpMin, lpMax, IM_COL32(12, 16, 22, 155), kBgRound);
-            bgDl->AddRect(lpMin, lpMax, ToU32(ColBorder), kBgRound, 0, 1.0f);
-        }
-    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
 
     ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
     ImGui::PushFont(fSmall);
@@ -600,12 +609,11 @@ void ArtistPage::Render(
         const bool hovered = ImGui::IsItemHovered();
         if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
             ArtistAlbumDragPayload payload{};
             std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", grp.titleLower.c_str());
             std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", artistLower_.c_str());
             ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
-            ImGui::Text(u8"Альбом: %s", grp.title.c_str());
             ImGui::EndDragDropSource();
         }
 
@@ -628,7 +636,7 @@ void ArtistPage::Render(
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
         const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
-        const ImVec4 cardBase(20.0f / 255.0f, 27.0f / 255.0f, 36.0f / 255.0f, 175.0f / 255.0f);
+        const ImVec4 cardBase = colPanelGlass;
         const ImVec4 cardHov(30.0f / 255.0f, 40.0f / 255.0f, 54.0f / 255.0f, 195.0f / 255.0f);
         const ImVec4 cardSel(27.0f / 255.0f, 42.0f / 255.0f, 62.0f / 255.0f, 195.0f / 255.0f);
         const ImVec4 fillCol = isSelected
@@ -636,7 +644,7 @@ void ArtistPage::Render(
             : LerpVec4(cardBase, cardHov, anim);
         const ImVec4 brdCol = isSelected
             ? ColAccent
-            : LerpVec4(ImVec4(1.0f, 1.0f, 1.0f, 0.08f), ImVec4(1.0f, 1.0f, 1.0f, 0.18f), anim);
+            : LerpVec4(colPanelBorder, ImVec4(1.0f, 1.0f, 1.0f, 0.18f), anim);
         ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), 8.0f);
         ldl->AddRect(cMin, cMax, ToU32(brdCol), 8.0f, 0, isSelected ? 1.6f : 1.0f);
 
@@ -656,8 +664,8 @@ void ArtistPage::Render(
     // ---- CENTER COLUMN: Smooth Animated 3D Carousel + Tracklist ----
     const float centerX = padX + leftW + colGap;
     ImGui::SetCursorPos(ImVec2(centerX, bodyY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgBanner);
-    ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelGlass);
+    ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
     ImGui::BeginChild("##ArtistCenterCard", ImVec2(centerW, bodyH), ImGuiChildFlags_Border,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -835,9 +843,8 @@ void ArtistPage::Render(
             const bool rowHover = ImGui::IsItemHovered();
             if (rowHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                 ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
-                ImGui::Text("%s — %s", tr.artist.c_str(), tr.title.c_str());
                 ImGui::EndDragDropSource();
             }
 
@@ -952,7 +959,7 @@ void ArtistPage::Render(
     // ---- RIGHT COLUMN: ИНФОРМАЦИЯ ----
     const float rightX = centerX + centerW + colGap;
     ImGui::SetCursorPos(ImVec2(rightX, bodyY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::BeginChild("##ArtistRightInfo", ImVec2(rightW, bodyH), ImGuiChildFlags_None,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleColor();
@@ -972,8 +979,8 @@ void ArtistPage::Render(
     const float genreW = std::max(80.0f, std::floor(rightW - statW * 2.0f - mGap * 2.0f));
 
     auto drawMetricCard = [&](float mx, float cardW, const char* value, const char* label) {
-        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBgCard), 8.0f);
-        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), IM_COL32(20, 27, 36, 165), 8.0f);
+        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), IM_COL32(255, 255, 255, 25), 8.0f, 0, 1.0f);
 
         const ImVec2 vSz = fBold->CalcTextSizeA(15.5f, cardW - 6.0f, 0.0f, value);
         rdl->AddText(fBold, 15.5f, ImVec2(mx + (cardW - vSz.x) * 0.5f, mY + 18.0f), ToU32(ColTextPrimary), value);
@@ -989,8 +996,8 @@ void ArtistPage::Render(
     const float gx = rwPos.x + (statW + mGap) * 2.0f;
     const float gRight = std::min(rwPos.x + rightW, gx + genreW);
     const float clampedGenreW = std::max(40.0f, gRight - gx);
-    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gRight, mY + mH), ToU32(ColBgCard), 8.0f);
-    rdl->AddRect(ImVec2(gx, mY), ImVec2(gRight, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gRight, mY + mH), IM_COL32(20, 27, 36, 165), 8.0f);
+    rdl->AddRect(ImVec2(gx, mY), ImVec2(gRight, mY + mH), IM_COL32(255, 255, 255, 25), 8.0f, 0, 1.0f);
     AddClippedText(rdl, fSmall, 10.5f, ImVec2(gx + 10.0f, mY + 10.0f), std::max(20.0f, clampedGenreW - 20.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
 
     const ImVec2 gClipMin(gx + 10.0f, mY + 26.0f);
@@ -1014,8 +1021,8 @@ void ArtistPage::Render(
     cursorY += 22.0f;
 
     ImGui::SetCursorPos(ImVec2(0.0f, cursorY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
-    ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelGlass);
+    ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
     const float topBoxH = std::max(80.0f, bodyH - cursorY);
@@ -1040,9 +1047,8 @@ void ArtistPage::Render(
                 callbacks.onPlayTrack(tr.filePath, allTrackPaths_);
             }
         }
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
             ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
-            ImGui::Text("%s — %s", tr.artist.c_str(), tr.title.c_str());
             ImGui::EndDragDropSource();
         }
         if (ImGui::BeginPopupContextItem("##ArtistTopTrackCtx")) {

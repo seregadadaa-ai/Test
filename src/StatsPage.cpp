@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <set>
@@ -187,6 +188,24 @@ std::tm ToLocalTm(int64_t unixSec) {
     std::tm out{};
     localtime_s(&out, &tt);
     return out;
+}
+
+std::string FormatChangedTimestampRu(int64_t unixSec) {
+    const std::tm tmv = ToLocalTm(unixSec);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf),
+        u8"Изменено: %02d.%02d.%04d в %02d:%02d",
+        tmv.tm_mday, tmv.tm_mon + 1, tmv.tm_year + 1900, tmv.tm_hour, tmv.tm_min);
+    return buf;
+}
+
+float CalcPillButtonWidth(ImFont* font, const char* label, float padX) {
+    const char* hashPos = std::strstr(label, "##");
+    const char* end = hashPos ? hashPos : (label + std::strlen(label));
+    ImGui::PushFont(font);
+    const float w = ImGui::CalcTextSize(label, end).x + padX * 2.0f;
+    ImGui::PopFont();
+    return w;
 }
 
 int64_t DayIndexFromTm(const std::tm& tmv) {
@@ -419,7 +438,8 @@ void StatsPage::Render(
     const std::unordered_map<std::string, size_t>& pathToIndex,
     const StatsPageFonts& fonts,
     const std::function<void(const std::string& filePath)>& onPlayTrack,
-    const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum) {
+    const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum,
+    const std::function<void(const std::string& filePath, bool openPopup)>& onTrackContextMenu) {
     ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
     ImFont* fBold = fonts.bold ? fonts.bold : fBody;
     ImFont* fHeader = fonts.header ? fonts.header : fBold;
@@ -427,14 +447,26 @@ void StatsPage::Render(
     ImFont* fSmall = fonts.caption ? fonts.caption : fBody;
 
     const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
+    const float hoverSpeed = std::min(1.0f, dt * 16.0f);
     if (statusBannerTimer_ > 0.0f) {
         statusBannerTimer_ = std::max(0.0f, statusBannerTimer_ - dt);
         if (statusBannerTimer_ == 0.0f) statusBannerText_.clear();
     }
 
-    // Fetch listening events & album ratings
+    // Fetch listening events, rating history & album ratings
     std::vector<ListenEvent> allEvents;
     library.GetListenEventsSnapshot(allEvents);
+    std::vector<RatingChangeEntry> ratingHistoryAll;
+    library.GetRatingHistorySnapshot(ratingHistoryAll);
+    std::unordered_map<std::string, std::vector<RatingChangeEntry>> ratingHistoryByPath;
+    for (const auto& rh : ratingHistoryAll) {
+        ratingHistoryByPath[rh.trackPath].push_back(rh);
+    }
+    for (auto& kv : ratingHistoryByPath) {
+        std::sort(kv.second.begin(), kv.second.end(), [](const RatingChangeEntry& a, const RatingChangeEntry& b) {
+            return a.timestamp < b.timestamp;
+        });
+    }
     std::unordered_map<std::string, int> albumRatings;
     library.GetAlbumRatingsSnapshot(albumRatings);
 
@@ -769,8 +801,11 @@ void StatsPage::Render(
     ImGui::TextColored(ColTextPrimary, u8"Статистика прослушиваний");
     ImGui::PopFont();
 
-    const float periodClusterW = 246.0f;
-    ImGui::SameLine(std::max(padX + 280.0f, padX + pageW - periodClusterW));
+    const float wPerW = CalcPillButtonWidth(fSmall, u8"Неделя##StPerW", 11.0f);
+    const float wPerM = CalcPillButtonWidth(fSmall, u8"Месяц##StPerM", 11.0f);
+    const float wPerA = CalcPillButtonWidth(fSmall, u8"Всё время##StPerA", 11.0f);
+    const float periodClusterW = wPerW + wPerM + wPerA + 12.0f;
+    ImGui::SameLine(std::max(padX + 280.0f, padX + pageW - periodClusterW - 16.0f));
     if (RenderSegmentedPillButton(u8"Неделя##StPerW", period_ == Period::Week, fSmall, 28.0f, 11.0f)) {
         period_ = Period::Week;
     }
@@ -928,8 +963,12 @@ void StatsPage::Render(
         ImGui::TextColored(ColTextPrimary, "%s", actTitle.c_str());
         ImGui::PopFont();
 
-        const float filterW = 330.0f;
-        ImGui::SetCursorPos(ImVec2(std::max(360.0f, pageW - filterW - 16.0f), 11.0f));
+        const float wActAll = CalcPillButtonWidth(fSmall, u8"Все##ActAll", 10.0f);
+        const float wActTrk = CalcPillButtonWidth(fSmall, u8"Треки##ActTrk", 10.0f);
+        const float wActAlb = CalcPillButtonWidth(fSmall, u8"Альбомы##ActAlb", 10.0f);
+        const float wActRat = CalcPillButtonWidth(fSmall, u8"Оценённые##ActRat", 10.0f);
+        const float filterW = wActAll + wActTrk + wActAlb + wActRat + 15.0f;
+        ImGui::SetCursorPos(ImVec2(std::max(340.0f, pageW - filterW - 16.0f), 11.0f));
         if (RenderSegmentedPillButton(u8"Все##ActAll", activityFilter_ == ActivityFilter::All, fSmall, 26.0f, 10.0f)) {
             activityFilter_ = ActivityFilter::All;
         }
@@ -949,6 +988,15 @@ void StatsPage::Render(
         ImDrawList* adl = ImGui::GetWindowDrawList();
         const ImVec2 aWin = ImGui::GetWindowPos();
 
+        struct PendingHistoryDelete {
+            std::string trackPath;
+            int64_t timestamp = 0;
+            int oldRating = 0;
+            int newRating = 0;
+        };
+        PendingHistoryDelete pendingDelete{};
+        bool hasPendingDelete = false;
+
         if (activityRows.empty()) {
             ImGui::SetCursorPos(ImVec2(18.0f, 58.0f));
             ImGui::PushFont(fBody);
@@ -962,27 +1010,144 @@ void StatsPage::Render(
                 ImGui::PushID(static_cast<int>(i));
                 const ImVec2 rMin(aWin.x + 14.0f, aWin.y + ry);
                 const float rW = pageW - 28.0f;
-                const ImVec2 rMax(rMin.x + rW, rMin.y + actRowH - 4.0f);
+                const float rH = actRowH - 4.0f;
+                const ImVec2 rMax(rMin.x + rW, rMin.y + rH);
 
-                if (ImGui::InvisibleButton("##ActRow", ImVec2(rW, actRowH - 4.0f))) {
+                // Compute rating history pills layout (chronological, left of current rating badge)
+                float curBadgeW = 0.0f;
+                if (row.rating > 0) {
+                    char rBuf[8];
+                    std::snprintf(rBuf, sizeof(rBuf), "%d", row.rating);
+                    const ImVec2 rSz = fBold->CalcTextSizeA(12.0f, 100.0f, 0.0f, rBuf);
+                    curBadgeW = std::max(44.0f, 24.0f + rSz.x);
+                }
+
+                struct HistPillLayout {
+                    RatingChangeEntry entry;
+                    float x = 0.0f;
+                    float w = 0.0f;
+                    std::string label;
+                };
+                std::vector<HistPillLayout> histPills;
+                float pillsTotalW = 0.0f;
+                if (!row.isAlbum && !row.trackPath.empty() && row.rating > 0) {
+                    auto hIt = ratingHistoryByPath.find(row.trackPath);
+                    if (hIt != ratingHistoryByPath.end() && !hIt->second.empty()) {
+                        const auto& vec = hIt->second;
+                        const size_t maxShow = 4;
+                        const size_t startIdx = (vec.size() > maxShow) ? (vec.size() - maxShow) : 0;
+                        float cursorRight = rMax.x - 56.0f - curBadgeW - 8.0f;
+                        for (size_t hi = vec.size(); hi > startIdx; --hi) {
+                            const auto& entry = vec[hi - 1];
+                            char pText[64];
+                            std::snprintf(pText, sizeof(pText), u8"★ %d → ★ %d", entry.oldRating, entry.newRating);
+                            const ImVec2 pSz = fBold->CalcTextSizeA(11.5f, 160.0f, 0.0f, pText);
+                            const float pw = pSz.x + 28.0f; // padding + close '×'
+                            if (cursorRight - pw < rMin.x + 240.0f) break;
+                            HistPillLayout pl;
+                            pl.entry = entry;
+                            pl.x = cursorRight - pw;
+                            pl.w = pw;
+                            pl.label = pText;
+                            histPills.push_back(std::move(pl));
+                            cursorRight -= (pw + 6.0f);
+                            pillsTotalW += (pw + 6.0f);
+                        }
+                        std::reverse(histPills.begin(), histPills.end());
+                    }
+                }
+
+                // Track row interaction (double-click plays, right-click opens full track context menu)
+                const float rowClickW = std::max(80.0f, rW - (histPills.empty() ? 0.0f : (pillsTotalW + curBadgeW + 64.0f)));
+                ImGui::InvisibleButton("##ActRow", ImVec2(rowClickW, rH));
+                const bool hov = ImGui::IsItemHovered();
+                const bool dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                const bool rightClk = hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+                if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+                if (dbl) {
                     if (row.isAlbum && onOpenAlbum) {
                         onOpenAlbum(row.albumTitle, row.albumArtist);
                     } else if (!row.trackPath.empty() && onPlayTrack) {
                         onPlayTrack(row.trackPath);
                     }
                 }
-                const bool hov = ImGui::IsItemHovered();
-                if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-                adl->AddRectFilled(rMin, rMax, U32(hov ? ColBgCardHover : ColBgInner), 7.0f);
+                if (!row.isAlbum && !row.trackPath.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                    ImGui::SetDragDropPayload("TRACK_PATH", row.trackPath.c_str(), row.trackPath.size() + 1);
+                    ImGui::EndDragDropSource();
+                }
+
+                if (!row.isAlbum && !row.trackPath.empty() && onTrackContextMenu) {
+                    onTrackContextMenu(row.trackPath, rightClk);
+                }
+
+                const unsigned int rowAnimKey = ImGui::GetID("##ActRowAnim");
+                float& hAnim = hoverAnim_[rowAnimKey];
+                hAnim += ((hov ? 1.0f : 0.0f) - hAnim) * hoverSpeed;
+                const ImVec4 bgVec(
+                    ColBgInner.x + (ColBgCardHover.x - ColBgInner.x) * hAnim,
+                    ColBgInner.y + (ColBgCardHover.y - ColBgInner.y) * hAnim,
+                    ColBgInner.z + (ColBgCardHover.z - ColBgInner.z) * hAnim,
+                    1.0f);
+
+                adl->AddRectFilled(rMin, rMax, U32(bgVec), 7.0f);
                 DrawCoverRounded(textures, adl, row.coverPath,
                     ImVec2(rMin.x + 8.0f, rMin.y + 5.0f),
                     ImVec2(rMin.x + 38.0f, rMin.y + 35.0f), 5.0f);
 
-                const float rightReserve = 128.0f;
+                const float rightReserve = 128.0f + pillsTotalW;
                 const float textW = std::max(80.0f, rW - 50.0f - rightReserve);
                 AddClippedText(adl, fBold, 14.0f, ImVec2(rMin.x + 48.0f, rMin.y + 4.0f), textW, U32(ColTextPrimary), row.title.c_str());
                 AddClippedText(adl, fSmall, 12.0f, ImVec2(rMin.x + 48.0f, rMin.y + 21.0f), textW, U32(ColTextMuted), row.subtitle.c_str());
+
+                // Render chronological rating history pills with hover tooltip & delete '×'
+                for (size_t pi = 0; pi < histPills.size(); ++pi) {
+                    const auto& pl = histPills[pi];
+                    const float py = rMin.y + 9.0f;
+                    const float ph = 22.0f;
+                    const ImVec2 pMin(pl.x, py);
+                    const ImVec2 pMax(pl.x + pl.w, py + ph);
+                    const ImVec4 base = RatingColor(pl.entry.newRating);
+
+                    ImGui::PushID(static_cast<int>(9000 + pi));
+                    const float rmW = 18.0f;
+                    ImGui::SetCursorScreenPos(pMin);
+                    ImGui::InvisibleButton("##HistPillHit", ImVec2(std::max(24.0f, pl.w - rmW), ph));
+                    const bool pillHov = ImGui::IsItemHovered();
+                    if (pillHov) {
+                        const std::string tip = FormatChangedTimestampRu(pl.entry.timestamp);
+                        ImGui::SetTooltip("%s", tip.c_str());
+                    }
+
+                    ImGui::SetCursorScreenPos(ImVec2(pMax.x - rmW, py));
+                    ImGui::InvisibleButton("##HistPillDel", ImVec2(rmW, ph));
+                    const bool delHov = ImGui::IsItemHovered();
+                    if (delHov) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::SetTooltip(u8"Удалить запись из истории");
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                            pendingDelete = { pl.entry.trackPath, pl.entry.timestamp, pl.entry.oldRating, pl.entry.newRating };
+                            hasPendingDelete = true;
+                        }
+                    }
+
+                    const float fillAlpha = (pillHov || delHov) ? 0.34f : 0.22f;
+                    const ImU32 pFill = ImGui::ColorConvertFloat4ToU32(ImVec4(base.x * fillAlpha, base.y * fillAlpha, base.z * fillAlpha, 0.94f));
+                    const ImU32 pBrd = ImGui::ColorConvertFloat4ToU32(ImVec4(base.x, base.y, base.z, (pillHov || delHov) ? 0.85f : 0.55f));
+                    const ImU32 pFg = U32(base);
+                    adl->AddRectFilled(pMin, pMax, pFill, 11.0f);
+                    adl->AddRect(pMin, pMax, pBrd, 11.0f, 0, 1.0f);
+
+                    const ImVec2 lblSz = fBold->CalcTextSizeA(11.5f, 160.0f, 0.0f, pl.label.c_str());
+                    adl->AddText(fBold, 11.5f, ImVec2(pMin.x + 9.0f, pMin.y + (ph - lblSz.y) * 0.5f - 0.5f), pFg, pl.label.c_str());
+
+                    const ImVec2 xSz = fSmall->CalcTextSizeA(11.0f, 20.0f, 0.0f, u8"×");
+                    adl->AddText(fSmall, 11.0f,
+                        ImVec2(pMax.x - rmW * 0.5f - xSz.x * 0.5f, pMin.y + (ph - xSz.y) * 0.5f - 0.5f),
+                        delHov ? IM_COL32_WHITE : IM_COL32(200, 210, 224, 210), u8"×");
+                    ImGui::PopID();
+                }
 
                 if (row.rating > 0) {
                     DrawRatingBadge(adl, fBold, 12.0f, ImVec2(rMax.x - 56.0f, rMin.y + 9.0f), row.rating);
@@ -992,6 +1157,14 @@ void StatsPage::Render(
                 adl->AddText(fSmall, 12.5f, ImVec2(rMax.x - 12.0f - dsz.x, rMin.y + 12.0f), U32(ColTextSecond), row.durationText.c_str());
                 ImGui::PopID();
             }
+        }
+
+        if (hasPendingDelete) {
+            library.RemoveRatingHistoryEntry(
+                pendingDelete.trackPath,
+                pendingDelete.timestamp,
+                pendingDelete.oldRating,
+                pendingDelete.newRating);
         }
     }
     ImGui::EndChild();
@@ -1218,11 +1391,30 @@ void StatsPage::Render(
                 const float rw = leftBotW - 28.0f;
                 const ImVec2 rMin(tWin.x + 14.0f, tWin.y + ly);
                 const ImVec2 rMax(rMin.x + rw, rMin.y + 42.0f);
-                if (ImGui::InvisibleButton("##TopTrk", ImVec2(rw, 42.0f)) && onPlayTrack && !e.trackPath.empty()) {
+                ImGui::InvisibleButton("##TopTrk", ImVec2(rw, 42.0f));
+                const bool hov = ImGui::IsItemHovered();
+                const bool dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                const bool rightClk = hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+                if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (dbl && onPlayTrack && !e.trackPath.empty()) {
                     onPlayTrack(e.trackPath);
                 }
-                const bool hov = ImGui::IsItemHovered();
-                tdl->AddRectFilled(rMin, rMax, U32(hov ? ColBgCardHover : ColBgInner), 7.0f);
+                if (!e.trackPath.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                    ImGui::SetDragDropPayload("TRACK_PATH", e.trackPath.c_str(), e.trackPath.size() + 1);
+                    ImGui::EndDragDropSource();
+                }
+                if (!e.trackPath.empty() && onTrackContextMenu) {
+                    onTrackContextMenu(e.trackPath, rightClk);
+                }
+                const unsigned int rowAnimKey = ImGui::GetID("##TopTrkAnim");
+                float& hAnim = hoverAnim_[rowAnimKey];
+                hAnim += ((hov ? 1.0f : 0.0f) - hAnim) * hoverSpeed;
+                const ImVec4 bgVec(
+                    ColBgInner.x + (ColBgCardHover.x - ColBgInner.x) * hAnim,
+                    ColBgInner.y + (ColBgCardHover.y - ColBgInner.y) * hAnim,
+                    ColBgInner.z + (ColBgCardHover.z - ColBgInner.z) * hAnim,
+                    1.0f);
+                tdl->AddRectFilled(rMin, rMax, U32(bgVec), 7.0f);
                 char rankBuf[8];
                 std::snprintf(rankBuf, sizeof(rankBuf), "%zu", i + 1);
                 tdl->AddText(fSmall, 12.0f, ImVec2(rMin.x + 10.0f, rMin.y + 13.0f), U32(ColTextMuted), rankBuf);
@@ -1288,32 +1480,48 @@ void StatsPage::Render(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
     {
-        ImGui::SetCursorPos(ImVec2(18.0f, 15.0f));
+        const float wColAlb = CalcPillButtonWidth(fSmall, u8"Альбомы##ColAlb", 10.0f);
+        const float wColTrk = CalcPillButtonWidth(fSmall, u8"Треки##ColTrk", 10.0f);
+        const float modeClusterW = wColAlb + wColTrk + 6.0f;
+
+        ImGui::SetCursorPos(ImVec2(16.0f, 15.0f));
         ImGui::PushFont(fBold);
-        ImGui::TextColored(ColTextPrimary, u8"Коллаж 3×3 (перетащите, чтобы поменять местами)");
+        const float maxTitleW = std::max(80.0f, rightBotW - modeClusterW - 44.0f);
+        ImDrawList* colHdrDl = ImGui::GetWindowDrawList();
+        const ImVec2 cHdrWin = ImGui::GetWindowPos();
+        AddClippedText(colHdrDl, fBold, 15.0f, ImVec2(cHdrWin.x + 16.0f, cHdrWin.y + 15.0f), maxTitleW, U32(ColTextPrimary), u8"Коллаж 3×3");
         ImGui::PopFont();
 
-        ImGui::SetCursorPos(ImVec2(std::max(280.0f, rightBotW - 158.0f), 11.0f));
+        ImGui::SetCursorPos(ImVec2(std::max(160.0f, rightBotW - modeClusterW - 16.0f), 11.0f));
         if (RenderSegmentedPillButton(u8"Альбомы##ColAlb", collageMode_ == CollageMode::Albums, fSmall, 26.0f, 10.0f)) {
             collageMode_ = CollageMode::Albums;
             collageClickSwapIdx_ = -1;
         }
-        ImGui::SameLine(0.0f, 5.0f);
+        ImGui::SameLine(0.0f, 6.0f);
         if (RenderSegmentedPillButton(u8"Треки##ColTrk", collageMode_ == CollageMode::Tracks, fSmall, 26.0f, 10.0f)) {
             collageMode_ = CollageMode::Tracks;
             collageClickSwapIdx_ = -1;
         }
 
-        // Checkboxes + "Скачать PNG" button
-        ImGui::SetCursorPos(ImVec2(18.0f, 44.0f));
+        // Checkboxes strictly anchored to left edge + 16px, Download PNG strictly anchored right edge - 16px
+        const float dlBtnW = 114.0f;
+        const float dlBtnX = rightBotW - dlBtnW - 16.0f;
+        ImGui::SetCursorPos(ImVec2(16.0f, 46.0f));
         ImGui::PushFont(fSmall);
+        ImGui::PushClipRect(
+            ImVec2(cHdrWin.x + 12.0f, cHdrWin.y + 40.0f),
+            ImVec2(cHdrWin.x + std::max(120.0f, dlBtnX - 10.0f), cHdrWin.y + 76.0f),
+            true);
         ImGui::Checkbox(u8"Названия и оценки", &collageShowLabels_);
-        ImGui::SameLine(0.0f, 14.0f);
-        ImGui::Checkbox(u8"Показывать прослушивания", &collageShowPlays_);
+        const float afterFirstCbW = ImGui::GetItemRectSize().x;
+        if (16.0f + afterFirstCbW + 14.0f + 190.0f < dlBtnX) {
+            ImGui::SameLine(0.0f, 14.0f);
+            ImGui::Checkbox(u8"Показывать прослушивания", &collageShowPlays_);
+        }
+        ImGui::PopClipRect();
         ImGui::PopFont();
 
-        const float dlBtnW = 114.0f;
-        ImGui::SetCursorPos(ImVec2(rightBotW - dlBtnW - 18.0f, 42.0f));
+        ImGui::SetCursorPos(ImVec2(dlBtnX, 42.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, ColAccent);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColAccentHover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
@@ -1326,18 +1534,26 @@ void StatsPage::Render(
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
 
+        if (16.0f + afterFirstCbW + 14.0f + 190.0f >= dlBtnX) {
+            ImGui::SetCursorPos(ImVec2(16.0f, 70.0f));
+            ImGui::PushFont(fSmall);
+            ImGui::Checkbox(u8"Показывать прослушивания", &collageShowPlays_);
+            ImGui::PopFont();
+        }
+
         if (!statusBannerText_.empty()) {
-            ImGui::SetCursorPos(ImVec2(18.0f, 71.0f));
+            const float bannerY = (16.0f + afterFirstCbW + 14.0f + 190.0f >= dlBtnX) ? 94.0f : 74.0f;
+            ImGui::SetCursorPos(ImVec2(16.0f, bannerY));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColGreen, "%s", statusBannerText_.c_str());
             ImGui::PopFont();
         }
 
         // Interactive 3x3 grid of covers
-        const float gridTopY = 86.0f;
+        const float gridTopY = (16.0f + afterFirstCbW + 14.0f + 190.0f >= dlBtnX) ? 102.0f : 86.0f;
         const float tileGap = 10.0f;
         const float maxGridH = botH - gridTopY - 18.0f;
-        const float maxGridW = rightBotW - 36.0f;
+        const float maxGridW = rightBotW - 32.0f;
         const float tileSz = std::min((maxGridW - tileGap * 2.0f) / 3.0f, (maxGridH - tileGap * 2.0f) / 3.0f);
         const float gridTotalW = tileSz * 3.0f + tileGap * 2.0f;
         const float gridStartX = (rightBotW - gridTotalW) * 0.5f;
@@ -1363,9 +1579,8 @@ void StatsPage::Render(
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
             const bool hasTile = (i < static_cast<int>(orderedCollage.size()));
-            if (hasTile && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+            if (hasTile && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                 ImGui::SetDragDropPayload("COLLAGE_TILE_IDX", &i, sizeof(int));
-                ImGui::Text("%s", orderedCollage[static_cast<size_t>(i)].title.c_str());
                 ImGui::EndDragDropSource();
             }
             if (hasTile && ImGui::BeginDragDropTarget()) {

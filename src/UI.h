@@ -68,6 +68,7 @@ private:
     void RenderRepeatCountModal();
     void RenderRatingPopup();
     void RenderTabNameModal();
+    void RenderCustomTagsModal();
 
     void RenderTracksTab();
     void RenderArtistsTab();
@@ -133,6 +134,8 @@ private:
     ImFont* fontHeader_ = nullptr;
     ImFont* fontStat_ = nullptr;
     ImFont* fontSmall_ = nullptr;
+    ImFont* fontMiniTitle_ = nullptr;
+    ImFont* fontMiniSub_ = nullptr;
 
     // Library snapshot (updated only when Library::GetVersion() changes)
     uint64_t libraryVersion_ = 0;
@@ -155,8 +158,19 @@ private:
     double filteredTotalDuration_ = 0.0;
 
     // UI state
+    enum class CustomTabViewMode {
+        Tracks,
+        Artists,
+        Albums
+    };
     ActiveTab activeTab_ = ActiveTab::Tracks;
+    CustomTabViewMode customTabViewMode_ = CustomTabViewMode::Tracks;
     std::string activeCustomTabId_;
+    std::vector<size_t> customTabTrackIndices_;
+    std::vector<AlbumItem> customTabAlbums_;
+    std::vector<ArtistSummaryItem> customTabArtists_;
+    uint64_t customTabTotalBytes_ = 0;
+    double customTabTotalDuration_ = 0.0;
     std::vector<NavEntry> backStack_;
     std::string activeAlbumTitleLower_;
     std::string activeAlbumArtistLower_;
@@ -177,6 +191,13 @@ private:
     std::string tabModalTargetId_;
     std::string tabModalBuffer_;
     std::string tabModalFolderBuffer_;
+
+    // Custom search tags modal ("Свои теги для поиска")
+    bool openCustomTagsModalRequested_ = false;
+    bool focusCustomTagsInput_ = false;
+    std::string customTagsModalTrackPath_;
+    std::string customTagsModalTrackTitle_;
+    std::string customTagsModalBuffer_;
 
     std::string searchText_;
     std::string searchLower_;
@@ -223,4 +244,16 @@ private:
     float volume_ = 0.75f;
     float lastNonZeroVolume_ = 0.75f;
     bool muted_ = false;
+
+    // 144 FPS DeltaTime UI animation state
+    std::unordered_map<unsigned int, float> hoverAnim_;
+    float activeTabIndicatorX_ = 52.0f;
+    float activeTabIndicatorW_ = 64.0f;
+    bool tabIndicatorInitialized_ = false;
+    ActiveTab lastRenderedTab_ = ActiveTab::Tracks;
+    std::string lastRenderedCustomTabId_;
+    float pageFadeAlpha_ = 1.0f;
+    float modalBackdropAlpha_ = 0.0f;
+    bool miniVolPopupOpen_ = false;
+    float miniVolPopupHoverGrace_ = 0.0f;
 };

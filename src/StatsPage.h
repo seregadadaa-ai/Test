@@ -51,7 +51,8 @@ public:
         const std::unordered_map<std::string, size_t>& pathToIndex,
         const StatsPageFonts& fonts,
         const std::function<void(const std::string& filePath)>& onPlayTrack,
-        const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum);
+        const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum,
+        const std::function<void(const std::string& filePath, bool openPopup)>& onTrackContextMenu = nullptr);
 
 private:
     struct RankedEntry {
@@ -106,4 +107,5 @@ private:
     std::vector<std::string> albumCollageKeys_;
     std::vector<std::string> trackCollageKeys_;
     int collageClickSwapIdx_ = -1;
+    std::unordered_map<unsigned int, float> hoverAnim_;
 };

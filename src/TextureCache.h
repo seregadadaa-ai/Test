@@ -28,10 +28,13 @@ public:
     // Returns cached SRV immediately, or schedules an async background decode and returns nullptr.
     ID3D11ShaderResourceView* GetOrRequest(const std::string& utf8Path);
 
-    // Returns cached 32x32 box-blurred SRV immediately, or schedules async decode+blur and returns nullptr.
+    // Returns cached 512x512 HD SRV immediately (for mini-player), or schedules async decode and returns nullptr.
+    ID3D11ShaderResourceView* GetOrRequestHD(const std::string& utf8Path);
+
+    // Returns cached 48x48 box-blurred SRV immediately, or schedules async decode+blur and returns nullptr.
     ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path);
 
-    // Releases normal & blurred cached textures for utf8Path so the next request reloads fresh pixels.
+    // Releases normal, HD & blurred cached textures for utf8Path so the next request reloads fresh pixels.
     void Invalidate(const std::string& utf8Path);
 
     // Uploads up to maxPerFrame decoded RGBA textures to DX11. Call once per frame on render thread.
@@ -47,17 +50,23 @@ public:
         const unsigned char* data,
         size_t size,
         const std::wstring& outPath,
-        int maxDim = 256);
+        int maxDim = 512);
 
 private:
+    enum class Variant {
+        Normal,
+        Blurred,
+        HD
+    };
+
     struct DecodeRequest {
         std::string path;
-        bool blurred = false;
+        Variant variant = Variant::Normal;
     };
 
     struct DecodedImage {
         std::string path;
-        bool blurred = false;
+        Variant variant = Variant::Normal;
         int width = 0;
         int height = 0;
         std::vector<unsigned char> rgba;
@@ -78,6 +87,10 @@ private:
     std::unordered_map<std::string, ID3D11ShaderResourceView*> blurredSrvs_;
     std::unordered_set<std::string> blurredFailedPaths_;
     std::unordered_set<std::string> blurredPendingPaths_;
+
+    std::unordered_map<std::string, ID3D11ShaderResourceView*> hdSrvs_;
+    std::unordered_set<std::string> hdFailedPaths_;
+    std::unordered_set<std::string> hdPendingPaths_;
 
     // Background worker sync
     std::mutex reqMutex_;

@@ -27,6 +27,8 @@ public:
     void SaveStats();
     void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec);
     void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
+    void GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const;
+    bool RemoveRatingHistoryEntry(const std::string& trackPath, int64_t timestamp, int oldRating, int newRating);
     uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).
@@ -45,6 +47,7 @@ public:
     bool RemoveTrack(const std::string& utf8FilePath);
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
+    bool SetTrackCustomTags(const std::string& utf8FilePath, const std::string& customTags);
     int GetAlbumRating(const std::string& artistLower, const std::string& albumLower) const;
     void SetAlbumRating(const std::string& artistLower, const std::string& albumLower, int rating);
     void GetAlbumRatingsSnapshot(std::unordered_map<std::string, int>& out) const;
@@ -109,6 +112,7 @@ private:
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;
+    std::vector<RatingChangeEntry> ratingHistory_;
     std::atomic<uint64_t> statsVersion_{ 1 };
 
     mutable std::mutex statusMutex_;

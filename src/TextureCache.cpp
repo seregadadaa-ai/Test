@@ -17,6 +17,7 @@
 namespace {
 
 constexpr int kMaxCoverUploadDim = 256;
+constexpr int kMaxCoverHdUploadDim = 512;
 constexpr int kMaxSourceDim = 8192;
 constexpr size_t kMaxCoverFileBytes = 25 * 1024 * 1024;
 
@@ -252,6 +253,15 @@ void TextureCache::Clear() {
     blurredSrvs_.clear();
     blurredFailedPaths_.clear();
     blurredPendingPaths_.clear();
+
+    for (auto& kv : hdSrvs_) {
+        if (kv.second) {
+            kv.second->Release();
+        }
+    }
+    hdSrvs_.clear();
+    hdFailedPaths_.clear();
+    hdPendingPaths_.clear();
 }
 
 void TextureCache::Invalidate(const std::string& utf8Path) {
@@ -272,6 +282,14 @@ void TextureCache::Invalidate(const std::string& utf8Path) {
     }
     blurredFailedPaths_.erase(utf8Path);
     blurredPendingPaths_.erase(utf8Path);
+
+    auto hit = hdSrvs_.find(utf8Path);
+    if (hit != hdSrvs_.end()) {
+        if (hit->second) hit->second->Release();
+        hdSrvs_.erase(hit);
+    }
+    hdFailedPaths_.erase(utf8Path);
+    hdPendingPaths_.erase(utf8Path);
 }
 
 ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path) {
@@ -290,7 +308,31 @@ ID3D11ShaderResourceView* TextureCache::GetOrRequest(const std::string& utf8Path
         pendingPaths_.insert(utf8Path);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, false });
+            requests_.push({ utf8Path, Variant::Normal });
+        }
+        reqCv_.notify_one();
+    }
+
+    return nullptr;
+}
+
+ID3D11ShaderResourceView* TextureCache::GetOrRequestHD(const std::string& utf8Path) {
+    if (!device_ || utf8Path.empty()) return nullptr;
+
+    auto it = hdSrvs_.find(utf8Path);
+    if (it != hdSrvs_.end()) {
+        return it->second;
+    }
+
+    if (hdFailedPaths_.find(utf8Path) != hdFailedPaths_.end()) {
+        return nullptr;
+    }
+
+    if (hdPendingPaths_.find(utf8Path) == hdPendingPaths_.end()) {
+        hdPendingPaths_.insert(utf8Path);
+        {
+            std::lock_guard<std::mutex> lock(reqMutex_);
+            requests_.push({ utf8Path, Variant::HD });
         }
         reqCv_.notify_one();
     }
@@ -314,7 +356,7 @@ ID3D11ShaderResourceView* TextureCache::GetBlurredTexture(const std::string& utf
         blurredPendingPaths_.insert(utf8Path);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, true });
+            requests_.push({ utf8Path, Variant::Blurred });
         }
         reqCv_.notify_one();
     }
@@ -335,9 +377,15 @@ void TextureCache::PumpUploads(int maxPerFrame) {
             decoded_.pop();
         }
 
-        auto& pendingSet = item.blurred ? blurredPendingPaths_ : pendingPaths_;
-        auto& failedSet = item.blurred ? blurredFailedPaths_ : failedPaths_;
-        auto& srvMap = item.blurred ? blurredSrvs_ : srvs_;
+        auto& pendingSet = (item.variant == Variant::Blurred)
+            ? blurredPendingPaths_
+            : ((item.variant == Variant::HD) ? hdPendingPaths_ : pendingPaths_);
+        auto& failedSet = (item.variant == Variant::Blurred)
+            ? blurredFailedPaths_
+            : ((item.variant == Variant::HD) ? hdFailedPaths_ : failedPaths_);
+        auto& srvMap = (item.variant == Variant::Blurred)
+            ? blurredSrvs_
+            : ((item.variant == Variant::HD) ? hdSrvs_ : srvs_);
 
         pendingSet.erase(item.path);
 
@@ -377,7 +425,7 @@ void TextureCache::WorkerLoop() {
 
         DecodedImage result;
         result.path = req.path;
-        result.blurred = req.blurred;
+        result.variant = req.variant;
 
         std::vector<unsigned char> fileBytes;
         const std::wstring wpath = TextUtil::Utf8ToWide(req.path);
@@ -391,12 +439,14 @@ void TextureCache::WorkerLoop() {
                 &w, &h, &comp, 4);
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
-                if (req.blurred) {
+                if (req.variant == Variant::Blurred) {
                     constexpr int kBlurDim = 48;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
                     BoxBlur4Passes(result.rgba, kBlurDim, kBlurDim);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
+                } else if (req.variant == Variant::HD) {
+                    ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverHdUploadDim);
                 } else {
                     ResizeRgbaBilinear(pixels, w, h, result.rgba, result.width, result.height, kMaxCoverUploadDim);
                 }

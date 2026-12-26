@@ -553,6 +553,7 @@ void PopulateDerivedFields(TrackItem& t) {
     t.titleLower = TextUtil::ToLowerUtf8(t.title);
     t.artistLower = TextUtil::ToLowerUtf8(t.artist);
     t.albumLower = TextUtil::ToLowerUtf8(t.album);
+    t.customTagsLower = TextUtil::ToLowerUtf8(t.customTags);
 }
 
 void EnsureValidCustomOrder(std::vector<TrackItem>& tracks) {
@@ -714,6 +715,7 @@ void Library::LoadIndex() {
         t.artist = j.value("artist", "");
         t.album = j.value("album", "");
         t.genre = j.value("genre", "");
+        t.customTags = j.value("customTags", "");
         t.coverPath = j.value("coverPath", "");
         t.qualityText = j.value("qualityText", "");
         t.fileSizeBytes = j.value("fileSizeBytes", uint64_t{ 0 });
@@ -829,6 +831,7 @@ void Library::SaveIndex() {
             { "artist", t.artist },
             { "album", t.album },
             { "genre", t.genre },
+            { "customTags", t.customTags },
             { "coverPath", t.coverPath },
             { "qualityText", t.qualityText },
             { "fileSizeBytes", t.fileSizeBytes },
@@ -1106,10 +1109,12 @@ bool Library::SetTrackSkipped(const std::string& utf8FilePath, bool skipped) {
 bool Library::SetTrackRating(const std::string& utf8FilePath, int rating) {
     const int clamped = std::clamp(rating, 0, 10);
     bool updated = false;
+    int prevRating = 0;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         for (auto& t : tracks_) {
             if (t.filePath == utf8FilePath) {
+                prevRating = t.rating;
                 t.rating = clamped;
                 updated = true;
                 break;
@@ -1117,6 +1122,48 @@ bool Library::SetTrackRating(const std::string& utf8FilePath, int rating) {
         }
     }
     if (updated) {
+        if (prevRating > 0 && clamped > 0 && prevRating != clamped) {
+            RatingChangeEntry entry;
+            entry.trackPath = utf8FilePath;
+            entry.oldRating = prevRating;
+            entry.newRating = clamped;
+            entry.timestamp = CurrentUnixSeconds();
+            {
+                std::lock_guard<std::mutex> lock(statsMutex_);
+                ratingHistory_.push_back(std::move(entry));
+                if (ratingHistory_.size() > 10000) {
+                    ratingHistory_.erase(
+                        ratingHistory_.begin(),
+                        ratingHistory_.begin() + static_cast<ptrdiff_t>(ratingHistory_.size() - 10000));
+                }
+            }
+            statsVersion_.fetch_add(1);
+            SaveStats();
+        }
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+    return updated;
+}
+
+bool Library::SetTrackCustomTags(const std::string& utf8FilePath, const std::string& customTags) {
+    if (utf8FilePath.empty()) return false;
+    const std::string trimmed = TextUtil::Trim(customTags);
+    const std::string lower = TextUtil::ToLowerUtf8(trimmed);
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        for (auto& t : tracks_) {
+            if (t.filePath == utf8FilePath) {
+                t.customTags = trimmed;
+                t.customTagsLower = lower;
+                updated = true;
+                break;
+            }
+        }
+    }
+    if (updated) {
+        version_.fetch_add(1);
         SaveIndex();
     }
     return updated;
@@ -1284,7 +1331,7 @@ std::string Library::SaveCoverBytes(const unsigned char* data, size_t size) {
         return outUtf8;
     }
 
-    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 256)) {
+    if (TextureCache::SaveThumbnailJpeg(data, size, outWide, 512)) {
         return outUtf8;
     }
     return {};
@@ -1475,6 +1522,8 @@ void Library::ScanWorker(std::wstring folderWide) {
         if (it != existingMap.end()) {
             parsed.isSkipped = it->second.isSkipped;
             parsed.rating = it->second.rating;
+            parsed.customTags = it->second.customTags;
+            parsed.customTagsLower = it->second.customTagsLower;
             parsed.customOrderIndex = it->second.customOrderIndex;
             parsed.addedTimestamp = it->second.addedTimestamp > 0 ? it->second.addedTimestamp : parsed.addedTimestamp;
             parsed.lastPlayedTimestamp = it->second.lastPlayedTimestamp;
@@ -1875,31 +1924,50 @@ void Library::LoadStats() {
     }
 
     const nlohmann::json doc = nlohmann::json::parse(raw, nullptr, false);
-    if (!doc.is_object() || !doc.contains("events") || !doc["events"].is_array()) {
+    if (!doc.is_object()) {
         return;
     }
 
     std::vector<ListenEvent> loaded;
-    loaded.reserve(doc["events"].size());
-    for (const auto& j : doc["events"]) {
-        if (!j.is_object()) continue;
-        ListenEvent ev;
-        ev.trackPath = j.value("trackPath", "");
-        ev.title = j.value("title", "");
-        ev.artist = j.value("artist", "");
-        ev.album = j.value("album", "");
-        ev.genre = j.value("genre", "");
-        ev.year = j.value("year", 0);
-        ev.durationSeconds = j.value("durationSeconds", 0.0);
-        ev.timestamp = j.value("timestamp", int64_t{ 0 });
-        if (ev.timestamp > 0) {
-            loaded.push_back(std::move(ev));
+    if (doc.contains("events") && doc["events"].is_array()) {
+        loaded.reserve(doc["events"].size());
+        for (const auto& j : doc["events"]) {
+            if (!j.is_object()) continue;
+            ListenEvent ev;
+            ev.trackPath = j.value("trackPath", "");
+            ev.title = j.value("title", "");
+            ev.artist = j.value("artist", "");
+            ev.album = j.value("album", "");
+            ev.genre = j.value("genre", "");
+            ev.year = j.value("year", 0);
+            ev.durationSeconds = j.value("durationSeconds", 0.0);
+            ev.timestamp = j.value("timestamp", int64_t{ 0 });
+            if (ev.timestamp > 0) {
+                loaded.push_back(std::move(ev));
+            }
+        }
+    }
+
+    std::vector<RatingChangeEntry> loadedHistory;
+    if (doc.contains("ratingHistory") && doc["ratingHistory"].is_array()) {
+        loadedHistory.reserve(doc["ratingHistory"].size());
+        for (const auto& j : doc["ratingHistory"]) {
+            if (!j.is_object()) continue;
+            RatingChangeEntry rh;
+            rh.trackPath = j.value("trackPath", "");
+            rh.oldRating = std::clamp(j.value("oldRating", 0), 0, 10);
+            rh.newRating = std::clamp(j.value("newRating", 0), 0, 10);
+            rh.timestamp = j.value("timestamp", int64_t{ 0 });
+            if (!rh.trackPath.empty() && rh.oldRating > 0 && rh.newRating > 0 && rh.timestamp > 0) {
+                loadedHistory.push_back(std::move(rh));
+            }
         }
     }
 
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         listenEvents_ = std::move(loaded);
+        ratingHistory_ = std::move(loadedHistory);
     }
     statsVersion_.fetch_add(1);
 }
@@ -1907,9 +1975,11 @@ void Library::LoadStats() {
 void Library::SaveStats() {
     EnsureDirectories();
     std::vector<ListenEvent> copy;
+    std::vector<RatingChangeEntry> histCopy;
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         copy = listenEvents_;
+        histCopy = ratingHistory_;
     }
 
     nlohmann::json arr = nlohmann::json::array();
@@ -1926,9 +1996,20 @@ void Library::SaveStats() {
         });
     }
 
+    nlohmann::json histArr = nlohmann::json::array();
+    for (const auto& rh : histCopy) {
+        histArr.push_back({
+            { "trackPath", rh.trackPath },
+            { "oldRating", rh.oldRating },
+            { "newRating", rh.newRating },
+            { "timestamp", rh.timestamp }
+        });
+    }
+
     nlohmann::json root = {
-        { "version", 1 },
-        { "events", std::move(arr) }
+        { "version", 2 },
+        { "events", std::move(arr) },
+        { "ratingHistory", std::move(histArr) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -1968,4 +2049,31 @@ void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec
 void Library::GetListenEventsSnapshot(std::vector<ListenEvent>& out) const {
     std::lock_guard<std::mutex> lock(statsMutex_);
     out = listenEvents_;
+}
+
+void Library::GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const {
+    std::lock_guard<std::mutex> lock(statsMutex_);
+    out = ratingHistory_;
+}
+
+bool Library::RemoveRatingHistoryEntry(const std::string& trackPath, int64_t timestamp, int oldRating, int newRating) {
+    bool removed = false;
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        for (auto it = ratingHistory_.begin(); it != ratingHistory_.end(); ++it) {
+            if (it->trackPath == trackPath &&
+                it->timestamp == timestamp &&
+                it->oldRating == oldRating &&
+                it->newRating == newRating) {
+                ratingHistory_.erase(it);
+                removed = true;
+                break;
+            }
+        }
+    }
+    if (removed) {
+        statsVersion_.fetch_add(1);
+        SaveStats();
+    }
+    return removed;
 }

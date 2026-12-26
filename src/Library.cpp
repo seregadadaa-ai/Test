@@ -597,6 +597,13 @@ void Library::EnsureDefaultTabsLocked() {
         tTracks.isBuiltIn = true;
         tabs_.push_back(std::move(tTracks));
 
+        CustomTabItem tStats;
+        tStats.id = "builtin_stats";
+        tStats.title = u8"СТАТИСТИКА";
+        tStats.kind = "stats";
+        tStats.isBuiltIn = true;
+        tabs_.push_back(std::move(tStats));
+
         CustomTabItem tLater;
         tLater.id = "builtin_listen_later";
         tLater.title = u8"СЛУШАТЬ ПОЗЖЕ";
@@ -620,6 +627,21 @@ void Library::EnsureDefaultTabsLocked() {
         tTracks.kind = "tracks";
         tTracks.isBuiltIn = true;
         tabs_.insert(tabs_.begin(), std::move(tTracks));
+    }
+    if (!hasKind("stats")) {
+        CustomTabItem tStats;
+        tStats.id = "builtin_stats";
+        tStats.title = u8"СТАТИСТИКА";
+        tStats.kind = "stats";
+        tStats.isBuiltIn = true;
+        size_t insertAt = tabs_.size();
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "listen_later" || tabs_[i].kind == "settings") {
+                insertAt = i;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tStats));
     }
     if (!hasKind("listen_later")) {
         CustomTabItem tLater;
@@ -658,6 +680,7 @@ void Library::EnsureDirectories() {
 
     coversDirWide_ = appDirWide_ + L"\\Covers";
     indexPathWide_ = appDirWide_ + L"\\library.json";
+    statsPathWide_ = appDirWide_ + L"\\stats.json";
 
     std::error_code ec;
     fs::create_directories(fs::path(appDirWide_), ec);
@@ -767,6 +790,16 @@ void Library::LoadIndex() {
         }
     }
 
+    std::unordered_map<std::string, int> loadedAlbumRatings;
+    if (doc.contains("albumRatings") && doc["albumRatings"].is_object()) {
+        for (auto it = doc["albumRatings"].begin(); it != doc["albumRatings"].end(); ++it) {
+            if (it.value().is_number_integer()) {
+                const int r = std::clamp(it.value().get<int>(), 0, 10);
+                if (r > 0) loadedAlbumRatings[it.key()] = r;
+            }
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         tracks_ = std::move(loaded);
@@ -774,6 +807,7 @@ void Library::LoadIndex() {
         EnsureDefaultTabsLocked();
         listenLaterTracks_ = std::move(loadedLaterTracks);
         listenLaterAlbums_ = std::move(loadedLaterAlbums);
+        albumRatings_ = std::move(loadedAlbumRatings);
     }
     version_.fetch_add(1);
 }
@@ -811,11 +845,13 @@ void Library::SaveIndex() {
     std::vector<CustomTabItem> tabsCopy;
     std::vector<std::string> laterTracksCopy;
     std::vector<SavedAlbumRef> laterAlbumsCopy;
+    std::unordered_map<std::string, int> albumRatingsCopy;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         tabsCopy = tabs_;
         laterTracksCopy = listenLaterTracks_;
         laterAlbumsCopy = listenLaterAlbums_;
+        albumRatingsCopy = albumRatings_;
     }
 
     nlohmann::json tabsJson = nlohmann::json::array();
@@ -850,12 +886,20 @@ void Library::SaveIndex() {
         });
     }
 
+    nlohmann::json albumRatingsJson = nlohmann::json::object();
+    for (const auto& kv : albumRatingsCopy) {
+        if (kv.second > 0) {
+            albumRatingsJson[kv.first] = kv.second;
+        }
+    }
+
     nlohmann::json root = {
-        { "version", 3 },
+        { "version", 4 },
         { "tracks", std::move(arr) },
         { "tabs", std::move(tabsJson) },
         { "listenLaterTracks", std::move(laterTracksCopy) },
-        { "listenLaterAlbums", std::move(laterAlbJson) }
+        { "listenLaterAlbums", std::move(laterAlbJson) },
+        { "albumRatings", std::move(albumRatingsJson) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -1544,16 +1588,18 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
     map.reserve(tracks.size() / 12 + 16);
 
     for (const auto& t : tracks) {
-        auto it = map.find(t.artistLower);
+        const std::string primaryName = TextUtil::ExtractPrimaryArtist(t.artist);
+        const std::string primaryLower = TextUtil::ToLowerUtf8(primaryName);
+        auto it = map.find(primaryLower);
         if (it == map.end()) {
             ArtistAgg agg;
-            agg.item.name = t.artist;
-            agg.item.nameLower = t.artistLower;
+            agg.item.name = primaryName;
+            agg.item.nameLower = primaryLower;
             agg.item.coverPath = t.coverPath;
             agg.item.trackCount = 1;
             agg.item.totalDurationSeconds = t.durationSeconds;
             agg.albumKeys.insert(t.albumLower);
-            map.emplace(t.artistLower, std::move(agg));
+            map.emplace(primaryLower, std::move(agg));
         } else {
             auto& agg = it->second;
             agg.item.trackCount += 1;
@@ -1561,6 +1607,10 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
             agg.albumKeys.insert(t.albumLower);
             if (agg.item.coverPath.empty() && !t.coverPath.empty()) {
                 agg.item.coverPath = t.coverPath;
+            }
+            // Prefer exact primary name if track is solo (no feat./;)
+            if (t.artistLower == primaryLower && agg.item.name != t.artist) {
+                agg.item.name = t.artist;
             }
         }
     }
@@ -1570,10 +1620,7 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
     for (auto& kv : map) {
         auto& agg = kv.second;
         agg.item.albumCount = static_cast<int>(agg.albumKeys.size());
-        agg.item.subtitleText =
-            TextUtil::FormatAlbumCountRu(static_cast<size_t>(agg.item.albumCount)) +
-            u8" • " +
-            TextUtil::FormatTrackCountRu(static_cast<size_t>(agg.item.trackCount));
+        agg.item.subtitleText = TextUtil::FormatAlbumCountRu(static_cast<size_t>(agg.item.albumCount));
         result.push_back(std::move(agg.item));
     }
 
@@ -1786,4 +1833,139 @@ void Library::ClearListenLater() {
         version_.fetch_add(1);
         SaveIndex();
     }
+}
+
+int Library::GetAlbumRating(const std::string& artistLower, const std::string& albumLower) const {
+    const std::string key = artistLower + "\n" + albumLower;
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    auto it = albumRatings_.find(key);
+    return (it != albumRatings_.end()) ? it->second : 0;
+}
+
+void Library::SetAlbumRating(const std::string& artistLower, const std::string& albumLower, int rating) {
+    const int clamped = std::clamp(rating, 0, 10);
+    const std::string key = artistLower + "\n" + albumLower;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (clamped <= 0) {
+            albumRatings_.erase(key);
+        } else {
+            albumRatings_[key] = clamped;
+        }
+        for (auto& t : tracks_) {
+            if (t.artistLower == artistLower && t.albumLower == albumLower) {
+                t.rating = clamped;
+            }
+        }
+    }
+    version_.fetch_add(1);
+    SaveIndex();
+}
+
+void Library::GetAlbumRatingsSnapshot(std::unordered_map<std::string, int>& out) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    out = albumRatings_;
+}
+
+void Library::LoadStats() {
+    EnsureDirectories();
+    std::string raw;
+    if (!ReadFileToStringWide(statsPathWide_, raw) || raw.empty()) {
+        return;
+    }
+
+    const nlohmann::json doc = nlohmann::json::parse(raw, nullptr, false);
+    if (!doc.is_object() || !doc.contains("events") || !doc["events"].is_array()) {
+        return;
+    }
+
+    std::vector<ListenEvent> loaded;
+    loaded.reserve(doc["events"].size());
+    for (const auto& j : doc["events"]) {
+        if (!j.is_object()) continue;
+        ListenEvent ev;
+        ev.trackPath = j.value("trackPath", "");
+        ev.title = j.value("title", "");
+        ev.artist = j.value("artist", "");
+        ev.album = j.value("album", "");
+        ev.genre = j.value("genre", "");
+        ev.year = j.value("year", 0);
+        ev.durationSeconds = j.value("durationSeconds", 0.0);
+        ev.timestamp = j.value("timestamp", int64_t{ 0 });
+        if (ev.timestamp > 0) {
+            loaded.push_back(std::move(ev));
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        listenEvents_ = std::move(loaded);
+    }
+    statsVersion_.fetch_add(1);
+}
+
+void Library::SaveStats() {
+    EnsureDirectories();
+    std::vector<ListenEvent> copy;
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        copy = listenEvents_;
+    }
+
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& ev : copy) {
+        arr.push_back({
+            { "trackPath", ev.trackPath },
+            { "title", ev.title },
+            { "artist", ev.artist },
+            { "album", ev.album },
+            { "genre", ev.genre },
+            { "year", ev.year },
+            { "durationSeconds", ev.durationSeconds },
+            { "timestamp", ev.timestamp }
+        });
+    }
+
+    nlohmann::json root = {
+        { "version", 1 },
+        { "events", std::move(arr) }
+    };
+
+    const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    const std::wstring tmpPath = statsPathWide_ + L".tmp";
+    FILE* f = _wfopen(tmpPath.c_str(), L"wb");
+    if (!f) return;
+    if (!dumped.empty()) {
+        std::fwrite(dumped.data(), 1, dumped.size(), f);
+    }
+    std::fclose(f);
+    MoveFileExW(tmpPath.c_str(), statsPathWide_.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec) {
+    ListenEvent ev;
+    ev.trackPath = track.filePath;
+    ev.title = track.title;
+    ev.artist = track.artist;
+    ev.album = track.album;
+    ev.genre = track.genre;
+    ev.year = track.year;
+    ev.durationSeconds = track.durationSeconds;
+    ev.timestamp = (unixTimestampSec > 0) ? unixTimestampSec : CurrentUnixSeconds();
+
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        listenEvents_.push_back(std::move(ev));
+        // Keep up to 25000 recent events to keep stats.json fast forever
+        if (listenEvents_.size() > 25000) {
+            listenEvents_.erase(listenEvents_.begin(), listenEvents_.begin() + static_cast<ptrdiff_t>(listenEvents_.size() - 25000));
+        }
+    }
+    statsVersion_.fetch_add(1);
+    SaveStats();
+}
+
+void Library::GetListenEventsSnapshot(std::vector<ListenEvent>& out) const {
+    std::lock_guard<std::mutex> lock(statsMutex_);
+    out = listenEvents_;
 }

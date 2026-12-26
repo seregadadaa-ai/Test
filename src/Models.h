@@ -69,10 +69,21 @@ struct SavedAlbumRef {
     std::string artist;
 };
 
+struct ListenEvent {
+    std::string trackPath;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string genre;
+    int year = 0;
+    double durationSeconds = 0.0;
+    int64_t timestamp = 0;
+};
+
 struct CustomTabItem {
     std::string id;
     std::string title;
-    std::string kind = "custom"; // "tracks", "listen_later", "settings", "custom"
+    std::string kind = "custom"; // "tracks", "stats", "listen_later", "settings", "custom"
     std::string folderPath;      // Optional bound folder for folder-based custom sections
     bool isBuiltIn = false;
     std::vector<std::string> trackPaths;
@@ -95,6 +106,7 @@ enum class ActiveTab {
     Tracks,
     Artists,
     Albums,
+    Stats,
     ListenLater,
     Settings,
     CustomTab,
@@ -247,6 +259,41 @@ inline int ComputeQualityScore(const std::string& qualityText) {
 inline std::string NormalizeArtist(const std::string& s) {
     const std::string trimmed = Trim(s);
     return trimmed.empty() ? u8"Неизвестный исполнитель" : trimmed;
+}
+
+inline std::string ExtractPrimaryArtist(const std::string& artist) {
+    const std::string trimmed = Trim(artist);
+    if (trimmed.empty()) return u8"Неизвестный исполнитель";
+
+    size_t cutPos = trimmed.size();
+
+    // Split on semicolon first
+    const size_t semi = trimmed.find(';');
+    if (semi != std::string::npos && semi < cutPos) {
+        cutPos = semi;
+    }
+
+    // Split on featuring markers (case-insensitive)
+    const std::string lower = ToLowerUtf8(trimmed);
+    const char* markers[] = {
+        " feat. ", " ft. ", " featuring ", " feat ", " ft ",
+        "(feat.", "(ft.", "(featuring ",
+        "[feat.", "[ft.", "[featuring "
+    };
+    for (const char* m : markers) {
+        const size_t pos = lower.find(m);
+        if (pos != std::string::npos && pos < cutPos) {
+            cutPos = pos;
+        }
+    }
+
+    std::string primary = Trim(trimmed.substr(0, cutPos));
+    // Also strip trailing comma or ampersand remnants if any
+    while (!primary.empty() && (primary.back() == ',' || primary.back() == ';')) {
+        primary.pop_back();
+        primary = Trim(primary);
+    }
+    return primary.empty() ? trimmed : primary;
 }
 
 inline std::string NormalizeAlbum(const std::string& s) {

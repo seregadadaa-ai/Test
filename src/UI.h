@@ -2,6 +2,7 @@
 
 #include "ArtistPage.h"
 #include "Models.h"
+#include "StatsPage.h"
 #include "TagEditor.h"
 
 #include <Windows.h>
@@ -71,6 +72,7 @@ private:
     void RenderTracksTab();
     void RenderArtistsTab();
     void RenderAlbumsTab();
+    void RenderStatsTab();
     void RenderListenLaterTab();
     void RenderSettingsTab();
     void RenderCustomTab();
@@ -106,6 +108,7 @@ private:
     void SetTrackRating(const std::string& utf8FilePath, int rating);
     int GetTrackRating(const std::string& utf8FilePath) const;
     void OpenRatingPopup(const std::string& utf8FilePath);
+    void OpenAlbumRatingPopup(const std::string& artistLower, const std::string& albumLower);
 
     std::string PickFolderDialog();
     std::string PickSavePlaylistDialog();
@@ -128,6 +131,7 @@ private:
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
     ImFont* fontHeader_ = nullptr;
+    ImFont* fontStat_ = nullptr;
     ImFont* fontSmall_ = nullptr;
 
     // Library snapshot (updated only when Library::GetVersion() changes)
@@ -161,6 +165,7 @@ private:
     std::string activeArtistLower_;
     std::string activeArtistDisplayName_;
     ArtistPage artistPage_;
+    StatsPage statsPage_;
     TagEditor tagEditor_;
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;
     bool pendingAlbumDetailScroll_ = false;
@@ -201,9 +206,16 @@ private:
     bool shuffleEnabled_ = false;
     std::mt19937 rng_;
 
-    // Track rating popup
+    // Track / album rating popup
     std::string ratingPopupTrackPath_;
+    bool ratingPopupIsAlbum_ = false;
+    std::string ratingPopupArtistLower_;
+    std::string ratingPopupAlbumLower_;
     bool openRatingPopupRequested_ = false;
+
+    // Listening statistics tracking (records event after 25s playback or track end)
+    double currentTrackPlayAccumSec_ = 0.0;
+    bool currentTrackPlayRecorded_ = false;
 
     // Seek & volume guards
     bool isSeeking_ = false;

@@ -29,6 +29,8 @@ IDXGISwapChain* g_pSwapChain = nullptr;
 ID3D11RenderTargetView* g_mainRenderTargetView = nullptr;
 UINT g_ResizeWidth = 0;
 UINT g_ResizeHeight = 0;
+UINT g_SwapChainW = 0;
+UINT g_SwapChainH = 0;
 HWND g_MainHwnd = nullptr;
 MusicPlayerUI* g_UI = nullptr;
 bool g_IsMiniMode = false;
@@ -375,6 +377,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     Library library;
     library.LoadIndex();
+    library.LoadStats();
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);
@@ -402,8 +405,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         ui.OpenStartupFile(startupFile);
     }
 
-    constexpr float clearColorFull[4] = { 0.059f, 0.078f, 0.102f, 1.00f }; // #0F141A
-    constexpr float clearColorMini[4] = { 0.075f, 0.102f, 0.133f, 1.00f }; // #131A22
+    constexpr float clearColorFull[4] = { 0.051f, 0.071f, 0.094f, 1.00f }; // #0D1218
+    constexpr float clearColorMini[4] = { 0.078f, 0.106f, 0.141f, 1.00f }; // #141B24
 
     bool done = false;
     while (!done) {
@@ -427,9 +430,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             ResetMiniWindowSize(hwnd);
         }
 
+        // In mini-player mode, verify GetClientRect every frame so borderless resizing NEVER leaves black bars
+        if (g_IsMiniMode) {
+            RECT crc{};
+            if (GetClientRect(hwnd, &crc)) {
+                const UINT cw = static_cast<UINT>(crc.right - crc.left);
+                const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
+                if (cw > 0 && ch > 0 && (cw != g_SwapChainW || ch != g_SwapChainH)) {
+                    g_ResizeWidth = cw;
+                    g_ResizeHeight = ch;
+                }
+            }
+        }
+
         if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
             CleanupRenderTarget();
             g_pSwapChain->ResizeBuffers(0, g_ResizeWidth, g_ResizeHeight, DXGI_FORMAT_UNKNOWN, 0);
+            g_SwapChainW = g_ResizeWidth;
+            g_SwapChainH = g_ResizeHeight;
             g_ResizeWidth = 0;
             g_ResizeHeight = 0;
             CreateRenderTarget();

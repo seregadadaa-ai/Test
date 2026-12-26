@@ -93,6 +93,8 @@ add_executable(MusicPlayer WIN32
     src/ArtistPhotoService.cpp
     src/TagEditor.h
     src/TagEditor.cpp
+    src/StatsPage.h
+    src/StatsPage.cpp
     src/Models.h
     ${IMGUI_SOURCES}
 )

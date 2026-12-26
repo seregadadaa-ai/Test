@@ -18,12 +18,12 @@ struct ArtistAlbumDragPayload {
     char artistLower[256];
 };
 
-constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.078f, 0.102f, 1.00f); // #0F141A
-constexpr ImVec4 ColBgBanner    = ImVec4(0.075f, 0.102f, 0.141f, 1.00f); // #131A24
-constexpr ImVec4 ColBgCard      = ImVec4(0.094f, 0.125f, 0.165f, 1.00f); // #18202A
-constexpr ImVec4 ColBgCardHover = ImVec4(0.133f, 0.176f, 0.231f, 1.00f); // #222D3B
+constexpr ImVec4 ColBgMain      = ImVec4(0.051f, 0.071f, 0.094f, 1.00f); // #0D1218
+constexpr ImVec4 ColBgBanner    = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
+constexpr ImVec4 ColBgCard      = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
+constexpr ImVec4 ColBgCardHover = ImVec4(0.118f, 0.157f, 0.208f, 1.00f); // #1E2835
 constexpr ImVec4 ColBgCardSel   = ImVec4(0.106f, 0.165f, 0.243f, 1.00f); // #1B2A3E
-constexpr ImVec4 ColBorder      = ImVec4(0.145f, 0.192f, 0.255f, 1.00f); // #253141
+constexpr ImVec4 ColBorder      = ImVec4(0.122f, 0.161f, 0.216f, 1.00f); // #1F2937
 constexpr ImVec4 ColBorderSoft  = ImVec4(0.180f, 0.235f, 0.306f, 1.00f); // #2E3C4E
 constexpr ImVec4 ColAccent      = ImVec4(0.231f, 0.510f, 0.965f, 1.00f); // #3B82F6
 constexpr ImVec4 ColAccentHover = ImVec4(0.376f, 0.647f, 0.980f, 1.00f); // #60A5FA
@@ -217,7 +217,8 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
     size_t totalTrackCount = 0;
 
     for (const auto& t : allTracks) {
-        if (t.artistLower != artistLower_) continue;
+        const std::string primaryLower = TextUtil::ToLowerUtf8(TextUtil::ExtractPrimaryArtist(t.artist));
+        if (primaryLower != artistLower_ && t.artistLower != artistLower_) continue;
 
         ++totalTrackCount;
         totalSeconds += t.durationSeconds;
@@ -272,7 +273,8 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
 
     topTracks_.reserve(std::min<size_t>(10, totalTrackCount));
     for (const auto& t : allTracks) {
-        if (t.artistLower != artistLower_) continue;
+        const std::string primaryLower = TextUtil::ToLowerUtf8(TextUtil::ExtractPrimaryArtist(t.artist));
+        if (primaryLower != artistLower_ && t.artistLower != artistLower_) continue;
         topTracks_.push_back(t);
     }
     std::sort(topTracks_.begin(), topTracks_.end(), [](const TrackItem& a, const TrackItem& b) {
@@ -537,11 +539,13 @@ void ArtistPage::Render(
         ID3D11ShaderResourceView* blurSrv = textures.GetBlurredTexture(albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath);
         ImDrawList* bgDl = ImGui::GetWindowDrawList();
         const ImVec2 lpMin = ImGui::GetWindowPos();
-        const ImVec2 lpMax(lpMin.x + leftW, lpMin.y + bodyH);
+        const ImVec2 lpMax(lpMin.x + ImGui::GetWindowWidth(), lpMin.y + ImGui::GetWindowHeight());
         constexpr float kBgRound = 10.0f;
 
-        if (blurSrv && bodyH > 1.0f && leftW > 1.0f) {
-            const float boxAspect = leftW / bodyH;
+        if (blurSrv && (lpMax.y - lpMin.y) > 1.0f && (lpMax.x - lpMin.x) > 1.0f) {
+            const float boxW = lpMax.x - lpMin.x;
+            const float boxH = lpMax.y - lpMin.y;
+            const float boxAspect = boxW / boxH;
             ImVec2 uv0(0.0f, 0.0f);
             ImVec2 uv1(1.0f, 1.0f);
             if (boxAspect > 1.0f) {
@@ -553,26 +557,27 @@ void ArtistPage::Render(
                 uv0.x = padU;
                 uv1.x = 1.0f - padU;
             }
+            const ImU32 imgTint = IM_COL32(255, 255, 255, 140);
             if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                 bgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, IM_COL32_WHITE, kBgRound);
+                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, imgTint, kBgRound);
                 bgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
             } else {
-                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, IM_COL32_WHITE, kBgRound);
+                bgDl->AddImageRounded(ToImTex(blurSrv), lpMin, lpMax, uv0, uv1, imgTint, kBgRound);
             }
-            bgDl->AddRectFilled(lpMin, lpMax, IM_COL32(14, 19, 26, 185), kBgRound);
+            bgDl->AddRectFilled(lpMin, lpMax, IM_COL32(12, 16, 22, 155), kBgRound);
             bgDl->AddRect(lpMin, lpMax, ToU32(ColBorder), kBgRound, 0, 1.0f);
         }
     }
 
-    ImGui::SetCursorPos(ImVec2(2.0f, 0.0f));
+    ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
     ImGui::PushFont(fSmall);
-    ImGui::TextColored(ColTextMuted, "%s", albumsHeaderLabel_.c_str());
+    ImGui::TextColored(ColTextSecond, "%s", albumsHeaderLabel_.c_str());
     ImGui::PopFont();
 
-    ImGui::SetCursorPos(ImVec2(0.0f, 24.0f));
+        ImGui::SetCursorPos(ImVec2(6.0f, 28.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::BeginChild("##ArtistAlbumsList", ImVec2(leftW, std::max(60.0f, bodyH - 24.0f)), ImGuiChildFlags_None);
+    ImGui::BeginChild("##ArtistAlbumsList", ImVec2(std::max(80.0f, leftW - 12.0f), std::max(60.0f, bodyH - 34.0f)), ImGuiChildFlags_None);
     ImGui::PopStyleColor();
 
     ImDrawList* ldl = ImGui::GetWindowDrawList();
@@ -623,12 +628,15 @@ void ArtistPage::Render(
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
         const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
+        const ImVec4 cardBase(20.0f / 255.0f, 27.0f / 255.0f, 36.0f / 255.0f, 175.0f / 255.0f);
+        const ImVec4 cardHov(30.0f / 255.0f, 40.0f / 255.0f, 54.0f / 255.0f, 195.0f / 255.0f);
+        const ImVec4 cardSel(27.0f / 255.0f, 42.0f / 255.0f, 62.0f / 255.0f, 195.0f / 255.0f);
         const ImVec4 fillCol = isSelected
-            ? LerpVec4(ColBgCardSel, ColBgCardHover, anim * 0.35f)
-            : LerpVec4(ColBgCard, ColBgCardHover, anim);
+            ? LerpVec4(cardSel, cardHov, anim * 0.35f)
+            : LerpVec4(cardBase, cardHov, anim);
         const ImVec4 brdCol = isSelected
             ? ColAccent
-            : LerpVec4(ColBorder, ColBorderSoft, anim);
+            : LerpVec4(ImVec4(1.0f, 1.0f, 1.0f, 0.08f), ImVec4(1.0f, 1.0f, 1.0f, 0.18f), anim);
         ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), 8.0f);
         ldl->AddRect(cMin, cMax, ToU32(brdCol), 8.0f, 0, isSelected ? 1.6f : 1.0f);
 

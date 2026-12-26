@@ -1,0 +1,109 @@
+#pragma once
+
+#include "Models.h"
+
+#include <Windows.h>
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class Library;
+class TextureCache;
+struct ImFont;
+
+struct StatsPageFonts {
+    ImFont* body = nullptr;
+    ImFont* bold = nullptr;
+    ImFont* header = nullptr;
+    ImFont* stat = nullptr;
+    ImFont* caption = nullptr;
+};
+
+class StatsPage {
+public:
+    enum class Period {
+        Week,
+        Month,
+        AllTime
+    };
+
+    enum class ActivityFilter {
+        All,
+        Tracks,
+        Albums,
+        Rated
+    };
+
+    enum class CollageMode {
+        Albums,
+        Tracks
+    };
+
+    void Render(
+        HWND hwnd,
+        Library& library,
+        TextureCache& textures,
+        const std::vector<TrackItem>& allTracks,
+        const std::vector<AlbumItem>& allAlbums,
+        const std::unordered_map<std::string, size_t>& pathToIndex,
+        const StatsPageFonts& fonts,
+        const std::function<void(const std::string& filePath)>& onPlayTrack,
+        const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum);
+
+private:
+    struct RankedEntry {
+        std::string key;
+        std::string title;
+        std::string subtitle;
+        std::string artist;
+        std::string album;
+        std::string coverPath;
+        std::string trackPath;
+        int playCount = 0;
+        int rating = 0;
+    };
+
+    struct DayBucket {
+        int year = 0;
+        int month = 0;
+        int day = 0;
+        std::string dateKey;    // YYYY-MM-DD
+        std::string displayRu;  // DD.MM.YYYY
+        int playCount = 0;
+        double totalSeconds = 0.0;
+    };
+
+    struct ActivityRow {
+        std::string title;
+        std::string subtitle;
+        std::string coverPath;
+        std::string trackPath;
+        std::string albumTitle;
+        std::string albumArtist;
+        std::string durationText;
+        int rating = 0;
+        int64_t timestamp = 0;
+        bool isAlbum = false;
+        bool isRatedOnly = false;
+    };
+
+    void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
+    bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
+
+    Period period_ = Period::AllTime;
+    ActivityFilter activityFilter_ = ActivityFilter::All;
+    CollageMode collageMode_ = CollageMode::Albums;
+    bool collageShowLabels_ = true;
+    bool collageShowPlays_ = true;
+    std::string selectedDayKey_;
+    std::string statusBannerText_;
+    float statusBannerTimer_ = 0.0f;
+
+    // Preserved user drag-and-drop tile ordering (up to 9 tiles)
+    std::vector<std::string> albumCollageKeys_;
+    std::vector<std::string> trackCollageKeys_;
+    int collageClickSwapIdx_ = -1;
+};

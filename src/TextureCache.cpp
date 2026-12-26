@@ -132,11 +132,11 @@ void ResizeExactRgbaBilinear(
     }
 }
 
-void BoxBlur3Passes(std::vector<unsigned char>& rgba, int w, int h) {
+void BoxBlur4Passes(std::vector<unsigned char>& rgba, int w, int h) {
     if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
     std::vector<unsigned char> tmp(rgba.size());
 
-    for (int pass = 0; pass < 3; ++pass) {
+    for (int pass = 0; pass < 4; ++pass) {
         // Horizontal pass (radius 1, 3-tap average with edge clamping)
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
@@ -392,9 +392,9 @@ void TextureCache::WorkerLoop() {
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
                 if (req.blurred) {
-                    constexpr int kBlurDim = 32;
+                    constexpr int kBlurDim = 48;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3Passes(result.rgba, kBlurDim, kBlurDim);
+                    BoxBlur4Passes(result.rgba, kBlurDim, kBlurDim);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                 } else {

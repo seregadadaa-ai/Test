@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 class Library {
@@ -20,6 +21,13 @@ public:
     // Creates %LocalAppData%\MusicPlayer\ and Covers\ folders and reads library.json fast (< 5 ms).
     void LoadIndex();
     void SaveIndex();
+
+    // Listening statistics persisted in %LocalAppData%\MusicPlayer\stats.json
+    void LoadStats();
+    void SaveStats();
+    void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec);
+    void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
+    uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).
     void StartScanFolder(const std::string& utf8Folder);
@@ -37,6 +45,9 @@ public:
     bool RemoveTrack(const std::string& utf8FilePath);
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
+    int GetAlbumRating(const std::string& artistLower, const std::string& albumLower) const;
+    void SetAlbumRating(const std::string& artistLower, const std::string& albumLower, int rating);
+    void GetAlbumRatingsSnapshot(std::unordered_map<std::string, int>& out) const;
     bool MarkTrackPlayed(const std::string& utf8FilePath, int64_t unixTimestampSec);
     bool UpdateTrackMetadata(
         const std::string& utf8FilePath,
@@ -87,12 +98,18 @@ private:
     std::wstring appDirWide_;
     std::wstring coversDirWide_;
     std::wstring indexPathWide_;
+    std::wstring statsPathWide_;
 
     mutable std::mutex dataMutex_;
     std::vector<TrackItem> tracks_;
     std::vector<CustomTabItem> tabs_;
     std::vector<std::string> listenLaterTracks_;
     std::vector<SavedAlbumRef> listenLaterAlbums_;
+    std::unordered_map<std::string, int> albumRatings_;
+
+    mutable std::mutex statsMutex_;
+    std::vector<ListenEvent> listenEvents_;
+    std::atomic<uint64_t> statsVersion_{ 1 };
 
     mutable std::mutex statusMutex_;
     std::string statusText_;

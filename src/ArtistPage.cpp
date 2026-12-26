@@ -1027,7 +1027,7 @@ void ArtistPage::Render(
     cursorY += 22.0f;
 
     ImGui::SetCursorPos(ImVec2(0.0f, cursorY));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelGlass);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelDark);
     ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));

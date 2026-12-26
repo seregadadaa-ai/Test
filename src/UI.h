@@ -48,6 +48,7 @@ private:
         std::string albumTitleLower;
         std::string albumArtistLower;
         std::string artistLower;
+        std::string customTabId;
     };
 
     void ApplyTheme();
@@ -92,6 +93,7 @@ private:
     void NavigateToAlbum(const std::string& albumTitle, const std::string& artistName);
     void NavigateToArtist(const std::string& artistName);
     void NavigateBack();
+    std::string GetAlbumBackButtonLabel() const;
     const CustomTabItem* FindActiveCustomTab() const;
 
     bool StartPlaybackFile(const std::string& filePath, PlaySource source, int queueIdx = -1);

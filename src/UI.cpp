@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <unordered_set>
 
 namespace {
 
@@ -621,6 +622,7 @@ void MusicPlayerUI::ApplyTheme() {
     c[ImGuiCol_TableBorderLight] = ImVec4(0.153f, 0.196f, 0.251f, 0.45f);
     c[ImGuiCol_TableRowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     c[ImGuiCol_TableRowBgAlt] = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
+    c[ImGuiCol_DragDropTarget] = ImVec4(0.231f, 0.510f, 0.965f, 0.55f); // #3B82F6 subtle blue highlight
 }
 
 void MusicPlayerUI::SyncLibraryIfNeeded() {
@@ -867,6 +869,7 @@ void MusicPlayerUI::NavigateTo(const NavEntry& entry) {
     prev.albumTitleLower = activeAlbumTitleLower_;
     prev.albumArtistLower = activeAlbumArtistLower_;
     prev.artistLower = activeArtistLower_;
+    prev.customTabId = activeCustomTabId_;
     backStack_.push_back(std::move(prev));
     if (backStack_.size() > 32) {
         backStack_.erase(backStack_.begin());
@@ -876,6 +879,9 @@ void MusicPlayerUI::NavigateTo(const NavEntry& entry) {
     activeAlbumTitleLower_ = entry.albumTitleLower;
     activeAlbumArtistLower_ = entry.albumArtistLower;
     activeArtistLower_ = entry.artistLower;
+    if (!entry.customTabId.empty()) {
+        activeCustomTabId_ = entry.customTabId;
+    }
     RebuildFilteredTracks();
 }
 
@@ -908,7 +914,40 @@ void MusicPlayerUI::NavigateBack() {
     activeAlbumTitleLower_ = prev.albumTitleLower;
     activeAlbumArtistLower_ = prev.albumArtistLower;
     activeArtistLower_ = prev.artistLower;
+    if (prev.tab == ActiveTab::CustomTab && !prev.customTabId.empty()) {
+        activeCustomTabId_ = prev.customTabId;
+    }
     RebuildFilteredTracks();
+}
+
+std::string MusicPlayerUI::GetAlbumBackButtonLabel() const {
+    if (backStack_.empty()) {
+        return u8"← Назад к трекам";
+    }
+    const NavEntry& prev = backStack_.back();
+    switch (prev.tab) {
+    case ActiveTab::Albums:
+        return u8"← Назад к альбомам";
+    case ActiveTab::Tracks:
+        return u8"← Назад к трекам";
+    case ActiveTab::Artists:
+        return u8"← Назад к исполнителям";
+    case ActiveTab::ArtistDetail:
+        return u8"← Назад к исполнителю";
+    case ActiveTab::Stats:
+        return u8"← Назад к статистике";
+    case ActiveTab::ListenLater:
+        return u8"← Назад к „Слушать позже“";
+    case ActiveTab::CustomTab:
+        for (const auto& t : tabs_) {
+            if (t.id == prev.customTabId && !t.title.empty()) {
+                return std::string(u8"← Назад: ") + t.title;
+            }
+        }
+        return u8"← Назад к разделу";
+    default:
+        return u8"← Назад к трекам";
+    }
 }
 
 bool MusicPlayerUI::StartPlaybackFile(const std::string& filePath, PlaySource source, int queueIdx) {
@@ -1459,10 +1498,10 @@ void MusicPlayerUI::Render() {
     // Strictly isolate mini-player rendering so zero main-window pixels can ever bleed through
     if (isMiniMode_) {
         queuePanelClientRect_ = { 0, 0, 0, 0 };
-        const float miniW = std::floor(io.DisplaySize.x);
-        const float miniH = std::floor(io.DisplaySize.y);
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(miniW, miniH));
+        const float miniW = std::max(1.0f, std::ceil(io.DisplaySize.x));
+        const float miniH = std::max(1.0f, std::ceil(io.DisplaySize.y));
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(miniW, miniH), ImGuiCond_Always);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1681,7 +1720,7 @@ void MusicPlayerUI::RenderTopBar(float width) {
         const float btnW = textW + 22.0f;
         if (nextX + btnW > maxTabsRight && i > 0) break;
 
-        ImGui::PushID(i);
+        ImGui::PushID(tab.id.c_str());
         const ImGuiID animId = ImGui::GetID("##TabBtnHover");
         float& hAnim = hoverAnim_[animId];
 
@@ -1853,11 +1892,14 @@ void MusicPlayerUI::RenderTopBar(float width) {
     if (moveSrcIdx >= 0 && moveDstIdx >= 0 && moveSrcIdx != moveDstIdx &&
         static_cast<size_t>(moveSrcIdx) < tabs_.size() &&
         static_cast<size_t>(moveDstIdx) < tabs_.size()) {
-        CustomTabItem moved = tabs_[static_cast<size_t>(moveSrcIdx)];
+        CustomTabItem moved = std::move(tabs_[static_cast<size_t>(moveSrcIdx)]);
         tabs_.erase(tabs_.begin() + moveSrcIdx);
-        if (moveSrcIdx < moveDstIdx) --moveDstIdx;
-        moveDstIdx = std::clamp(moveDstIdx, 0, static_cast<int>(tabs_.size()));
-        tabs_.insert(tabs_.begin() + moveDstIdx, std::move(moved));
+        const int insertIdx = std::clamp(moveDstIdx, 0, static_cast<int>(tabs_.size()));
+        tabs_.insert(tabs_.begin() + insertIdx, std::move(moved));
+        std::unordered_set<std::string> seenIds;
+        tabs_.erase(std::remove_if(tabs_.begin(), tabs_.end(), [&](const CustomTabItem& t) {
+            return !seenIds.insert(t.id).second;
+        }), tabs_.end());
         library_.SetTabs(tabs_);
     }
 
@@ -2258,19 +2300,7 @@ void MusicPlayerUI::RenderTrackTable(const char* tableId, const std::vector<size
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 const float cellMaxW = std::max(24.0f, ImGui::GetContentRegionAvail().x - 6.0f);
                 ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + colTextOffsetY));
-                if (ImGui::InvisibleButton("##ArtistCellClick", ImVec2(cellMaxW, ImGui::GetFontSize() + 4.0f))) {
-                    NavigateToArtist(track.artist);
-                }
-                const bool artistHover = ImGui::IsItemHovered();
-                if (artistHover) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                        openContext = true;
-                    }
-                }
-                ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + colTextOffsetY));
-                DrawTruncatedText(track.artist.c_str(), cellMaxW,
-                    ToCol32(artistHover ? ColAccentHover : ColTextSecond), fontBody_, 15.5f);
+                DrawTruncatedText(track.artist.c_str(), cellMaxW, ToCol32(ColTextSecond), fontBody_, 15.5f);
             }
 
             if (showAlbum) {
@@ -2819,8 +2849,10 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     ImGui::PopStyleColor(5);
     DrawIconStar(bdl, ImVec2(bPos.x + btnX + 16.0f, bPos.y + 143.0f), 6.0f, ToCol32(rTxt), albumRating > 0);
 
-    // Top-right sleek Back button: "← Назад к альбомам"
-    const float backW = 158.0f;
+    // Top-right sleek Back button reflecting the actual origin section
+    const std::string backLabel = GetAlbumBackButtonLabel();
+    ImGui::PushFont(fontSmall_);
+    const float backW = std::max(150.0f, ImGui::CalcTextSize(backLabel.c_str()).x + 28.0f);
     const float backX = innerW - backW - 20.0f;
     ImGui::SetCursorPos(ImVec2(backX, 20.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ColSkipOffBg);
@@ -2829,19 +2861,18 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushFont(fontSmall_);
-    if (ImGui::Button(u8"← Назад к альбомам", ImVec2(backW, 30.0f))) {
+    if (ImGui::Button(backLabel.c_str(), ImVec2(backW, 30.0f))) {
         NavigateBack();
-        ImGui::PopFont();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(4);
+        ImGui::PopFont();
         ImGui::EndChild();
         ImGui::EndChild();
         return;
     }
-    ImGui::PopFont();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(4);
+    ImGui::PopFont();
 
     ImGui::EndChild();
 
@@ -3644,8 +3675,9 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
 }
 
 void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
-    width = std::floor(width);
-    height = std::floor(height);
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    width = std::max(1.0f, std::ceil(disp.x > 0.0f ? disp.x : width));
+    height = std::max(1.0f, std::ceil(disp.y > 0.0f ? disp.y : height));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.051f, 0.071f, 0.094f, 1.0f));
@@ -3655,7 +3687,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
     ImGui::PopStyleVar(2);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp(std::floor(ImGui::GetWindowPos().x), std::floor(ImGui::GetWindowPos().y));
+    const ImVec2 wp(0.0f, 0.0f);
     const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.05f);
     const TrackItem* current = FindTrackByPath(currentPlayingPath_);
     const std::string coverPath = current ? current->coverPath : std::string{};
@@ -3839,27 +3871,30 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
             dl->AddText(subFont, 15.5f, ImVec2(sX, wp.y + infoTopY + 27.0f), ToCol32(ImVec4(0.79f, 0.84f, 0.90f, 0.90f)), sStr.c_str(), nullptr, 0.0f, &sClip);
         }
     } else {
-        // Centered playlist overlay with max width 340 px
-        const float overlayWidth = std::min(width, 340.0f);
+        // Compact dark translucent centered playlist overlay (max width 320 px, bright readable text)
+        const float overlayWidth = std::min(width, 320.0f);
         const float overlayX = std::floor((width - overlayWidth) * 0.5f);
-        const float hdrH = 44.0f;
+        const float overlayTop = (width > 340.0f) ? 8.0f : 0.0f;
+        const float overlayBottom = seekY - 6.0f;
+        const float hdrH = 42.0f;
         const float stripH = 48.0f;
-        const float stripY = seekY - stripH - 4.0f;
+        const float stripY = overlayBottom - stripH - 2.0f;
 
-        // Subtle translucent column backdrop for readability in wide mini-player windows (zero border)
+        // Dark translucent column backdrop matching reference video (zero hard border)
         dl->AddRectFilled(
-            ImVec2(wp.x + overlayX, wp.y),
-            ImVec2(wp.x + overlayX + overlayWidth, wp.y + seekY - 2.0f),
-            IM_COL32(10, 14, 20, 110));
+            ImVec2(wp.x + overlayX, wp.y + overlayTop),
+            ImVec2(wp.x + overlayX + overlayWidth, wp.y + overlayBottom),
+            IM_COL32(10, 14, 20, 210),
+            (width > 340.0f) ? 10.0f : 0.0f);
 
-        ImGui::SetCursorPos(ImVec2(overlayX + 16.0f, 12.0f));
+        ImGui::SetCursorPos(ImVec2(overlayX + 16.0f, overlayTop + 10.0f));
         ImGui::PushFont(fontSubHeader_ ? fontSubHeader_ : fontBold_);
-        ImGui::TextColored(ColTextPrimary, u8"Плейлист");
+        ImGui::TextColored(ImVec4(0.957f, 0.965f, 0.980f, 1.0f), u8"Плейлист");
         ImGui::PopFont();
 
-        ImGui::SetCursorPos(ImVec2(overlayX + overlayWidth - 36.0f, 9.0f));
+        ImGui::SetCursorPos(ImVec2(overlayX + overlayWidth - 36.0f, overlayTop + 8.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.09f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.14f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 13.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         if (ImGui::Button("##MiniQueueCloseBtn", ImVec2(26.0f, 26.0f))) {
@@ -3867,18 +3902,18 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
         }
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
-        DrawIconClose(dl, ImVec2(wp.x + overlayX + overlayWidth - 23.0f, wp.y + 22.0f), 4.6f, ToCol32(ColTextSecond));
+        DrawIconClose(dl, ImVec2(wp.x + overlayX + overlayWidth - 23.0f, wp.y + overlayTop + 21.0f), 4.6f, IM_COL32(230, 236, 245, 255));
 
         dl->AddLine(
-            ImVec2(wp.x + overlayX + 12.0f, wp.y + hdrH),
-            ImVec2(wp.x + overlayX + overlayWidth - 12.0f, wp.y + hdrH),
-            IM_COL32(255, 255, 255, 28), 1.0f);
+            ImVec2(wp.x + overlayX + 12.0f, wp.y + overlayTop + hdrH),
+            ImVec2(wp.x + overlayX + overlayWidth - 12.0f, wp.y + overlayTop + hdrH),
+            IM_COL32(255, 255, 255, 34), 1.0f);
 
-        const float listTop = hdrH + 6.0f;
+        const float listTop = overlayTop + hdrH + 6.0f;
         const float listH = std::max(40.0f, stripY - listTop - 6.0f);
-        ImGui::SetCursorPos(ImVec2(overlayX + 10.0f, listTop));
+        ImGui::SetCursorPos(ImVec2(overlayX + 8.0f, listTop));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-        ImGui::BeginChild("##MiniQueueList", ImVec2(std::max(120.0f, overlayWidth - 20.0f), listH), ImGuiChildFlags_None);
+        ImGui::BeginChild("##MiniQueueList", ImVec2(std::max(120.0f, overlayWidth - 16.0f), listH), ImGuiChildFlags_None);
         ImGui::PopStyleColor();
 
         int rmIdx = -1;
@@ -3887,8 +3922,8 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
             ImGui::PushFont(fontSmall_);
             const char* emptyTxt = u8"Плейлист пуст";
             const ImVec2 esz = fontSmall_->CalcTextSizeA(14.0f, 240.0f, 0.0f, emptyTxt);
-            ImGui::SetCursorPos(ImVec2(std::max(12.0f, (overlayWidth - 20.0f - esz.x) * 0.5f), std::max(16.0f, listH * 0.38f)));
-            ImGui::TextColored(ColTextMuted, "%s", emptyTxt);
+            ImGui::SetCursorPos(ImVec2(std::max(12.0f, (overlayWidth - 16.0f - esz.x) * 0.5f), std::max(16.0f, listH * 0.38f)));
+            ImGui::TextColored(ImVec4(0.82f, 0.86f, 0.92f, 0.88f), "%s", emptyTxt);
             ImGui::PopFont();
         } else {
             for (int i = 0; i < static_cast<int>(queueItems_.size()); ++i) {
@@ -3901,40 +3936,49 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
                 const ImVec2 rs = ImGui::GetCursorScreenPos();
                 const float rw = std::max(100.0f, ImGui::GetContentRegionAvail().x);
                 ImGui::SetNextItemAllowOverlap();
+                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.231f, 0.510f, 0.965f, 0.28f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.12f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.231f, 0.510f, 0.965f, 0.36f));
                 ImGui::Selectable("##MQRow", activeQ,
                     ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick,
-                    ImVec2(rw, 40.0f));
+                    ImVec2(rw, 42.0f));
+                ImGui::PopStyleColor(3);
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     plIdx = i;
                 }
 
-                ImGui::SetCursorScreenPos(ImVec2(rs.x + 6.0f, rs.y + 5.0f));
+                ImGui::SetCursorScreenPos(ImVec2(rs.x + 6.0f, rs.y + 6.0f));
                 RenderCoverBox(tr->coverPath, 30.0f, 5.0f, "##mqc", tr->filePath);
 
                 ImGui::SetCursorScreenPos(ImVec2(rs.x + 42.0f, rs.y + 5.0f));
-                DrawTruncatedText(tr->title.c_str(), std::max(40.0f, rw - 118.0f),
-                    ToCol32(activeQ ? ColAccentHover : ColTextPrimary), fontBold_, 14.0f);
-                ImGui::SetCursorScreenPos(ImVec2(rs.x + 42.0f, rs.y + 22.0f));
-                DrawTruncatedText(tr->artist.c_str(), std::max(40.0f, rw - 118.0f),
-                    ToCol32(ColTextSecond), fontSmall_, 12.0f);
+                DrawTruncatedText(tr->title.c_str(), std::max(40.0f, rw - 116.0f),
+                    activeQ ? IM_COL32(125, 185, 255, 255) : IM_COL32(246, 248, 252, 255), fontBold_, 14.0f);
+                ImGui::SetCursorScreenPos(ImVec2(rs.x + 42.0f, rs.y + 23.0f));
+                DrawTruncatedText(tr->artist.c_str(), std::max(40.0f, rw - 116.0f),
+                    IM_COL32(198, 210, 224, 232), fontSmall_, 12.0f);
 
                 char b[16];
                 std::snprintf(b, sizeof(b), u8"×%d", q.repeatCount);
-                ImGui::GetWindowDrawList()->AddText(fontSmall_, 12.0f, ImVec2(rs.x + rw - 68.0f, rs.y + 13.0f),
-                    ToCol32(q.repeatCount > 1 ? ColAccentHover : ColTextSecond), b);
+                ImGui::GetWindowDrawList()->AddText(fontSmall_, 12.0f, ImVec2(rs.x + rw - 68.0f, rs.y + 14.0f),
+                    q.repeatCount > 1 ? IM_COL32(125, 185, 255, 255) : IM_COL32(210, 220, 232, 235), b);
 
-                ImGui::SetCursorScreenPos(ImVec2(rs.x + rw - 44.0f, rs.y + 10.0f));
+                ImGui::SetCursorScreenPos(ImVec2(rs.x + rw - 44.0f, rs.y + 11.0f));
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.10f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.22f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.97f, 1.0f, 1.0f));
                 if (ImGui::Button("+##mqp", ImVec2(19.0f, 20.0f))) {
                     q.repeatCount = std::min(999, q.repeatCount + 1);
                     q.remainingRepeats = std::min(999, q.remainingRepeats + 1);
                 }
-                ImGui::SetCursorScreenPos(ImVec2(rs.x + rw - 22.0f, rs.y + 10.0f));
+                ImGui::SetCursorScreenPos(ImVec2(rs.x + rw - 22.0f, rs.y + 11.0f));
                 if (ImGui::Button(u8"×##mqrm", ImVec2(19.0f, 20.0f))) {
                     rmIdx = i;
                 }
-                ImGui::PopStyleVar();
-                ImGui::SetCursorScreenPos(ImVec2(rs.x, rs.y + 42.0f));
+                ImGui::PopStyleColor(3);
+                ImGui::PopStyleVar(2);
+                ImGui::SetCursorScreenPos(ImVec2(rs.x, rs.y + 44.0f));
                 ImGui::PopID();
             }
         }
@@ -3953,23 +3997,23 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
             }
         }
 
-        // Compact now-playing mini-strip above seek bar (centered within overlayWidth)
+        // Compact now-playing mini-strip inside bottom of overlay
         dl->AddLine(
             ImVec2(wp.x + overlayX + 12.0f, wp.y + stripY - 2.0f),
             ImVec2(wp.x + overlayX + overlayWidth - 12.0f, wp.y + stripY - 2.0f),
-            IM_COL32(255, 255, 255, 28), 1.0f);
-        ImGui::SetCursorPos(ImVec2(overlayX + 14.0f, stripY + 6.0f));
+            IM_COL32(255, 255, 255, 34), 1.0f);
+        ImGui::SetCursorPos(ImVec2(overlayX + 12.0f, stripY + 6.0f));
         RenderCoverBox(coverPath, 36.0f, 6.0f, "##MiniStripCov", audioPath);
 
-        const float stripTextX = overlayX + 58.0f;
-        const float stripTextW = std::max(60.0f, overlayWidth - 72.0f);
+        const float stripTextX = overlayX + 56.0f;
+        const float stripTextW = std::max(60.0f, overlayWidth - 68.0f);
         const std::string tStr = current ? current->title : std::string(u8"Ничего не играет");
         const std::string sStr = current ? (current->artist + u8" — " + current->album) : std::string();
         ImGui::SetCursorPos(ImVec2(stripTextX, stripY + 6.0f));
-        DrawTruncatedText(tStr.c_str(), stripTextW, ToCol32(ColTextPrimary), fontBold_, 14.5f);
+        DrawTruncatedText(tStr.c_str(), stripTextW, IM_COL32(246, 248, 252, 255), fontBold_, 14.5f);
         if (!sStr.empty()) {
             ImGui::SetCursorPos(ImVec2(stripTextX, stripY + 25.0f));
-            DrawTruncatedText(sStr.c_str(), stripTextW, ToCol32(ColTextSecond), fontSmall_, 12.5f);
+            DrawTruncatedText(sStr.c_str(), stripTextW, IM_COL32(198, 210, 224, 232), fontSmall_, 12.5f);
         }
     }
 

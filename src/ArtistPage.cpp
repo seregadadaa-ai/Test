@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -975,8 +976,11 @@ void ArtistPage::Render(
     const float mGap = 8.0f;
     const float mH = 74.0f;
     const float mY = rwPos.y + 24.0f;
-    const float statW = std::floor(std::clamp((rightW - mGap * 2.0f) * 0.25f, 60.0f, 78.0f));
-    const float genreW = std::max(80.0f, std::floor(rightW - statW * 2.0f - mGap * 2.0f));
+    const float maxStatW = std::max(48.0f, std::floor((rightW - mGap * 2.0f - 80.0f) * 0.5f));
+    const float statW = std::floor(std::min(maxStatW, std::clamp((rightW - mGap * 2.0f) * 0.25f, 56.0f, 76.0f)));
+    const float genreX = rwPos.x + (statW + mGap) * 2.0f;
+    const float gRight = rwPos.x + rightW;
+    const float clampedGenreW = std::max(40.0f, gRight - genreX);
 
     auto drawMetricCard = [&](float mx, float cardW, const char* value, const char* label) {
         rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + cardW, mY + mH), IM_COL32(20, 27, 36, 165), 8.0f);
@@ -992,25 +996,28 @@ void ArtistPage::Render(
     drawMetricCard(rwPos.x, statW, trackCountText_.c_str(), u8"ТРЕКОВ");
     drawMetricCard(rwPos.x + statW + mGap, statW, totalDurationText_.c_str(), u8"ДЛИТ.");
 
-    // ЖАНРЫ card strictly locked to rightW boundary with clean wrapped multi-line clipping
-    const float gx = rwPos.x + (statW + mGap) * 2.0f;
-    const float gRight = std::min(rwPos.x + rightW, gx + genreW);
-    const float clampedGenreW = std::max(40.0f, gRight - gx);
-    rdl->AddRectFilled(ImVec2(gx, mY), ImVec2(gRight, mY + mH), IM_COL32(20, 27, 36, 165), 8.0f);
-    rdl->AddRect(ImVec2(gx, mY), ImVec2(gRight, mY + mH), IM_COL32(255, 255, 255, 25), 8.0f, 0, 1.0f);
-    AddClippedText(rdl, fSmall, 10.5f, ImVec2(gx + 10.0f, mY + 10.0f), std::max(20.0f, clampedGenreW - 20.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
+    // ЖАНРЫ card strictly locked to rightW boundary (matches ТОП ТРЕКИ ИСПОЛНИТЕЛЯ right edge)
+    rdl->AddRectFilled(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), IM_COL32(20, 27, 36, 165), 8.0f);
+    rdl->AddRect(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), IM_COL32(255, 255, 255, 25), 8.0f, 0, 1.0f);
+    AddClippedText(rdl, fSmall, 10.5f, ImVec2(genreX + 10.0f, mY + 10.0f), std::max(20.0f, clampedGenreW - 20.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
 
-    const ImVec2 gClipMin(gx + 10.0f, mY + 26.0f);
+    const ImVec2 gClipMin(genreX + 10.0f, mY + 26.0f);
     const ImVec2 gClipMax(gRight - 10.0f, mY + mH - 8.0f);
     const float wrapW = std::max(24.0f, gClipMax.x - gClipMin.x);
+    const float maxTextH = std::max(14.0f, gClipMax.y - gClipMin.y);
     rdl->PushClipRect(gClipMin, gClipMax, true);
     rdl->AddText(fSmall, 12.5f, gClipMin, ToU32(ColTextPrimary), genresText_.c_str(), nullptr, wrapW);
     rdl->PopClipRect();
 
-    ImGui::SetCursorPos(ImVec2((statW + mGap) * 2.0f, 24.0f));
-    ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(clampedGenreW, mH));
-    if (ImGui::IsItemHovered() && !genresText_.empty()) {
-        ImGui::SetTooltip("%s", genresText_.c_str());
+    // Only show tooltip when genres text actually overflows the card box (no duplicate floating "Не указан" pill)
+    const ImVec2 measuredGenreSz = fSmall->CalcTextSizeA(12.5f, FLT_MAX, wrapW, genresText_.c_str());
+    const bool genreOverflows = (!genresText_.empty() && genresText_ != u8"Не указан" && measuredGenreSz.y > maxTextH + 2.0f);
+    if (genreOverflows) {
+        ImGui::SetCursorPos(ImVec2((statW + mGap) * 2.0f, 24.0f));
+        ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(clampedGenreW, mH));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", genresText_.c_str());
+        }
     }
 
     float cursorY = 114.0f;

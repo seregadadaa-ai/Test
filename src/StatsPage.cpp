@@ -328,7 +328,9 @@ bool RenderSegmentedPillButton(
     float height = 28.0f,
     float padX = 12.0f) {
     ImGui::PushFont(font);
-    const float w = ImGui::CalcTextSize(label).x + padX * 2.0f;
+    const char* hashPos = std::strstr(label, "##");
+    const char* end = hashPos ? hashPos : (label + std::strlen(label));
+    const float w = ImGui::CalcTextSize(label, end).x + padX * 2.0f;
     ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0.114f, 0.173f, 0.259f, 1.0f) : ColBgCard);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? ImVec4(0.145f, 0.220f, 0.325f, 1.0f) : ColBgCardHover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
@@ -805,7 +807,7 @@ void StatsPage::Render(
     const float wPerM = CalcPillButtonWidth(fSmall, u8"Месяц##StPerM", 11.0f);
     const float wPerA = CalcPillButtonWidth(fSmall, u8"Всё время##StPerA", 11.0f);
     const float periodClusterW = wPerW + wPerM + wPerA + 12.0f;
-    ImGui::SameLine(std::max(padX + 280.0f, padX + pageW - periodClusterW - 16.0f));
+    ImGui::SameLine(std::max(padX + 260.0f, padX + pageW - periodClusterW - 16.0f));
     if (RenderSegmentedPillButton(u8"Неделя##StPerW", period_ == Period::Week, fSmall, 28.0f, 11.0f)) {
         period_ = Period::Week;
     }
@@ -968,7 +970,8 @@ void StatsPage::Render(
         const float wActAlb = CalcPillButtonWidth(fSmall, u8"Альбомы##ActAlb", 10.0f);
         const float wActRat = CalcPillButtonWidth(fSmall, u8"Оценённые##ActRat", 10.0f);
         const float filterW = wActAll + wActTrk + wActAlb + wActRat + 15.0f;
-        ImGui::SetCursorPos(ImVec2(std::max(340.0f, pageW - filterW - 16.0f), 11.0f));
+        const float filterStartX = std::max(280.0f, pageW - filterW - 16.0f);
+        ImGui::SetCursorPos(ImVec2(filterStartX, 11.0f));
         if (RenderSegmentedPillButton(u8"Все##ActAll", activityFilter_ == ActivityFilter::All, fSmall, 26.0f, 10.0f)) {
             activityFilter_ = ActivityFilter::All;
         }

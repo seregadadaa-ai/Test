@@ -2,6 +2,7 @@
 
 #include "ArtistPage.h"
 #include "DiscographyPage.h"
+#include "DirectCutPage.h"
 #include "Models.h"
 #include "SpekPage.h"
 #include "StatsPage.h"
@@ -48,6 +49,7 @@ public:
     // Window / OS integration entry points (called from main.cpp)
     void HandleDroppedPaths(const std::vector<std::wstring>& pathsWide, POINT clientPt);
     void OpenStartupFile(const std::wstring& filePathWide);
+    void SetMiniModeActive(bool active) { miniModeActive_ = active; if (!active) { miniQueuePopupOpen_ = false; miniVolumePopupOpen_ = false; } }
 
 private:
     struct NavEntry {
@@ -89,6 +91,7 @@ private:
     void RenderAlbumsTab();
     void RenderStatsTab();
     void RenderSpekTab();
+    void RenderDirectCutTab();
     void RenderRatingsTab();
     void RenderListenLaterTab();
     void RenderSettingsTab();
@@ -117,6 +120,7 @@ private:
     void PlayPrev();
     void PlayNext();
     void EnqueueTrack(const std::string& filePath);
+    void EnqueueTracksByIndices(const std::vector<size_t>& indices);
     void EnqueueAlbum(const std::string& albumTitleLower, const std::string& artistLower);
     void EnqueueArtist(const std::string& artistLower);
     void PlayAlbumImmediately(const std::string& albumTitleLower, const std::string& artistLower);
@@ -261,6 +265,7 @@ private:
     ArtistPage artistPage_;
     DiscographyPage discographyPage_;
     SpekPage spekPage_;
+    DirectCutPage directCutPage_;
     StatsPage statsPage_;
     TagEditor tagEditor_;
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;

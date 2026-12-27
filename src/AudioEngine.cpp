@@ -560,6 +560,131 @@ void AudioEngine::ReleaseFileLock(const std::string& utf8Path) {
     }
 }
 
+void AudioEngine::FadeOutAndReleaseFileLock(const std::string& utf8Path) {
+    if (utf8Path.empty()) {
+        ReleaseFileLock({});
+        return;
+    }
+
+    bool needWait = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::string normTarget = TextUtil::NormalizePathForCompare(utf8Path);
+        const std::string normCur = currentFilePath_.empty() ? std::string() : TextUtil::NormalizePathForCompare(currentFilePath_);
+        const bool matchesCurrent = (!normCur.empty() && normCur == normTarget);
+        if (matchesCurrent && hasSound_ && isPlaying_) {
+            ArmFadeOutLocked(PendingAction::Pause);
+            needWait = true;
+        }
+    }
+
+    if (needWait) {
+        // Poll atomically for up to ~60 ms until the real-time callback finishes FadeOut -> Pause silence bridge.
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            const auto st = static_cast<TransitionState>(state_.load(std::memory_order_acquire));
+            const auto pa = static_cast<PendingAction>(pendingAction_.load(std::memory_order_acquire));
+            if (pa == PendingAction::None && (st == TransitionState::Playing || st == TransitionState::SeekAndSilence)) {
+                break;
+            }
+            Sleep(2);
+        }
+        Sleep(4);
+    }
+
+    ReleaseFileLock(utf8Path);
+}
+
+bool AudioEngine::PlayFileAtPosition(const std::string& utf8Path, double startSeconds, bool startPlaying) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_ || !engine_ || utf8Path.empty()) {
+        return false;
+    }
+
+    const std::wstring widePath = TextUtil::Utf8ToWide(utf8Path);
+    if (widePath.empty()) {
+        return false;
+    }
+
+    auto* newSound = new ma_sound();
+    const ma_uint32 flags = MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION;
+    if (ma_sound_init_from_file_w(engine_, widePath.c_str(), flags, nullptr, nullptr, newSound) != MA_SUCCESS) {
+        delete newSound;
+        return false;
+    }
+
+    ma_sound_set_volume(newSound, 1.0f);
+
+    float lengthSeconds = 0.0f;
+    double newDuration = 0.0;
+    if (ma_sound_get_length_in_seconds(newSound, &lengthSeconds) == MA_SUCCESS && lengthSeconds > 0.0f) {
+        newDuration = static_cast<double>(lengthSeconds);
+    }
+    ma_uint32 sr = kEngineSampleRate;
+    ma_sound_get_data_format(newSound, nullptr, nullptr, &sr, nullptr, 0);
+    if (sr == 0) sr = kEngineSampleRate;
+
+    const double clampedPos = std::clamp(startSeconds, 0.0, std::max(0.0, newDuration));
+    if (clampedPos > 0.0) {
+        const ma_uint64 targetFrame = static_cast<ma_uint64>(clampedPos * static_cast<double>(sr));
+        ma_sound_seek_to_pcm_frame(newSound, targetFrame);
+    }
+
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        if (pendingSound_) {
+            ma_sound_uninit(pendingSound_);
+            delete pendingSound_;
+            pendingSound_ = nullptr;
+            pendingSoundPath_.clear();
+            pendingSoundDuration_ = 0.0;
+        }
+
+        const int oldSlot = activeSlot_;
+        const int nextSlot = 1 - activeSlot_;
+        DestroySlotLocked(nextSlot);
+        if (sounds_[oldSlot] && slotAllocated_[oldSlot]) {
+            DestroySlotLocked(oldSlot);
+        }
+
+        ResetAgcState();
+        prevOut_[0] = 0.0f;
+        prevOut_[1] = 0.0f;
+
+        if (startPlaying) {
+            if (ma_sound_start(newSound) != MA_SUCCESS) {
+                ma_sound_uninit(newSound);
+                delete newSound;
+                return false;
+            }
+        }
+
+        sounds_[nextSlot] = newSound;
+        slotAllocated_[nextSlot] = true;
+        slotFilePath_[nextSlot] = utf8Path;
+        activeSlot_ = nextSlot;
+        activeSampleRate_ = sr;
+        cachedDurationSeconds_ = newDuration;
+        hasSound_ = true;
+        isPlaying_ = startPlaying;
+        suppressEndedCheck_ = false;
+        seekRequestedEnd_.store(false, std::memory_order_release);
+        pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_release);
+        currentFilePath_ = utf8Path;
+
+        if (startPlaying) {
+            fadeCounter_.store(kFadeInFrames, std::memory_order_release);
+            silenceCounter_.store(0, std::memory_order_release);
+            state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        } else {
+            fadeCounter_.store(0, std::memory_order_release);
+            silenceCounter_.store(0, std::memory_order_release);
+            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
+        }
+    }
+
+    return true;
+}
+
 bool AudioEngine::PlayFile(const std::string& utf8Path) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_ || !engine_ || utf8Path.empty()) {

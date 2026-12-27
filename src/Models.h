@@ -91,6 +91,11 @@ struct RatingChangeEntry {
     int64_t timestamp = 0;
 };
 
+struct AchievementRecord {
+    std::string id;
+    int64_t unlockedAt = 0;
+};
+
 struct CustomTabItem {
     std::string id;
     std::string title;
@@ -125,6 +130,8 @@ struct AppSettings {
     int ratingsScale = 1;        // Legacy mirror of uiScale for backwards compatibility
     bool enableVolumeNormalization = false; // Default OFF
     bool enableSpekTab = true;              // Default ON
+    bool enableDirectCutTab = false;        // Default OFF
+    int directCutSaveAction = 0;            // 0 = ask, 1 = replace original, 2 = save copy
     float volume = 0.75f;                   // Persisted master volume [0.0 .. 1.0]
     bool showCurrentlyListening = true;
     bool currentlyListeningInListenLater = true;
@@ -151,6 +158,7 @@ enum class ActiveTab {
     Artists,
     Albums,
     Spek,
+    DirectCut,
     Stats,
     Ratings,
     ListenLater,

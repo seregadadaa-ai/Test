@@ -656,6 +656,13 @@ void Library::EnsureDefaultTabsLocked() {
         tSpek.isBuiltIn = true;
         tabs_.push_back(std::move(tSpek));
 
+        CustomTabItem tDirectCut;
+        tDirectCut.id = "builtin_directcut";
+        tDirectCut.title = u8"DIRECTCUT";
+        tDirectCut.kind = "directcut";
+        tDirectCut.isBuiltIn = true;
+        tabs_.push_back(std::move(tDirectCut));
+
         CustomTabItem tSettings;
         tSettings.id = "builtin_settings";
         tSettings.title = u8"НАСТРОЙКИ";
@@ -745,6 +752,26 @@ void Library::EnsureDefaultTabsLocked() {
             }
         }
         tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tSpek));
+    }
+    if (!hasKind("directcut")) {
+        CustomTabItem tDirectCut;
+        tDirectCut.id = "builtin_directcut";
+        tDirectCut.title = u8"DIRECTCUT";
+        tDirectCut.kind = "directcut";
+        tDirectCut.isBuiltIn = true;
+        size_t insertAt = tabs_.size();
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "spek") {
+                insertAt = i + 1;
+                break;
+            }
+            if (tabs_[i].kind == "stats" || tabs_[i].kind == "ratings" ||
+                tabs_[i].kind == "listen_later" || tabs_[i].kind == "settings") {
+                insertAt = i;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tDirectCut));
     }
     if (!hasKind("settings")) {
         CustomTabItem tSettings;
@@ -983,6 +1010,8 @@ void Library::LoadIndex() {
         loadedSettings.statsCardSize = unifiedScale;
         loadedSettings.enableVolumeNormalization = js.value("enableVolumeNormalization", false);
         loadedSettings.enableSpekTab = js.value("enableSpekTab", true);
+        loadedSettings.enableDirectCutTab = js.value("enableDirectCutTab", false);
+        loadedSettings.directCutSaveAction = std::clamp(js.value("directCutSaveAction", 0), 0, 2);
         loadedSettings.volume = std::clamp(js.value("volume", 0.75f), 0.0f, 1.0f);
         loadedSettings.showCurrentlyListening = js.value("showCurrentlyListening", true);
         loadedSettings.currentlyListeningInListenLater = js.value("currentlyListeningInListenLater", true);
@@ -1139,6 +1168,8 @@ void Library::SaveIndex() {
         { "ratingsScale", uScale },
         { "enableVolumeNormalization", settingsCopy.enableVolumeNormalization },
         { "enableSpekTab", settingsCopy.enableSpekTab },
+        { "enableDirectCutTab", settingsCopy.enableDirectCutTab },
+        { "directCutSaveAction", std::clamp(settingsCopy.directCutSaveAction, 0, 2) },
         { "volume", std::clamp(settingsCopy.volume, 0.0f, 1.0f) },
         { "showCurrentlyListening", settingsCopy.showCurrentlyListening },
         { "currentlyListeningInListenLater", settingsCopy.currentlyListeningInListenLater },
@@ -2274,6 +2305,7 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
     sanitized.statsCardSize = sanitized.uiScale;
     sanitized.volume = std::clamp(sanitized.volume, 0.0f, 1.0f);
     sanitized.currentlyListeningMode = std::clamp(sanitized.currentlyListeningMode, 0, 2);
+    sanitized.directCutSaveAction = std::clamp(sanitized.directCutSaveAction, 0, 2);
     bool changed = forceSave;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2288,6 +2320,8 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
             settings_.ratingsScale != sanitized.ratingsScale ||
             settings_.enableVolumeNormalization != sanitized.enableVolumeNormalization ||
             settings_.enableSpekTab != sanitized.enableSpekTab ||
+            settings_.enableDirectCutTab != sanitized.enableDirectCutTab ||
+            settings_.directCutSaveAction != sanitized.directCutSaveAction ||
             settings_.showCurrentlyListening != sanitized.showCurrentlyListening ||
             settings_.currentlyListeningInListenLater != sanitized.currentlyListeningInListenLater ||
             settings_.currentlyListeningInDiscography != sanitized.currentlyListeningInDiscography ||
@@ -2353,9 +2387,8 @@ void Library::MarkListeningTrackCompleted(const std::string& utf8FilePath) {
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         auto it = listeningProgress_.find(key);
-        if (it != listeningProgress_.end() && !it->second.completed) {
-            it->second.completed = true;
-            it->second.positionSeconds = it->second.durationSeconds;
+        if (it != listeningProgress_.end()) {
+            listeningProgress_.erase(it);
             changed = true;
         }
     }
@@ -2464,10 +2497,25 @@ void Library::LoadStats() {
         }
     }
 
+    std::vector<AchievementRecord> loadedAchievements;
+    if (doc.contains("achievements") && doc["achievements"].is_array()) {
+        loadedAchievements.reserve(doc["achievements"].size());
+        for (const auto& j : doc["achievements"]) {
+            if (!j.is_object()) continue;
+            AchievementRecord ar;
+            ar.id = j.value("id", "");
+            ar.unlockedAt = j.value("unlockedAt", int64_t{ 0 });
+            if (!ar.id.empty() && ar.unlockedAt > 0) {
+                loadedAchievements.push_back(std::move(ar));
+            }
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         listenEvents_ = std::move(loaded);
         ratingHistory_ = std::move(loadedHistory);
+        achievements_ = std::move(loadedAchievements);
     }
     statsVersion_.fetch_add(1);
 }
@@ -2476,10 +2524,12 @@ void Library::SaveStats() {
     EnsureDirectories();
     std::vector<ListenEvent> copy;
     std::vector<RatingChangeEntry> histCopy;
+    std::vector<AchievementRecord> achCopy;
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         copy = listenEvents_;
         histCopy = ratingHistory_;
+        achCopy = achievements_;
     }
 
     nlohmann::json arr = nlohmann::json::array();
@@ -2508,10 +2558,19 @@ void Library::SaveStats() {
         });
     }
 
+    nlohmann::json achArr = nlohmann::json::array();
+    for (const auto& ar : achCopy) {
+        achArr.push_back({
+            { "id", ar.id },
+            { "unlockedAt", ar.unlockedAt }
+        });
+    }
+
     nlohmann::json root = {
-        { "version", 3 },
+        { "version", 4 },
         { "events", std::move(arr) },
-        { "ratingHistory", std::move(histArr) }
+        { "ratingHistory", std::move(histArr) },
+        { "achievements", std::move(achArr) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -2657,4 +2716,36 @@ bool Library::RemoveRatingHistoryEntry(const std::string& trackPath, int64_t tim
         SaveStats();
     }
     return removed;
+}
+
+void Library::GetAchievementsSnapshot(std::vector<AchievementRecord>& out) const {
+    std::lock_guard<std::mutex> lock(statsMutex_);
+    out = achievements_;
+}
+
+bool Library::RecordAchievementUnlocked(const std::string& id, int64_t unixTimestampSec) {
+    if (id.empty()) return false;
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        bool exists = false;
+        for (const auto& a : achievements_) {
+            if (a.id == id) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            AchievementRecord rec;
+            rec.id = id;
+            rec.unlockedAt = (unixTimestampSec > 0) ? unixTimestampSec : CurrentUnixSeconds();
+            achievements_.push_back(std::move(rec));
+            added = true;
+        }
+    }
+    if (added) {
+        statsVersion_.fetch_add(1);
+        SaveStats();
+    }
+    return added;
 }

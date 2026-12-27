@@ -222,6 +222,7 @@ void EnterMiniPlayerMode(HWND hwnd) {
     }
 
     g_IsMiniMode = true;
+    if (g_UI) g_UI->SetMiniModeActive(true);
     SetWindowRoundedCorners(hwnd, true);
     SetWindowPos(
         hwnd,
@@ -237,6 +238,7 @@ void ExitMiniPlayerMode(HWND hwnd) {
     g_HasSavedMiniRect = true;
 
     g_IsMiniMode = false;
+    if (g_UI) g_UI->SetMiniModeActive(false);
     SetWindowLongPtrW(hwnd, GWL_STYLE, g_SavedMainStyle);
     SetWindowRoundedCorners(hwnd, true);
 
@@ -392,7 +394,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         const WPARAM cmd = (wParam & 0xFFF0);
         if (cmd == SC_KEYMENU) return 0;
         if (cmd == SC_MINIMIZE) {
-            ShowWindow(hWnd, SW_MINIMIZE);
+            if (!g_IsMiniMode) {
+                EnterMiniPlayerMode(hWnd);
+            } else {
+                ShowWindow(hWnd, SW_MINIMIZE);
+            }
             return 0;
         }
         break;
@@ -598,7 +604,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.Init(hwnd);
     g_ImGuiReady = true;
     ui.SetWindowCallbacks(
-        []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
+        []() { if (g_MainHwnd) { if (!g_IsMiniMode) EnterMiniPlayerMode(g_MainHwnd); else ShowWindow(g_MainHwnd, SW_MINIMIZE); } },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
     ui.SetMiniPlayerCallbacks(
         []() { if (g_MainHwnd) EnterMiniPlayerMode(g_MainHwnd); },

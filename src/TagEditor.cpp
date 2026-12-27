@@ -1150,7 +1150,7 @@ void TagEditor::SaveChangesToFileAndLibrary(
         TextUtil::NormalizePathForCompare(targetFilePath_));
     const bool wasPlaying = isCurrentAudio && audio.IsPlaying();
     const double savedPosSec = isCurrentAudio ? audio.GetCurrentSeconds() : 0.0;
-    audio.ReleaseFileLock(targetFilePath_);
+    audio.FadeOutAndReleaseFileLock(targetFilePath_);
 
     const bool fileSaved = TeWriteTagsViaTagLib(
         TextUtil::Utf8ToWide(targetFilePath_),
@@ -1165,12 +1165,9 @@ void TagEditor::SaveChangesToFileAndLibrary(
         coverRemoved_,
         pendingCoverBytes_);
 
-    // Restore playback position smoothly even if saving failed
+    // Restore playback position at exact silence with clickless fade-in even if saving failed
     if (isCurrentAudio) {
-        if (audio.PlayFile(targetFilePath_)) {
-            if (savedPosSec > 0.25) audio.SeekSeconds(savedPosSec);
-            if (!wasPlaying) audio.Pause();
-        }
+        audio.PlayFileAtPosition(targetFilePath_, savedPosSec, wasPlaying);
     }
 
     if (!fileSaved) {

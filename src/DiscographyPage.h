@@ -108,6 +108,23 @@ public:
         }
         return h;
     }
+    size_t GetCompletedDiscographyCount() const {
+        size_t completed = 0;
+        for (const auto& d : discographies_) {
+            size_t totalTracks = 0;
+            size_t listenedTracks = 0;
+            for (const auto& r : d.releases) {
+                for (const auto& tr : r.tracks) {
+                    ++totalTracks;
+                    if (IsTrackListened(tr)) ++listenedTracks;
+                }
+            }
+            if (totalTracks > 0 && listenedTracks >= totalTracks) {
+                ++completed;
+            }
+        }
+        return completed;
+    }
     void Render(
         HWND hwnd,
         Library& library,

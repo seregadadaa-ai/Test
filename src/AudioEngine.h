@@ -40,6 +40,12 @@ public:
     // so external tag writers can modify the file without Windows sharing violations.
     void ReleaseFileLock(const std::string& utf8Path = {});
 
+    // Smoothly fades out active audio to zero silence before releasing OS file handles.
+    void FadeOutAndReleaseFileLock(const std::string& utf8Path);
+
+    // Loads a streaming audio file, seeks to startSeconds at silence, and optionally starts with FadeIn.
+    bool PlayFileAtPosition(const std::string& utf8Path, double startSeconds, bool startPlaying);
+
     void SetVolume(float volume);
     float GetVolume() const;
     void SetNormalizationEnabled(bool enabled);

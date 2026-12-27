@@ -30,6 +30,8 @@ public:
     void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
     void GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const;
     bool RemoveRatingHistoryEntry(const std::string& trackPath, int64_t timestamp, int oldRating, int newRating);
+    void GetAchievementsSnapshot(std::vector<AchievementRecord>& out) const;
+    bool RecordAchievementUnlocked(const std::string& id, int64_t unixTimestampSec);
     uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).
@@ -142,6 +144,7 @@ private:
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;
     std::vector<RatingChangeEntry> ratingHistory_;
+    std::vector<AchievementRecord> achievements_;
     std::atomic<uint64_t> statsVersion_{ 1 };
 
     mutable std::mutex statusMutex_;

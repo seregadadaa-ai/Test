@@ -1211,13 +1211,14 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
 
         const float innerW = std::max(260.0f, ImGui::GetContentRegionAvail().x - 4.0f);
         ImFont* fSmall = fonts.caption ? fonts.caption : ImGui::GetFont();
+        ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
         ImFont* fBold = fonts.bold ? fonts.bold : ImGui::GetFont();
         ImFont* fSub = fonts.subHeader ? fonts.subHeader : fBold;
 
         const float smallLineH = std::ceil(fSmall->FontSize * 1.25f);
-        const float inputH = std::max(34.0f, std::ceil(fSmall->FontSize + 18.0f));
-        const float inputPadY = std::max(5.0f, std::floor((inputH - fSmall->FontSize) * 0.5f));
-        const float browseW = 104.0f;
+        const float inputH = std::max(36.0f, std::ceil(fBody->FontSize + 18.0f));
+        const float inputPadY = std::max(5.0f, std::floor((inputH - fBody->FontSize) * 0.5f));
+        const float browseW = 108.0f;
 
         ImGui::PushFont(fSub);
         ImGui::TextColored(ColTextPrimary, u8"Укажите студийные альбомы и папки релизов исполнителя");
@@ -1277,7 +1278,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, inputPadY));
-            ImGui::PushFont(fSmall);
+            ImGui::PushFont(fBody);
             ImGui::SetNextItemWidth(inputW);
             ImGui::InputTextWithHint("##StudioFolder", u8"Выберите папку со студийным альбомом (или основную папку)...", &si.folderPath);
             ImGui::PopFont();
@@ -1290,9 +1291,9 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, inputPadY));
             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-            ImGui::PushFont(fSmall);
+            ImGui::PushFont(fBody);
             if (ImGui::Button(u8"Обзор...##StdBr", ImVec2(browseW, inputH))) {
                 const std::string picked = PickFolderWin32(hwnd);
                 if (!picked.empty()) si.folderPath = picked;
@@ -1317,8 +1318,8 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
 
             const float bInnerW = std::max(180.0f, ImGui::GetContentRegionAvail().x);
             const char* kBonusBtnLbl = u8"Выбрать бонусные треки...";
-            const float bBtnW = std::min(bInnerW * 0.50f, std::max(214.0f, fSmall->CalcTextSizeA(fSmall->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 28.0f));
-            const float bBtnH = std::max(34.0f, std::ceil(smallLineH + 12.0f));
+            const float bBtnW = std::min(bInnerW * 0.52f, std::max(232.0f, fBody->CalcTextSizeA(fBody->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 32.0f));
+            const float bBtnH = std::max(36.0f, std::ceil(fBody->FontSize + 18.0f));
 
             if (ImGui::BeginTable("##BonusHeaderTbl", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
                 ImGui::TableSetupColumn("Lbl", ImGuiTableColumnFlags_WidthStretch);
@@ -1346,22 +1347,23 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
                 }
                 ImGui::PopFont();
 
-                // Column 1: yellow button vertically centered against the 2-line left column
+                // Column 1: yellow button strictly vertically centered inside table cell and frame
                 ImGui::TableSetColumnIndex(1);
-                const float leftBlockH = fBold->FontSize + 2.0f + smallLineH;
+                const float leftBlockH = fBold->FontSize + 4.0f + smallLineH;
                 const float centerPadY = std::max(0.0f, (leftBlockH - bBtnH) * 0.5f);
                 if (centerPadY > 0.5f) {
                     ImGui::Dummy(ImVec2(0.0f, centerPadY));
                 }
+                const float bPadY = std::max(0.0f, std::floor((bBtnH - fBody->FontSize) * 0.5f));
                 ImGui::PushStyleColor(ImGuiCol_Button, ColBonusBg);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.24f, 0.08f, 0.95f));
                 ImGui::PushStyleColor(ImGuiCol_Border, ColBonusBorder);
                 ImGui::PushStyleColor(ImGuiCol_Text, ColBonusText);
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 0.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, bPadY));
                 ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-                ImGui::PushFont(fSmall);
+                ImGui::PushFont(fBody);
                 if (ImGui::Button(u8"Выбрать бонусные треки...##PickBonus", ImVec2(bBtnW, bBtnH))) {
                     const auto pickedFiles = PickMultipleAudioFilesWin32(hwnd);
                     for (const auto& f : pickedFiles) {
@@ -1436,7 +1438,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
 
         auto renderOptFolderRow = [&](const char* id, const char* title, const char* hint, std::string& field) {
             ImGui::PushID(id);
-            ImGui::PushFont(fSmall);
+            ImGui::PushFont(fBody);
             ImGui::TextColored(ColTextPrimary, "%s", title);
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
@@ -1447,7 +1449,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, inputPadY));
-            ImGui::PushFont(fSmall);
+            ImGui::PushFont(fBody);
             ImGui::SetNextItemWidth(inputW);
             ImGui::InputTextWithHint("##OptFolder", hint, &field);
             ImGui::PopFont();
@@ -1460,14 +1462,15 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, inputPadY));
             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-            ImGui::PushFont(fSmall);
+            ImGui::PushFont(fBody);
             if (ImGui::Button(u8"Обзор...##OptBr", ImVec2(browseW, inputH))) {
                 const std::string picked = PickFolderWin32(hwnd);
                 if (!picked.empty()) field = picked;
             }
             ImGui::PopFont();
-            ImGui::PopStyleVar(3);
+            ImGui::PopStyleVar(4);
             ImGui::PopStyleColor(3);
 
             ImGui::Dummy(ImVec2(0.0f, 12.0f));

@@ -5709,7 +5709,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
             const float listH = std::max(60.0f, qH - 44.0f);
 
             ImGui::SetCursorPos(ImVec2(10.0f, 36.0f));
-            ImGui::BeginChild("##MiniQueueListScroll", ImVec2(qW - 20.0f, listH), ImGuiChildFlags_None, ImGuiWindowFlags_NoHorizontalScrollbar);
+            ImGui::BeginChild("##MiniQueueListScroll", ImVec2(qW - 20.0f, listH), ImGuiChildFlags_None);
             queueOverlayHovered = queueOverlayHovered || ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
             const std::string normCur = TextUtil::NormalizePathForCompare(currentPlayingPath_);

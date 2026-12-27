@@ -550,12 +550,12 @@ DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& 
                 avgGain);
 
             // Combine global_gain (quantizer loudness scale) with payload byte density for accurate envelope
-            const double payloadStart = std::min(h.frameSize, info.sideInfoOffset + h.sideInfoSize);
+            const size_t payloadStart = std::min(h.frameSize, info.sideInfoOffset + h.sideInfoSize);
             double byteEnergy = 0.0;
-            const size_t pLen = (h.frameSize > static_cast<size_t>(payloadStart)) ? (h.frameSize - static_cast<size_t>(payloadStart)) : 0;
+            const size_t pLen = (h.frameSize > payloadStart) ? (h.frameSize - payloadStart) : 0;
             if (pLen > 0) {
                 size_t nonZero = 0;
-                for (size_t k = static_cast<size_t>(payloadStart); k < h.frameSize; k += 2) {
+                for (size_t k = payloadStart; k < h.frameSize; k += 2) {
                     if (doc.rawBytes[cursor + k] != 0 && doc.rawBytes[cursor + k] != 0xFF) {
                         ++nonZero;
                     }

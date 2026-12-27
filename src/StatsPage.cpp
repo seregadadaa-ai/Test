@@ -1566,7 +1566,8 @@ void StatsPage::Render(
                 const float selBtnW = 64.0f;
                 const float selGap = 6.0f;
                 const float totalSelW = static_cast<float>(availYears.size()) * selBtnW + std::max(0, static_cast<int>(availYears.size()) - 1) * selGap;
-                float sx = padX + availW - padX * 2.0f - totalSelW;
+                const float selAvailW = std::max(320.0f, ImGui::GetWindowWidth() - padX * 2.0f - 18.0f);
+                float sx = padX + selAvailW - totalSelW;
                 if (sx < padX + 120.0f) sx = padX + 120.0f;
                 for (int yr : availYears) {
                     const bool active = (yr == reviewYear_);
@@ -1863,7 +1864,8 @@ void StatsPage::Render(
                     const float covX = p0.x + 62.0f;
                     const float covSz = 78.0f;
                     if (isArtist) {
-                        ID3D11ShaderResourceView* psrv = artistPhotos.GetOrRequest(item.artist);
+                        const std::string onlinePhoto = artistPhotos.GetOrRequestPhotoPath(item.artist);
+                        ID3D11ShaderResourceView* psrv = !onlinePhoto.empty() ? textures.GetOrRequest(onlinePhoto) : nullptr;
                         if (psrv) {
                             ydl->AddImageRounded(ToImTex(psrv), ImVec2(covX, p0.y + 17.0f), ImVec2(covX + covSz, p0.y + 17.0f + covSz), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, covSz * 0.5f);
                         } else {
@@ -3759,8 +3761,8 @@ void StatsPage::Render(
         const float openBtnW = 148.0f;
         const float testBtnW = 90.0f;
         ImGui::SetCursorPos(ImVec2(cardFullW - 22.0f - openBtnW - testBtnW - 10.0f, 28.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, ColBgBtn);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgBtnHover);
+        ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
         ImGui::PushFont(fBold);
         if (ImGui::Button(u8"Тест##YrTestBtn", ImVec2(testBtnW, 36.0f))) {

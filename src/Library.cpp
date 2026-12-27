@@ -834,6 +834,35 @@ void Library::LoadIndex() {
         }
     }
 
+    std::unordered_set<std::string> loadedLaterListenedTracks;
+    if (doc.contains("listenLaterListenedTracks") && doc["listenLaterListenedTracks"].is_array()) {
+        for (const auto& tp : doc["listenLaterListenedTracks"]) {
+            if (tp.is_string()) {
+                const std::string s = tp.get<std::string>();
+                if (!s.empty()) loadedLaterListenedTracks.insert(TextUtil::NormalizePathForCompare(s));
+            }
+        }
+    }
+
+    std::unordered_set<std::string> loadedLaterListenedAlbums;
+    if (doc.contains("listenLaterListenedAlbums") && doc["listenLaterListenedAlbums"].is_array()) {
+        for (const auto& ak : doc["listenLaterListenedAlbums"]) {
+            if (ak.is_string()) {
+                const std::string s = ak.get<std::string>();
+                if (!s.empty()) loadedLaterListenedAlbums.insert(s);
+            }
+        }
+    }
+
+    AppSettings loadedSettings;
+    if (doc.contains("settings") && doc["settings"].is_object()) {
+        const auto& js = doc["settings"];
+        loadedSettings.autoRemoveListenLaterOnComplete = js.value("autoRemoveListenLaterOnComplete", false);
+        loadedSettings.enableStatsCounting = js.value("enableStatsCounting", true);
+        loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
+        loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
+    }
+
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         tracks_ = std::move(loaded);
@@ -841,7 +870,10 @@ void Library::LoadIndex() {
         EnsureDefaultTabsLocked();
         listenLaterTracks_ = std::move(loadedLaterTracks);
         listenLaterAlbums_ = std::move(loadedLaterAlbums);
+        listenLaterListenedTracks_ = std::move(loadedLaterListenedTracks);
+        listenLaterListenedAlbums_ = std::move(loadedLaterListenedAlbums);
         albumRatings_ = std::move(loadedAlbumRatings);
+        settings_ = loadedSettings;
     }
     version_.fetch_add(1);
 }
@@ -880,13 +912,19 @@ void Library::SaveIndex() {
     std::vector<CustomTabItem> tabsCopy;
     std::vector<std::string> laterTracksCopy;
     std::vector<SavedAlbumRef> laterAlbumsCopy;
+    std::unordered_set<std::string> laterListenedTracksCopy;
+    std::unordered_set<std::string> laterListenedAlbumsCopy;
     std::unordered_map<std::string, int> albumRatingsCopy;
+    AppSettings settingsCopy;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         tabsCopy = tabs_;
         laterTracksCopy = listenLaterTracks_;
         laterAlbumsCopy = listenLaterAlbums_;
+        laterListenedTracksCopy = listenLaterListenedTracks_;
+        laterListenedAlbumsCopy = listenLaterListenedAlbums_;
         albumRatingsCopy = albumRatings_;
+        settingsCopy = settings_;
     }
 
     nlohmann::json tabsJson = nlohmann::json::array();
@@ -921,6 +959,16 @@ void Library::SaveIndex() {
         });
     }
 
+    nlohmann::json laterListenedTracksJson = nlohmann::json::array();
+    for (const auto& p : laterListenedTracksCopy) {
+        laterListenedTracksJson.push_back(p);
+    }
+
+    nlohmann::json laterListenedAlbumsJson = nlohmann::json::array();
+    for (const auto& k : laterListenedAlbumsCopy) {
+        laterListenedAlbumsJson.push_back(k);
+    }
+
     nlohmann::json albumRatingsJson = nlohmann::json::object();
     for (const auto& kv : albumRatingsCopy) {
         if (kv.second > 0) {
@@ -928,13 +976,23 @@ void Library::SaveIndex() {
         }
     }
 
+    nlohmann::json settingsJson = {
+        { "autoRemoveListenLaterOnComplete", settingsCopy.autoRemoveListenLaterOnComplete },
+        { "enableStatsCounting", settingsCopy.enableStatsCounting },
+        { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
+        { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) }
+    };
+
     nlohmann::json root = {
-        { "version", 4 },
+        { "version", 5 },
         { "tracks", std::move(arr) },
         { "tabs", std::move(tabsJson) },
         { "listenLaterTracks", std::move(laterTracksCopy) },
         { "listenLaterAlbums", std::move(laterAlbJson) },
-        { "albumRatings", std::move(albumRatingsJson) }
+        { "listenLaterListenedTracks", std::move(laterListenedTracksJson) },
+        { "listenLaterListenedAlbums", std::move(laterListenedAlbumsJson) },
+        { "albumRatings", std::move(albumRatingsJson) },
+        { "settings", std::move(settingsJson) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -1860,6 +1918,12 @@ void Library::GetListenLaterSnapshot(std::vector<std::string>& outTracks, std::v
     outAlbums = listenLaterAlbums_;
 }
 
+void Library::GetListenLaterListenedSnapshot(std::unordered_set<std::string>& outListenedTracks, std::unordered_set<std::string>& outListenedAlbums) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    outListenedTracks = listenLaterListenedTracks_;
+    outListenedAlbums = listenLaterListenedAlbums_;
+}
+
 void Library::AddTrackToListenLater(const std::string& utf8FilePath) {
     if (utf8FilePath.empty()) return;
     bool changed = false;
@@ -1878,11 +1942,15 @@ void Library::AddTrackToListenLater(const std::string& utf8FilePath) {
 
 void Library::RemoveTrackFromListenLater(const std::string& utf8FilePath) {
     bool changed = false;
+    const std::string norm = TextUtil::NormalizePathForCompare(utf8FilePath);
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         const auto before = listenLaterTracks_.size();
         listenLaterTracks_.erase(std::remove(listenLaterTracks_.begin(), listenLaterTracks_.end(), utf8FilePath), listenLaterTracks_.end());
         changed = (listenLaterTracks_.size() != before);
+        if (!norm.empty()) {
+            listenLaterListenedTracks_.erase(norm);
+        }
     }
     if (changed) {
         version_.fetch_add(1);
@@ -1911,6 +1979,7 @@ void Library::AddAlbumToListenLater(const SavedAlbumRef& albumRef) {
 
 void Library::RemoveAlbumFromListenLater(const std::string& titleLower, const std::string& artistLower) {
     bool changed = false;
+    const std::string key = artistLower + "\n" + titleLower;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         const auto before = listenLaterAlbums_.size();
@@ -1918,6 +1987,7 @@ void Library::RemoveAlbumFromListenLater(const std::string& titleLower, const st
             return a.titleLower == titleLower && a.artistLower == artistLower;
         }), listenLaterAlbums_.end());
         changed = (listenLaterAlbums_.size() != before);
+        listenLaterListenedAlbums_.erase(key);
     }
     if (changed) {
         version_.fetch_add(1);
@@ -1925,13 +1995,93 @@ void Library::RemoveAlbumFromListenLater(const std::string& titleLower, const st
     }
 }
 
+void Library::MarkListenLaterTrackListened(const std::string& utf8FilePath, bool listened) {
+    if (utf8FilePath.empty()) return;
+    const std::string norm = TextUtil::NormalizePathForCompare(utf8FilePath);
+    if (norm.empty()) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (listened) {
+            changed = listenLaterListenedTracks_.insert(norm).second;
+        } else {
+            changed = (listenLaterListenedTracks_.erase(norm) > 0);
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::MarkListenLaterAlbumListened(const std::string& titleLower, const std::string& artistLower, bool listened) {
+    if (titleLower.empty()) return;
+    const std::string key = artistLower + "\n" + titleLower;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (listened) {
+            changed = listenLaterListenedAlbums_.insert(key).second;
+        } else {
+            changed = (listenLaterListenedAlbums_.erase(key) > 0);
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+bool Library::IsListenLaterTrackListened(const std::string& utf8FilePath) const {
+    if (utf8FilePath.empty()) return false;
+    const std::string norm = TextUtil::NormalizePathForCompare(utf8FilePath);
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    return listenLaterListenedTracks_.find(norm) != listenLaterListenedTracks_.end();
+}
+
+bool Library::IsListenLaterAlbumListened(const std::string& titleLower, const std::string& artistLower) const {
+    if (titleLower.empty()) return false;
+    const std::string key = artistLower + "\n" + titleLower;
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    return listenLaterListenedAlbums_.find(key) != listenLaterListenedAlbums_.end();
+}
+
 void Library::ClearListenLater() {
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
-        if (!listenLaterTracks_.empty() || !listenLaterAlbums_.empty()) {
+        if (!listenLaterTracks_.empty() || !listenLaterAlbums_.empty() ||
+            !listenLaterListenedTracks_.empty() || !listenLaterListenedAlbums_.empty()) {
             listenLaterTracks_.clear();
             listenLaterAlbums_.clear();
+            listenLaterListenedTracks_.clear();
+            listenLaterListenedAlbums_.clear();
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+AppSettings Library::GetSettings() const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    return settings_;
+}
+
+void Library::SetSettings(const AppSettings& settings) {
+    AppSettings sanitized = settings;
+    sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
+    sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (settings_.autoRemoveListenLaterOnComplete != sanitized.autoRemoveListenLaterOnComplete ||
+            settings_.enableStatsCounting != sanitized.enableStatsCounting ||
+            settings_.minListenPercent != sanitized.minListenPercent ||
+            settings_.minListenSeconds != sanitized.minListenSeconds) {
+            settings_ = sanitized;
             changed = true;
         }
     }

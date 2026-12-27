@@ -33,15 +33,6 @@ UINT g_SwapChainW = 0;
 UINT g_SwapChainH = 0;
 HWND g_MainHwnd = nullptr;
 MusicPlayerUI* g_UI = nullptr;
-bool g_IsMiniMode = false;
-bool g_HasPendingMiniChange = false;
-bool g_PendingMiniEnable = false;
-bool g_PendingResetMiniSize = false;
-RECT g_SavedMainRect{ 100, 100, 1380, 880 };
-bool g_SavedMaximized = false;
-constexpr int kMiniDefaultW = 340;
-constexpr int kMiniDefaultH = 470;
-constexpr int kMiniResizeBorder = 5;
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -117,19 +108,6 @@ void EnableDarkTitleBar(HWND hwnd) {
     FreeLibrary(dwm);
 }
 
-void SetWindowCornerRounding(HWND hwnd, bool rounded) {
-    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-    if (!dwm) return;
-    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-    auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
-    if (fn) {
-        constexpr DWORD DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-        const int preference = rounded ? 2 /* DWMWCP_ROUND */ : 0 /* DWMWCP_DEFAULT */;
-        fn(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
-    }
-    FreeLibrary(dwm);
-}
-
 void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
     if (!g_pSwapChain || !g_pd3dDevice || !g_pd3dDeviceContext || width == 0 || height == 0) {
         return;
@@ -152,18 +130,6 @@ void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
     (void)hwnd;
 }
 
-void SyncSwapChainSizeFromClient(HWND hwnd) {
-    if (!hwnd) return;
-    RECT crc{};
-    if (GetClientRect(hwnd, &crc)) {
-        const UINT cw = static_cast<UINT>(crc.right - crc.left);
-        const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
-        if (cw > 0 && ch > 0) {
-            ResizeSwapChainImmediate(hwnd, cw, ch);
-        }
-    }
-}
-
 void EnablePerMonitorDpiAwareness() {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (user32) {
@@ -181,77 +147,6 @@ void EnablePerMonitorDpiAwareness() {
         }
     }
     SetProcessDPIAware();
-}
-
-void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
-    if (!hwnd || g_IsMiniMode == enableMini) return;
-
-    if (enableMini) {
-        g_SavedMaximized = (IsZoomed(hwnd) != FALSE);
-        if (g_SavedMaximized) {
-            WINDOWPLACEMENT wp{};
-            wp.length = sizeof(wp);
-            if (GetWindowPlacement(hwnd, &wp)) {
-                g_SavedMainRect = wp.rcNormalPosition;
-            } else {
-                GetWindowRect(hwnd, &g_SavedMainRect);
-            }
-            ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            GetWindowRect(hwnd, &g_SavedMainRect);
-        }
-
-        const int cx = (g_SavedMainRect.left + g_SavedMainRect.right) / 2;
-        const int cy = (g_SavedMainRect.top + g_SavedMainRect.bottom) / 2;
-
-        g_IsMiniMode = true;
-        SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP | WS_MINIMIZEBOX | WS_VISIBLE);
-        SetWindowCornerRounding(hwnd, true);
-        SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            cx - kMiniDefaultW / 2,
-            cy - kMiniDefaultH / 2,
-            kMiniDefaultW,
-            kMiniDefaultH,
-            SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        SyncSwapChainSizeFromClient(hwnd);
-    } else {
-        g_IsMiniMode = false;
-        SetWindowLongW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-        SetWindowCornerRounding(hwnd, false);
-        const int w = g_SavedMainRect.right - g_SavedMainRect.left;
-        const int h = g_SavedMainRect.bottom - g_SavedMainRect.top;
-        SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            g_SavedMainRect.left,
-            g_SavedMainRect.top,
-            w > 760 ? w : 1280,
-            h > 480 ? h : 780,
-            SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        if (g_SavedMaximized) {
-            ShowWindow(hwnd, SW_MAXIMIZE);
-        }
-        SyncSwapChainSizeFromClient(hwnd);
-    }
-}
-
-void ResetMiniWindowSize(HWND hwnd) {
-    if (!hwnd || !g_IsMiniMode) return;
-    RECT rc{};
-    GetWindowRect(hwnd, &rc);
-    const int cx = (rc.left + rc.right) / 2;
-    const int cy = (rc.top + rc.bottom) / 2;
-    SetWindowPos(
-        hwnd,
-        nullptr,
-        cx - kMiniDefaultW / 2,
-        cy - kMiniDefaultH / 2,
-        kMiniDefaultW,
-        kMiniDefaultH,
-        SWP_NOZORDER | SWP_FRAMECHANGED);
-    SyncSwapChainSizeFromClient(hwnd);
 }
 
 std::wstring ParseStartupAudioArg() {
@@ -274,27 +169,6 @@ std::wstring ParseStartupAudioArg() {
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    // 8-way resize borders FIRST in mini-player mode so edges & corners always resize smoothly.
-    if (msg == WM_NCHITTEST && g_IsMiniMode) {
-        POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-        RECT rc{};
-        GetWindowRect(hWnd, &rc);
-
-        const bool left   = (pt.x >= rc.left && pt.x < rc.left + kMiniResizeBorder);
-        const bool right  = (pt.x <= rc.right && pt.x > rc.right - kMiniResizeBorder);
-        const bool top    = (pt.y >= rc.top && pt.y < rc.top + kMiniResizeBorder);
-        const bool bottom = (pt.y <= rc.bottom && pt.y > rc.bottom - kMiniResizeBorder);
-
-        if (top && left)     return HTTOPLEFT;
-        if (top && right)    return HTTOPRIGHT;
-        if (bottom && left)  return HTBOTTOMLEFT;
-        if (bottom && right) return HTBOTTOMRIGHT;
-        if (left)            return HTLEFT;
-        if (right)           return HTRIGHT;
-        if (top)             return HTTOP;
-        if (bottom)          return HTBOTTOM;
-        return HTCLIENT;
-    }
 
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) {
         return true;
@@ -319,9 +193,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_SYSCOMMAND: {
         const WPARAM cmd = (wParam & 0xFFF0);
         if (cmd == SC_KEYMENU) return 0;
-        // Intercept titlebar minimize "—" button to switch into the floating mini-player instead of hiding to taskbar.
-        if (cmd == SC_MINIMIZE && !g_IsMiniMode && g_UI) {
-            g_UI->EnterMiniMode();
+        if (cmd == SC_MINIMIZE) {
+            ShowWindow(hWnd, SW_MINIMIZE);
             return 0;
         }
         break;
@@ -350,13 +223,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-        if (g_IsMiniMode) {
-            mmi->ptMinTrackSize.x = 280;
-            mmi->ptMinTrackSize.y = 390;
-        } else {
-            mmi->ptMinTrackSize.x = 760;
-            mmi->ptMinTrackSize.y = 480;
-        }
+        mmi->ptMinTrackSize.x = 760;
+        mmi->ptMinTrackSize.y = 480;
         return 0;
     }
     case WM_DESTROY:
@@ -440,13 +308,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     g_UI = &ui;
     ui.Init(hwnd);
     ui.SetWindowCallbacks(
-        [](bool enableMini) {
-            g_HasPendingMiniChange = true;
-            g_PendingMiniEnable = enableMini;
-        },
-        []() {
-            g_PendingResetMiniSize = true;
-        },
         []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
 
@@ -457,7 +318,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     constexpr float clearColorFull[4] = { 0.051f, 0.071f, 0.094f, 1.00f }; // #0D1218
-    constexpr float clearColorMini[4] = { 0.075f, 0.102f, 0.133f, 1.00f }; // #131A22
 
     bool done = false;
     while (!done) {
@@ -470,29 +330,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             }
         }
         if (done) break;
-
-        // Apply mini-player Win32 style & size transitions cleanly BETWEEN frames (never mid-ImGui frame)
-        if (g_HasPendingMiniChange) {
-            g_HasPendingMiniChange = false;
-            ApplyMiniModeWindow(hwnd, g_PendingMiniEnable);
-        }
-        if (g_PendingResetMiniSize) {
-            g_PendingResetMiniSize = false;
-            ResetMiniWindowSize(hwnd);
-        }
-
-        // In mini-player mode, verify GetClientRect every frame so borderless resizing NEVER leaves black bars
-        if (g_IsMiniMode) {
-            RECT crc{};
-            if (GetClientRect(hwnd, &crc)) {
-                const UINT cw = static_cast<UINT>(crc.right - crc.left);
-                const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
-                if (cw > 0 && ch > 0 && (cw != g_SwapChainW || ch != g_SwapChainH)) {
-                    g_ResizeWidth = cw;
-                    g_ResizeHeight = ch;
-                }
-            }
-        }
 
         if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
             CleanupRenderTarget();
@@ -518,7 +355,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
         ImGui::Render();
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
-        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, g_IsMiniMode ? clearColorMini : clearColorFull);
+        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColorFull);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
         g_pSwapChain->Present(1, 0);

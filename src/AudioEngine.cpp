@@ -78,30 +78,22 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
         }
     }
 
-    int rem = declickSamples_.load(std::memory_order_relaxed);
+    int rem = declickFadeInSamples_.load(std::memory_order_relaxed);
     const bool applyDeclick = (rem > 0);
-    const float tailL = prevOut_[0];
-    const float tailR = prevOut_[1];
 
     for (uint32_t i = 0; i < frameCount; ++i) {
         currentGain_ += (targetVol - currentGain_) * kVolumeRampCoeff;
         float declickGain = 1.0f;
-        float tailBlend = 0.0f;
         if (rem > 0) {
             const float t = 1.0f - (static_cast<float>(rem) / static_cast<float>(kDeclickSampleCount));
-            // Smooth raised-cosine fade-in from previous sample value to prevent clicks
-            declickGain = 0.5f - 0.5f * std::cos(t * 3.14159265f);
-            tailBlend = 1.0f - declickGain;
+            // Smooth 0.0 -> 1.0 raised-cosine fade-in curve over 1024 samples (~23 ms at 44.1 kHz)
+            declickGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
             --rem;
         }
 
         const float g = currentGain_ * declickGain;
         float sampleL = pOutput[i * chCount + 0] * g;
         float sampleR = (chCount > 1 ? pOutput[i * chCount + 1] : pOutput[i * chCount + 0]) * g;
-        if (applyDeclick && tailBlend > 0.0f) {
-            sampleL += tailL * tailBlend;
-            sampleR += tailR * tailBlend;
-        }
 
         pOutput[i * chCount + 0] = std::clamp(sampleL, -1.0f, 1.0f);
         if (chCount > 1) {
@@ -116,7 +108,7 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     }
 
     if (applyDeclick) {
-        declickSamples_.store(rem, std::memory_order_release);
+        declickFadeInSamples_.store(rem, std::memory_order_release);
     }
 }
 
@@ -159,7 +151,7 @@ bool AudioEngine::Init() {
     targetVolume_.store(currentGain_, std::memory_order_relaxed);
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
-    declickSamples_.store(0, std::memory_order_relaxed);
+    declickFadeInSamples_.store(0, std::memory_order_relaxed);
     mutedForSeek_.store(false, std::memory_order_release);
 
     if (ma_device_start(device_) != MA_SUCCESS) {
@@ -206,7 +198,7 @@ void AudioEngine::Shutdown() {
 
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
-    declickSamples_.store(0, std::memory_order_relaxed);
+    declickFadeInSamples_.store(0, std::memory_order_relaxed);
     initialized_ = false;
 }
 
@@ -290,7 +282,7 @@ void AudioEngine::ReleaseFileLock(const std::string& utf8Path) {
     }
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
-    declickSamples_.store(0, std::memory_order_relaxed);
+    declickFadeInSamples_.store(0, std::memory_order_relaxed);
     mutedForSeek_.store(false, std::memory_order_release);
 }
 
@@ -331,13 +323,16 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
 
         DestroySlotLocked(nextSlot);
 
-        // Immediately release previous active slot while the real-time declicker blends prevOut_
-        // cleanly into the new track over 512 samples (zero pop, no lingering open file handle).
+        // Immediately release previous active slot while the 1024-sample fade-in declicker
+        // smoothly ramps the new track from 0.0 -> 1.0 (zero click, no lingering open file handle).
         if (sounds_[oldSlot] && slotAllocated_[oldSlot]) {
+            ma_sound_stop(sounds_[oldSlot]);
             DestroySlotLocked(oldSlot);
         }
 
-        declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+        prevOut_[0] = 0.0f;
+        prevOut_[1] = 0.0f;
+        declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
         if (ma_sound_start(newSound) != MA_SUCCESS) {
             ma_sound_uninit(newSound);
             delete newSound;
@@ -371,8 +366,11 @@ bool AudioEngine::RestartCurrent() {
     bool ok = false;
     {
         std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        ma_sound_stop(cur);
+        prevOut_[0] = 0.0f;
+        prevOut_[1] = 0.0f;
+        declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
         if (ma_sound_seek_to_pcm_frame(cur, 0) == MA_SUCCESS) {
-            declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
             ok = (ma_sound_start(cur) == MA_SUCCESS);
         }
     }
@@ -403,7 +401,9 @@ void AudioEngine::TogglePlayPause() {
         if (ma_sound_at_end(cur)) {
             ma_sound_seek_to_pcm_frame(cur, 0);
         }
-        declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+        prevOut_[0] = 0.0f;
+        prevOut_[1] = 0.0f;
+        declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
         ma_sound_start(cur);
         isPlaying_ = true;
         suppressEndedCheck_ = false;
@@ -428,7 +428,9 @@ void AudioEngine::Resume() {
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || isPlaying_ || slotFadingOut_[activeSlot_]) return;
     std::lock_guard<std::mutex> cbLock(audioCbMutex_);
-    declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+    prevOut_[0] = 0.0f;
+    prevOut_[1] = 0.0f;
+    declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
     ma_sound_start(cur);
     isPlaying_ = true;
     suppressEndedCheck_ = false;
@@ -449,7 +451,7 @@ void AudioEngine::Stop() {
     }
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
-    declickSamples_.store(0, std::memory_order_relaxed);
+    declickFadeInSamples_.store(0, std::memory_order_relaxed);
     mutedForSeek_.store(false, std::memory_order_release);
 }
 
@@ -462,12 +464,19 @@ void AudioEngine::SeekSeconds(double seconds) {
     ma_uint32 sampleRate = 0;
     if (ma_sound_get_data_format(cur, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS && sampleRate > 0) {
         const ma_uint64 targetFrame = static_cast<ma_uint64>(clamped * static_cast<double>(sampleRate));
+        const bool wasPlaying = isPlaying_;
         suppressEndedCheck_ = true;
         mutedForSeek_.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+            ma_sound_stop(cur);
+            prevOut_[0] = 0.0f;
+            prevOut_[1] = 0.0f;
+            declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
             ma_sound_seek_to_pcm_frame(cur, targetFrame);
-            declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+            if (wasPlaying) {
+                ma_sound_start(cur);
+            }
         }
         mutedForSeek_.store(false, std::memory_order_release);
         suppressEndedCheck_ = false;

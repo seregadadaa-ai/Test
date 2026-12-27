@@ -59,7 +59,7 @@ public:
     void RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_t channels);
 
 private:
-    static constexpr int kDeclickSampleCount = 512;
+    static constexpr int kDeclickSampleCount = 1024;
 
     void DestroySlotLocked(int slot);
     void ReapExpiredFadeSlotsLocked();
@@ -76,7 +76,7 @@ private:
     std::chrono::steady_clock::time_point slotFadeStopAt_[2]{};
     int activeSlot_ = 0;
 
-    std::atomic<int> declickSamples_{ 0 };
+    std::atomic<int> declickFadeInSamples_{ 0 };
     std::atomic<bool> mutedForSeek_{ false };
     std::atomic<float> targetVolume_{ 0.75f };
     float currentGain_ = 0.75f;

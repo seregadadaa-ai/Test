@@ -80,6 +80,9 @@ struct DiscographyCallbacks {
     std::function<void(const std::string& filePath, const std::vector<std::string>& contextPaths)> onPlayTrack;
     std::function<void(const std::string& filePath)> onEnqueueTrack;
     std::function<void(const std::string& filePath)> onOpenRating;
+    std::function<void(const std::string& oldFilePath)> onBeforeReplaceFile;
+    std::function<void(const std::string& oldFilePath, const std::string& newFilePath)> onFileReplaced;
+    std::function<void(const std::string& filePath)> onRevealInExplorer;
 };
 
 class DiscographyPage {
@@ -90,6 +93,8 @@ public:
     void Load();
     void Save() const;
     void RefreshAll(const std::vector<TrackItem>& libraryTracks);
+    void RecordTrackProgress(const std::string& filePath, double currentSec, double totalSec, bool forceSave = false);
+    int GetTrackMaxPercent(const std::string& filePath) const;
     void Render(
         HWND hwnd,
         Library& library,
@@ -117,11 +122,25 @@ private:
         std::vector<DiscographyRelease>& outReleases) const;
     void RenderAddModal(HWND hwnd, const std::vector<TrackItem>& libraryTracks, const DiscographyFonts& fonts);
 
+    std::string ResolveCoverPath(const std::string& coverPath, const std::string& fallbackAudioPath) const;
+    bool ReplaceTrackAudioFile(
+        HWND hwnd,
+        ArtistDiscography& disc,
+        DiscographyRelease& rel,
+        size_t trackIdx,
+        const DiscographyCallbacks& callbacks);
+
     std::wstring storagePathWide_;
+    std::wstring coversDirWide_;
     bool initialized_ = false;
     std::vector<ArtistDiscography> discographies_;
     std::unordered_set<std::string> expandedReleaseKeys_;
     std::unordered_map<std::string, float> rowHoverAnim_;
+
+    // Per-track honest max listen percent (0..100), persisted in discographies.json
+    std::unordered_map<std::string, int> trackMaxPercent_;
+    bool trackProgressDirty_ = false;
+    int64_t lastProgressSaveSec_ = 0;
 
     // Cached eternal stats lookup synced by Library::GetStatsVersion()
     uint64_t cachedStatsVersion_ = 0;
@@ -144,5 +163,9 @@ private:
     // Pending actions executed after loop
     std::string pendingDeleteArtistId_;
     std::string pendingRefreshArtistId_;
+    std::string pendingReplaceArtistId_;
+    std::string pendingReplaceReleaseKey_;
+    size_t pendingReplaceTrackIdx_ = 0;
+    bool hasPendingReplace_ = false;
 };
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class Library {
@@ -83,11 +84,20 @@ public:
 
     // Isolated "Слушать позже" list (persisted in library.json)
     void GetListenLaterSnapshot(std::vector<std::string>& outTracks, std::vector<SavedAlbumRef>& outAlbums) const;
+    void GetListenLaterListenedSnapshot(std::unordered_set<std::string>& outListenedTracks, std::unordered_set<std::string>& outListenedAlbums) const;
     void AddTrackToListenLater(const std::string& utf8FilePath);
     void RemoveTrackFromListenLater(const std::string& utf8FilePath);
     void AddAlbumToListenLater(const SavedAlbumRef& albumRef);
     void RemoveAlbumFromListenLater(const std::string& titleLower, const std::string& artistLower);
+    void MarkListenLaterTrackListened(const std::string& utf8FilePath, bool listened = true);
+    void MarkListenLaterAlbumListened(const std::string& titleLower, const std::string& artistLower, bool listened = true);
+    bool IsListenLaterTrackListened(const std::string& utf8FilePath) const;
+    bool IsListenLaterAlbumListened(const std::string& titleLower, const std::string& artistLower) const;
     void ClearListenLater();
+
+    // Application settings (persisted in library.json)
+    AppSettings GetSettings() const;
+    void SetSettings(const AppSettings& settings);
 
 private:
     void EnsureDirectories();
@@ -108,7 +118,10 @@ private:
     std::vector<CustomTabItem> tabs_;
     std::vector<std::string> listenLaterTracks_;
     std::vector<SavedAlbumRef> listenLaterAlbums_;
+    std::unordered_set<std::string> listenLaterListenedTracks_;
+    std::unordered_set<std::string> listenLaterListenedAlbums_;
     std::unordered_map<std::string, int> albumRatings_;
+    AppSettings settings_;
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;

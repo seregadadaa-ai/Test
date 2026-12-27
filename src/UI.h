@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class ArtistPhotoService;
@@ -30,16 +31,12 @@ public:
     void Init(HWND hwnd);
     void Shutdown();
     void SetWindowCallbacks(
-        std::function<void(bool enableMini)> onToggleMiniMode,
-        std::function<void()> onResetMiniSize,
         std::function<void()> onMinimizeWindow,
         std::function<void()> onCloseWindow);
     void Render();
     void OnTrackEnded();
 
     // Window / OS integration entry points (called from main.cpp)
-    void EnterMiniMode();
-    bool IsMiniMode() const { return isMiniMode_; }
     void HandleDroppedPaths(const std::vector<std::wstring>& pathsWide, POINT clientPt);
     void OpenStartupFile(const std::wstring& filePathWide);
 
@@ -66,7 +63,6 @@ private:
     void RenderViewModeCombo(float width);
     void RenderQueueSidebar(float width, float height);
     void RenderBottomBar(float width, float height);
-    void RenderMiniPlayer(float width, float height);
     void RenderRepeatCountModal();
     void RenderRatingPopup();
     void RenderTabNameModal();
@@ -121,6 +117,8 @@ private:
     std::string PickSavePlaylistDialog();
     void RevealInExplorer(const std::string& utf8FilePath);
     const TrackItem* FindTrackByPath(const std::string& utf8Path) const;
+    bool DoesTrackQualifyForStats(const TrackItem& tr, double realSec) const;
+    void HandleListenLaterTrackCompleted(const std::string& filePath, double listenedSec, double durationSec, bool reachedNaturalEnd);
 
     HWND hwnd_ = nullptr;
     AudioEngine& audio_;
@@ -128,12 +126,8 @@ private:
     TextureCache& textures_;
     ArtistPhotoService& artistPhotos_;
 
-    std::function<void(bool enableMini)> onToggleMiniMode_;
-    std::function<void()> onResetMiniSize_;
     std::function<void()> onMinimizeWindow_;
     std::function<void()> onCloseWindow_;
-    bool isMiniMode_ = false;
-    bool miniShowQueue_ = false;
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
@@ -141,8 +135,6 @@ private:
     ImFont* fontHeader_ = nullptr;
     ImFont* fontStat_ = nullptr;
     ImFont* fontSmall_ = nullptr;
-    ImFont* fontMiniTitle_ = nullptr;
-    ImFont* fontMiniSub_ = nullptr;
 
     // Library snapshot (updated only when Library::GetVersion() changes)
     uint64_t libraryVersion_ = 0;
@@ -152,6 +144,9 @@ private:
     std::vector<CustomTabItem> tabs_;
     std::vector<std::string> listenLaterTracks_;
     std::vector<SavedAlbumRef> listenLaterAlbums_;
+    std::unordered_set<std::string> listenLaterListenedTracks_;
+    std::unordered_set<std::string> listenLaterListenedAlbums_;
+    AppSettings appSettings_;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
     // Filtered & sorted view indices
@@ -264,8 +259,6 @@ private:
     std::string lastRenderedCustomTabId_;
     float pageFadeAlpha_ = 1.0f;
     float modalBackdropAlpha_ = 0.0f;
-    bool miniVolPopupOpen_ = false;
-    float miniVolPopupHoverGrace_ = 0.0f;
     bool openClearPlaylistModalRequested_ = false;
 
     enum class ListenLaterConfirmAction {

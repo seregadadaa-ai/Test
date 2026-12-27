@@ -101,6 +101,13 @@ struct CustomTabItem {
     std::vector<SavedAlbumRef> albums;
 };
 
+struct AppSettings {
+    bool autoRemoveListenLaterOnComplete = false;
+    bool enableStatsCounting = true;
+    int minListenPercent = 50;   // 10..100
+    int minListenSeconds = 30;   // 5..180
+};
+
 enum class PlaySource {
     MainList,
     Queue

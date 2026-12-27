@@ -1,10 +1,12 @@
 #include "DiscographyPage.h"
 
+#include "AudioEngine.h"
 #include "Library.h"
 #include "TextureCache.h"
 
 #include <ShObjIdl.h>
 #include <ShlObj.h>
+#include <commdlg.h>
 #include <d3d11.h>
 
 #include <imgui.h>
@@ -293,6 +295,29 @@ std::vector<std::string> PickMultipleAudioFilesWin32(HWND owner) {
     return results;
 }
 
+std::string PickSingleAudioFileWin32(HWND owner) {
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrTitle = L"Выберите аудиофайл для замены";
+    ofn.lpstrFilter = L"Аудиофайлы (*.mp3;*.flac;*.wav;*.ogg;*.m4a)\0*.mp3;*.flac;*.wav;*.ogg;*.m4a\0Все файлы (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH * 2;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return {};
+    return TextUtil::WideToUtf8(fileBuf);
+}
+
+uint64_t HashFnv1a64(const std::string& s) {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : s) {
+        h ^= static_cast<uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 std::string FindLocalFolderCoverPath(const fs::path& dir) {
     static const wchar_t* kNames[] = {
         L"cover.jpg", L"cover.jpeg", L"cover.png",
@@ -461,7 +486,18 @@ void DiscographyPage::EnsureStoragePath() {
     }
     std::error_code ec;
     fs::create_directories(dir, ec);
+    coversDirWide_ = dir + L"\\Covers";
+    fs::create_directories(coversDirWide_, ec);
     storagePathWide_ = dir + L"\\discographies.json";
+}
+
+std::string DiscographyPage::ResolveCoverPath(const std::string& coverPath, const std::string& fallbackAudioPath) const {
+    if (!coverPath.empty()) return coverPath;
+    if (fallbackAudioPath.empty() || coversDirWide_.empty()) return {};
+    const uint64_t h = HashFnv1a64(TextUtil::NormalizePathForCompare(fallbackAudioPath));
+    wchar_t nameBuf[64];
+    std::swprintf(nameBuf, 64, L"\\disco_%016llx.jpg", static_cast<unsigned long long>(h));
+    return TextUtil::WideToUtf8(coversDirWide_ + nameBuf);
 }
 
 void DiscographyPage::Init() {
@@ -474,6 +510,7 @@ void DiscographyPage::Init() {
 void DiscographyPage::Load() {
     EnsureStoragePath();
     discographies_.clear();
+    trackMaxPercent_.clear();
 
     FILE* f = _wfopen(storagePathWide_.c_str(), L"rb");
     if (!f) return;
@@ -491,6 +528,16 @@ void DiscographyPage::Load() {
 
     try {
         const auto root = nlohmann::json::parse(raw);
+        if (root.contains("trackMaxPercent") && root["trackMaxPercent"].is_object()) {
+            for (auto it = root["trackMaxPercent"].begin(); it != root["trackMaxPercent"].end(); ++it) {
+                if (it.value().is_number_integer()) {
+                    const int pct = std::clamp(it.value().get<int>(), 0, 100);
+                    if (pct > 0) {
+                        trackMaxPercent_[TextUtil::NormalizePathForCompare(it.key())] = pct;
+                    }
+                }
+            }
+        }
         if (!root.contains("discographies") || !root["discographies"].is_array()) return;
 
         for (const auto& jArt : root["discographies"]) {
@@ -565,8 +612,16 @@ void DiscographyPage::Load() {
 void DiscographyPage::Save() const {
     if (storagePathWide_.empty()) return;
     nlohmann::json root;
-    root["version"] = 1;
+    root["version"] = 2;
     root["discographies"] = nlohmann::json::array();
+
+    nlohmann::json jPct = nlohmann::json::object();
+    for (const auto& kv : trackMaxPercent_) {
+        if (kv.second > 0) {
+            jPct[kv.first] = std::clamp(kv.second, 0, 100);
+        }
+    }
+    root["trackMaxPercent"] = std::move(jPct);
 
     for (const auto& disc : discographies_) {
         nlohmann::json jArt;
@@ -624,6 +679,127 @@ void DiscographyPage::Save() const {
     std::fclose(f);
 }
 
+void DiscographyPage::RecordTrackProgress(const std::string& filePath, double currentSec, double totalSec, bool forceSave) {
+    if (filePath.empty()) return;
+    if (!initialized_) Init();
+    const std::string norm = TextUtil::NormalizePathForCompare(filePath);
+    if (norm.empty()) return;
+
+    if (totalSec > 0.0) {
+        const int pct = std::clamp(static_cast<int>(std::floor((currentSec / totalSec) * 100.0 + 0.001)), 0, 100);
+        if (pct > 0) {
+            auto& stored = trackMaxPercent_[norm];
+            if (pct > stored) {
+                const bool hitComplete = (pct >= 100 && stored < 100);
+                stored = pct;
+                trackProgressDirty_ = true;
+                if (hitComplete) {
+                    forceSave = true;
+                }
+            }
+        }
+    }
+
+    if (trackProgressDirty_) {
+        const int64_t now = NowUnixSec();
+        if (forceSave || lastProgressSaveSec_ == 0 || (now - lastProgressSaveSec_) >= 8) {
+            Save();
+            trackProgressDirty_ = false;
+            lastProgressSaveSec_ = now;
+        }
+    } else if (forceSave && lastProgressSaveSec_ == 0) {
+        lastProgressSaveSec_ = NowUnixSec();
+    }
+}
+
+int DiscographyPage::GetTrackMaxPercent(const std::string& filePath) const {
+    if (filePath.empty()) return 0;
+    const std::string norm = TextUtil::NormalizePathForCompare(filePath);
+    auto it = trackMaxPercent_.find(norm);
+    return (it != trackMaxPercent_.end()) ? std::clamp(it->second, 0, 100) : 0;
+}
+
+bool DiscographyPage::ReplaceTrackAudioFile(
+    HWND hwnd,
+    ArtistDiscography& disc,
+    DiscographyRelease& rel,
+    size_t trackIdx,
+    const DiscographyCallbacks& callbacks) {
+    if (trackIdx >= rel.tracks.size()) return false;
+    const std::string pickedUtf8 = PickSingleAudioFileWin32(hwnd);
+    if (pickedUtf8.empty()) return false;
+
+    DiscographyTrack& tr = rel.tracks[trackIdx];
+    const std::string oldPath = tr.filePath;
+    const std::string oldNorm = TextUtil::NormalizePathForCompare(oldPath);
+    const std::string newNorm = TextUtil::NormalizePathForCompare(pickedUtf8);
+
+    if (callbacks.onBeforeReplaceFile && !oldPath.empty()) {
+        callbacks.onBeforeReplaceFile(oldPath);
+    }
+
+    // Transfer accumulated listen progress percent from old path to new path
+    int carriedPct = 0;
+    auto oldIt = trackMaxPercent_.find(oldNorm);
+    if (oldIt != trackMaxPercent_.end()) {
+        carriedPct = oldIt->second;
+        if (oldNorm != newNorm) {
+            trackMaxPercent_.erase(oldIt);
+        }
+    }
+    if (carriedPct > 0 && !newNorm.empty()) {
+        trackMaxPercent_[newNorm] = std::max(trackMaxPercent_[newNorm], carriedPct);
+    }
+
+    // Update studio bonus path reference if applicable
+    for (auto& si : disc.studioInputs) {
+        for (auto& bp : si.bonusTrackPaths) {
+            if (TextUtil::NormalizePathForCompare(bp) == oldNorm) {
+                bp = pickedUtf8;
+            }
+        }
+    }
+
+    tr.filePath = pickedUtf8;
+    tr.title.clear();
+    tr.durationSeconds = 0.0;
+    tr.durationText.clear();
+
+    const fs::path newFsPath(TextUtil::Utf8ToWide(pickedUtf8));
+    TagLib::FileRef ref(newFsPath.wstring().c_str());
+    if (!ref.isNull()) {
+        if (ref.tag()) {
+            const std::string tTitle = TagStrToUtf8(ref.tag()->title());
+            const std::string tArtist = TagStrToUtf8(ref.tag()->artist());
+            if (!tTitle.empty()) tr.title = tTitle;
+            if (!tArtist.empty()) tr.artist = tArtist;
+            if (ref.tag()->track() > 0) tr.trackNumber = static_cast<int>(ref.tag()->track());
+        }
+        if (ref.audioProperties() && ref.audioProperties()->lengthInSeconds() > 0) {
+            tr.durationSeconds = static_cast<double>(ref.audioProperties()->lengthInSeconds());
+        }
+    }
+    if (tr.durationSeconds <= 0.0) {
+        AudioProbeInfo probe{};
+        if (AudioEngine::ProbeAudioInfo(pickedUtf8, probe) && probe.durationSeconds > 0.0) {
+            tr.durationSeconds = probe.durationSeconds;
+        }
+    }
+    if (tr.title.empty()) {
+        tr.title = TextUtil::WideToUtf8(newFsPath.stem().wstring());
+    }
+    tr.durationText = TextUtil::FormatDuration(tr.durationSeconds);
+
+    Save();
+    trackProgressDirty_ = false;
+    lastProgressSaveSec_ = NowUnixSec();
+
+    if (callbacks.onFileReplaced) {
+        callbacks.onFileReplaced(oldPath, pickedUtf8);
+    }
+    return true;
+}
+
 void DiscographyPage::SyncListenedCache(Library& library) {
     const uint64_t ver = library.GetStatsVersion();
     if (ver == cachedStatsVersion_) return;
@@ -645,7 +821,12 @@ void DiscographyPage::SyncListenedCache(Library& library) {
 
 bool DiscographyPage::IsTrackListened(const DiscographyTrack& tr) const {
     if (!tr.filePath.empty()) {
-        if (listenedNormPaths_.find(TextUtil::NormalizePathForCompare(tr.filePath)) != listenedNormPaths_.end()) {
+        const std::string norm = TextUtil::NormalizePathForCompare(tr.filePath);
+        if (listenedNormPaths_.find(norm) != listenedNormPaths_.end()) {
+            return true;
+        }
+        auto pit = trackMaxPercent_.find(norm);
+        if (pit != trackMaxPercent_.end() && pit->second >= 100) {
             return true;
         }
     }
@@ -822,11 +1003,35 @@ void DiscographyPage::RebuildArtistReleases(ArtistDiscography& disc, const std::
         return TextUtil::ToLowerUtf8(a.title) < TextUtil::ToLowerUtf8(b.title);
     });
 
+    std::unordered_map<std::string, std::string> libAlbumCoverByKey;
+    for (const auto& t : libraryTracks) {
+        if (!t.coverPath.empty() && !t.albumLower.empty()) {
+            const std::string ak = t.artistLower + "\n" + t.albumLower;
+            if (libAlbumCoverByKey.find(ak) == libAlbumCoverByKey.end()) {
+                libAlbumCoverByKey[ak] = t.coverPath;
+            }
+        }
+    }
+
     disc.avatarPath.clear();
     for (size_t i = 0; i < allReleases.size(); ++i) {
-        allReleases[i].key = disc.id + "|" + CategoryToString(allReleases[i].category) + "|" + TextUtil::ToLowerUtf8(allReleases[i].title) + "|" + std::to_string(i);
-        if (disc.avatarPath.empty() && !allReleases[i].coverPath.empty()) {
-            disc.avatarPath = allReleases[i].coverPath;
+        auto& rel = allReleases[i];
+        rel.key = disc.id + "|" + CategoryToString(rel.category) + "|" + TextUtil::ToLowerUtf8(rel.title) + "|" + std::to_string(i);
+        if (rel.coverPath.empty() && !rel.folderPath.empty()) {
+            rel.coverPath = FindLocalFolderCoverPath(fs::path(TextUtil::Utf8ToWide(rel.folderPath)));
+        }
+        if (rel.coverPath.empty()) {
+            const std::string ak = TextUtil::ToLowerUtf8(rel.artist) + "\n" + TextUtil::ToLowerUtf8(rel.title);
+            auto cit = libAlbumCoverByKey.find(ak);
+            if (cit != libAlbumCoverByKey.end()) {
+                rel.coverPath = cit->second;
+            }
+        }
+        if (rel.coverPath.empty() && !rel.tracks.empty()) {
+            rel.coverPath = ResolveCoverPath(std::string{}, rel.tracks.front().filePath);
+        }
+        if (disc.avatarPath.empty() && !rel.coverPath.empty()) {
+            disc.avatarPath = rel.coverPath;
         }
     }
 
@@ -1096,21 +1301,20 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             DrawDashedRect(ImGui::GetWindowDrawList(), dMin, dMax, IM_COL32(72, 108, 158, 175), 1.0f, 5.0f, 4.0f);
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 18.0f));
+        ImGui::Dummy(ImVec2(0.0f, 16.0f));
         ImGui::PushFont(fBold);
         ImGui::TextColored(ColTextSecond, u8"Дополнительные категории релизов (необязательно)");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
         auto renderOptFolderRow = [&](const char* id, const char* title, const char* hint, std::string& field) {
             ImGui::PushID(id);
-            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColTextPrimary, "%s", title);
             ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-            const float rowStartY = ImGui::GetCursorPosY();
             const float browseW = 92.0f;
             const float rowGap = 10.0f;
             const float rowH = 34.0f;
@@ -1126,7 +1330,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(2);
 
-            ImGui::SetCursorPos(ImVec2(inputW + rowGap, rowStartY));
+            ImGui::SameLine(0.0f, rowGap);
             ImGui::PushStyleColor(ImGuiCol_Button, ColBgCardHover);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.215f, 0.285f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
@@ -1141,9 +1345,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(3);
 
-            // Lock next element cleanly below the entire row height
-            ImGui::SetCursorPosY(rowStartY + rowH + 2.0f);
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            ImGui::Dummy(ImVec2(0.0f, 8.0f));
             ImGui::PopID();
         };
 
@@ -1156,10 +1358,12 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         renderOptFolderRow("cat_unrel", u8"Неизданное (Unreleased)", u8"Опциональная папка с неизданными треками (Unreleased)...", modalUnreleasedFolder_);
 
         if (!modalErrorText_.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColDanger, "%s", modalErrorText_.c_str());
             ImGui::PopFont();
         }
+        ImGui::Dummy(ImVec2(0.0f, 20.0f));
 
         ImGui::EndChild();
 
@@ -1367,7 +1571,8 @@ void DiscographyPage::Render(
             const ImVec2 avMax(avMin.x + avSz, avMin.y + avSz);
             const std::string fallbackAudio = (!disc.releases.empty() && !disc.releases.front().tracks.empty())
                 ? disc.releases.front().tracks.front().filePath : std::string{};
-            DrawCoverRounded(textures, cdl, disc.avatarPath, fallbackAudio, avMin, avMax, avSz * 0.5f);
+            const std::string resolvedAvatar = ResolveCoverPath(disc.avatarPath, fallbackAudio);
+            DrawCoverRounded(textures, cdl, resolvedAvatar, fallbackAudio, avMin, avMax, avSz * 0.5f);
 
             const ImVec2 namePos(avMax.x + 14.0f, cPos.y + 21.0f);
             ImGui::PushFont(fSub);
@@ -1469,11 +1674,12 @@ void DiscographyPage::Render(
                     // Expand chevron centered vertically
                     DrawExpandTriangle(cdl, ImVec2(rMin.x + 16.0f, rMin.y + relRowH * 0.5f), isExp, ToU32(ColTextSecond));
 
-                    // 44x44 rounded cover (rounding 6px) with TagLib embedded fallback
+                    // 44x44 rounded cover (rounding 6px) with guaranteed embedded-cover extraction fallback
                     const std::string relAudioFallback = rel.tracks.empty() ? std::string{} : rel.tracks.front().filePath;
+                    const std::string resolvedRelCover = ResolveCoverPath(rel.coverPath, relAudioFallback);
                     const ImVec2 covMin(rMin.x + 32.0f, rMin.y + 6.0f);
                     const ImVec2 covMax(covMin.x + 44.0f, covMin.y + 44.0f);
-                    DrawCoverRounded(textures, cdl, rel.coverPath, relAudioFallback, covMin, covMax, 6.0f);
+                    DrawCoverRounded(textures, cdl, resolvedRelCover, relAudioFallback, covMin, covMax, 6.0f);
 
                     // Right progress cluster: badge | year | bar | X% (a/b)
                     const BadgeStyle bs = GetCategoryBadge(rel.category);
@@ -1557,6 +1763,16 @@ void DiscographyPage::Render(
                                 if (ImGui::MenuItem(u8"Слушать")) {
                                     if (callbacks.onPlayTrack) callbacks.onPlayTrack(tr.filePath, relCtx);
                                 }
+                                if (ImGui::MenuItem(u8"Заменить аудиофайл...")) {
+                                    pendingReplaceArtistId_ = disc.id;
+                                    pendingReplaceReleaseKey_ = rel.key;
+                                    pendingReplaceTrackIdx_ = ti;
+                                    hasPendingReplace_ = true;
+                                }
+                                if (ImGui::MenuItem(u8"Показать файл в папке")) {
+                                    if (callbacks.onRevealInExplorer) callbacks.onRevealInExplorer(tr.filePath);
+                                }
+                                ImGui::Separator();
                                 if (ImGui::MenuItem(u8"Добавить трек в плейлист")) {
                                     if (callbacks.onEnqueueTrack) callbacks.onEnqueueTrack(tr.filePath);
                                 }
@@ -1566,9 +1782,13 @@ void DiscographyPage::Render(
                                 ImGui::EndPopup();
                             }
 
+                            const int trackPct = isDone ? 100 : GetTrackMaxPercent(tr.filePath);
+
                             // Listened status dot/check
                             if (isDone) {
                                 DrawVectorCheck(cdl, ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.5f, ToU32(ColGreen));
+                            } else if (trackPct > 0) {
+                                cdl->AddCircleFilled(ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.0f, ToU32(ColAccent), 12);
                             } else {
                                 cdl->AddCircle(ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.0f, ToU32(ColTextMuted), 12, 1.2f);
                             }
@@ -1583,6 +1803,36 @@ void DiscographyPage::Render(
                             cdl->AddText(fSmall, 12.5f, ImVec2(tMax.x - 10.0f - dSz.x, tMin.y + 9.0f), ToU32(ColTextSecond), tr.durationText.c_str());
 
                             float rightLimit = tMax.x - 18.0f - dSz.x;
+
+                            // Per-track honest listen progress indicator (1..99% blue mini bar+badge, 100% green badge)
+                            if (trackPct >= 100) {
+                                const char* doneLbl = u8"100% / Прослушано";
+                                const float dw = fSmall->CalcTextSizeA(10.5f, 180.0f, 0.0f, doneLbl).x + 14.0f;
+                                const ImVec2 dbMin(rightLimit - dw - 8.0f, tMin.y + 7.0f);
+                                const ImVec2 dbMax(rightLimit - 8.0f, tMin.y + 25.0f);
+                                cdl->AddRectFilled(dbMin, dbMax, IM_COL32(20, 83, 45, 220), 4.0f);
+                                cdl->AddRect(dbMin, dbMax, IM_COL32(34, 197, 94, 210), 4.0f, 0, 1.0f);
+                                cdl->AddText(fSmall, 10.5f, ImVec2(dbMin.x + 7.0f, dbMin.y + 2.5f), IM_COL32(134, 239, 172, 255), doneLbl);
+                                rightLimit = dbMin.x - 8.0f;
+                            } else if (trackPct > 0) {
+                                char pctLbl[16];
+                                std::snprintf(pctLbl, sizeof(pctLbl), "%d%%", trackPct);
+                                const float pctTxtW = fSmall->CalcTextSizeA(10.5f, 60.0f, 0.0f, pctLbl).x;
+                                const float miniBarW = 46.0f;
+                                const float pillW = miniBarW + pctTxtW + 18.0f;
+                                const ImVec2 pbMin(rightLimit - pillW - 8.0f, tMin.y + 7.0f);
+                                const ImVec2 pbMax(rightLimit - 8.0f, tMin.y + 25.0f);
+                                cdl->AddRectFilled(pbMin, pbMax, IM_COL32(23, 37, 64, 225), 4.0f);
+                                cdl->AddRect(pbMin, pbMax, IM_COL32(59, 130, 246, 175), 4.0f, 0, 1.0f);
+                                const float bx0 = pbMin.x + 6.0f;
+                                const float by0 = pbMin.y + 6.5f;
+                                cdl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + miniBarW, by0 + 5.0f), IM_COL32(30, 41, 59, 255), 2.5f);
+                                const float fillW = miniBarW * std::clamp(static_cast<float>(trackPct) / 100.0f, 0.05f, 1.0f);
+                                cdl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + fillW, by0 + 5.0f), IM_COL32(56, 189, 248, 255), 2.5f);
+                                cdl->AddText(fSmall, 10.5f, ImVec2(bx0 + miniBarW + 6.0f, pbMin.y + 2.5f), IM_COL32(147, 197, 253, 255), pctLbl);
+                                rightLimit = pbMin.x - 8.0f;
+                            }
+
                             if (tr.isBonus) {
                                 const char* bLbl = u8"БОНУС";
                                 const float bw = fSmall->CalcTextSizeA(10.5f, 100.0f, 0.0f, bLbl).x + 12.0f;
@@ -1632,6 +1882,24 @@ void DiscographyPage::Render(
             discographies_.end());
         Save();
         pendingDeleteArtistId_.clear();
+    }
+
+    if (hasPendingReplace_) {
+        hasPendingReplace_ = false;
+        for (auto& d : discographies_) {
+            if (d.id == pendingReplaceArtistId_) {
+                for (auto& r : d.releases) {
+                    if (r.key == pendingReplaceReleaseKey_) {
+                        ReplaceTrackAudioFile(hwnd, d, r, pendingReplaceTrackIdx_, callbacks);
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        pendingReplaceArtistId_.clear();
+        pendingReplaceReleaseKey_.clear();
+        pendingReplaceTrackIdx_ = 0;
     }
 
     RenderAddModal(hwnd, libraryTracks, fonts);

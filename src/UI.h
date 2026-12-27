@@ -259,6 +259,10 @@ private:
     std::string lastRenderedCustomTabId_;
     float pageFadeAlpha_ = 1.0f;
     float modalBackdropAlpha_ = 0.0f;
+    float queueDragActiveAnim_ = 0.0f;
+    float queueDropHoverAnim_ = 0.0f;
+    float queueDropFlashAnim_ = 0.0f;
+    float queueDropPulsePhase_ = 0.0f;
     bool openClearPlaylistModalRequested_ = false;
 
     enum class ListenLaterConfirmAction {

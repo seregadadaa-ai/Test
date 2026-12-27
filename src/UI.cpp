@@ -3362,28 +3362,59 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
     const float listTop = 62.0f;
     const float footerH = 54.0f;
     const float boxH = std::max(80.0f, height - listTop - footerH);
+    const float boxW = width - 20.0f;
+
+    const ImGuiPayload* activeDd = ImGui::GetDragDropPayload();
+    const bool draggingTrack = activeDd && activeDd->IsDataType("TRACK_PATH");
+    const bool draggingAlbum = activeDd && activeDd->IsDataType("ALBUM_KEY");
+    const bool draggingArtist = activeDd && activeDd->IsDataType("ARTIST_KEY");
+    const bool draggingReorder = activeDd && activeDd->IsDataType("QUEUE_ROW_IDX");
+    const bool draggingAddable = draggingTrack || draggingAlbum || draggingArtist;
+
+    const ImVec2 dropMin(wp.x + 10.0f, wp.y + listTop);
+    const ImVec2 dropMax(dropMin.x + boxW, dropMin.y + boxH);
+    const ImVec2 mpNow = ImGui::GetIO().MousePos;
+    const bool cursorInDropZone = draggingAddable &&
+        mpNow.x >= dropMin.x && mpNow.x <= dropMax.x &&
+        mpNow.y >= dropMin.y && mpNow.y <= dropMax.y;
+
+    const float ddDt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.08f);
+    queueDragActiveAnim_ += ((draggingAddable ? 1.0f : 0.0f) - queueDragActiveAnim_) * std::min(1.0f, ddDt * 11.0f);
+    queueDropHoverAnim_ += ((cursorInDropZone ? 1.0f : 0.0f) - queueDropHoverAnim_) * std::min(1.0f, ddDt * 13.0f);
+    queueDropFlashAnim_ = std::max(0.0f, queueDropFlashAnim_ - ddDt * 2.3f);
+    if (queueDragActiveAnim_ > 0.01f) {
+        queueDropPulsePhase_ += ddDt * 4.5f;
+    }
 
     ImGui::SetCursorPos(ImVec2(10.0f, listTop));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
-    ImGui::BeginChild("##QueueDropZone", ImVec2(width - 20.0f, boxH), ImGuiChildFlags_Border);
-    ImGui::PopStyleColor();
+    ImGui::PushStyleColor(ImGuiCol_Border,
+        (queueDropHoverAnim_ > 0.05f || queueDropFlashAnim_ > 0.05f)
+            ? ImVec4(0.231f, 0.510f, 0.965f, std::min(1.0f, 0.45f + queueDropHoverAnim_ * 0.55f + queueDropFlashAnim_ * 0.55f))
+            : ColBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+    ImGui::BeginChild("##QueueDropZone", ImVec2(boxW, boxH), ImGuiChildFlags_Border);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+
+    ImDrawList* qChildDl = ImGui::GetWindowDrawList();
 
     int removeIdx = -1;
     int playIdx = -1;
     int moveSrcIdx = -1;
     int moveDstIdx = -1;
     bool moveAfter = false;
+    bool droppedAddableThisFrame = false;
 
-    if (queueItems_.empty()) {
+    if (queueItems_.empty() && queueDragActiveAnim_ < 0.08f) {
         const char* emptyLabel = u8"Плейлист пуст";
         const ImVec2 esz = fontSmall_->CalcTextSizeA(14.0f, 240.0f, 0.0f, emptyLabel);
         const ImVec2 qwp = ImGui::GetWindowPos();
-        const float boxW = width - 20.0f;
-        ImGui::GetWindowDrawList()->AddText(
+        qChildDl->AddText(
             fontSmall_, 14.0f,
             ImVec2(std::floor(qwp.x + (boxW - esz.x) * 0.5f), std::floor(qwp.y + (boxH - esz.y) * 0.5f)),
             ToCol32(ColTextMuted), emptyLabel);
-    } else {
+    } else if (!queueItems_.empty()) {
         for (int i = 0; i < static_cast<int>(queueItems_.size()); ++i) {
             auto& qItem = queueItems_[static_cast<size_t>(i)];
             const TrackItem* tr = FindTrackByPath(qItem.filePath);
@@ -3414,10 +3445,26 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
             }
             if (ImGui::BeginDragDropTarget()) {
                 const bool after = (ImGui::GetIO().MousePos.y > (rMin.y + rMax.y) * 0.5f);
+                if (draggingReorder) {
+                    const float lineY = after ? (rMax.y + 1.0f) : (rMin.y - 1.0f);
+                    qChildDl->AddLine(ImVec2(rMin.x + 4.0f, lineY), ImVec2(rMax.x - 4.0f, lineY), IM_COL32(59, 130, 246, 245), 2.2f);
+                    qChildDl->AddCircleFilled(ImVec2(rMin.x + 4.0f, lineY), 3.0f, IM_COL32(96, 165, 250, 255));
+                }
                 if (const ImGuiPayload* pq = ImGui::AcceptDragDropPayload("QUEUE_ROW_IDX")) {
                     moveSrcIdx = *static_cast<const int*>(pq->Data);
                     moveDstIdx = i;
                     moveAfter = after;
+                } else if (const ImGuiPayload* pt = ImGui::AcceptDragDropPayload("TRACK_PATH")) {
+                    EnqueueTrack(static_cast<const char*>(pt->Data));
+                    droppedAddableThisFrame = true;
+                } else if (const ImGuiPayload* pa = ImGui::AcceptDragDropPayload("ALBUM_KEY")) {
+                    const auto* ap = static_cast<const AlbumDragPayload*>(pa->Data);
+                    EnqueueAlbum(ap->titleLower, ap->artistLower);
+                    droppedAddableThisFrame = true;
+                } else if (const ImGuiPayload* par = ImGui::AcceptDragDropPayload("ARTIST_KEY")) {
+                    const auto* ar = static_cast<const ArtistDragPayload*>(par->Data);
+                    EnqueueArtist(ar->artistLower);
+                    droppedAddableThisFrame = true;
                 }
                 ImGui::EndDragDropTarget();
             }
@@ -3500,14 +3547,81 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("TRACK_PATH")) {
             EnqueueTrack(static_cast<const char*>(p->Data));
+            droppedAddableThisFrame = true;
         } else if (const ImGuiPayload* p2 = ImGui::AcceptDragDropPayload("ALBUM_KEY")) {
             const auto* ap = static_cast<const AlbumDragPayload*>(p2->Data);
             EnqueueAlbum(ap->titleLower, ap->artistLower);
+            droppedAddableThisFrame = true;
         } else if (const ImGuiPayload* p3 = ImGui::AcceptDragDropPayload("ARTIST_KEY")) {
             const auto* ar = static_cast<const ArtistDragPayload*>(p3->Data);
             EnqueueArtist(ar->artistLower);
+            droppedAddableThisFrame = true;
         }
         ImGui::EndDragDropTarget();
+    }
+
+    if (droppedAddableThisFrame) {
+        queueDropFlashAnim_ = 1.0f;
+    }
+
+    // Animated glowing drop-zone overlay & pulsing dashed border drawn on sidebar draw list
+    if (queueDragActiveAnim_ > 0.01f || queueDropFlashAnim_ > 0.01f) {
+        const float pulse = 0.65f + 0.35f * std::sin(queueDropPulsePhase_);
+        const float washAlpha = queueDragActiveAnim_ * (0.06f + 0.14f * queueDropHoverAnim_) + queueDropFlashAnim_ * 0.22f;
+        if (washAlpha > 0.005f) {
+            dl->AddRectFilled(dropMin, dropMax, IM_COL32(59, 130, 246, static_cast<int>(std::clamp(washAlpha, 0.0f, 0.36f) * 255.0f)), 8.0f);
+        }
+
+        const float borderAlpha = std::clamp(queueDragActiveAnim_ * (0.45f * pulse + 0.55f * queueDropHoverAnim_) + queueDropFlashAnim_ * 0.9f, 0.0f, 1.0f);
+        const ImU32 brdCol = IM_COL32(96, 165, 250, static_cast<int>(borderAlpha * 255.0f));
+        if (queueDragActiveAnim_ > 0.05f) {
+            // Dashed animated border around drop zone
+            const float dash = 7.0f;
+            const float gap = 5.0f;
+            const float step = dash + gap;
+            const float thick = 1.5f + queueDropHoverAnim_ * 0.8f;
+            for (float x = dropMin.x + 8.0f; x < dropMax.x - 8.0f; x += step) {
+                const float x2 = std::min(x + dash, dropMax.x - 8.0f);
+                dl->AddLine(ImVec2(x, dropMin.y + 1.0f), ImVec2(x2, dropMin.y + 1.0f), brdCol, thick);
+                dl->AddLine(ImVec2(x, dropMax.y - 1.0f), ImVec2(x2, dropMax.y - 1.0f), brdCol, thick);
+            }
+            for (float y = dropMin.y + 8.0f; y < dropMax.y - 8.0f; y += step) {
+                const float y2 = std::min(y + dash, dropMax.y - 8.0f);
+                dl->AddLine(ImVec2(dropMin.x + 1.0f, y), ImVec2(dropMin.x + 1.0f, y2), brdCol, thick);
+                dl->AddLine(ImVec2(dropMax.x - 1.0f, y), ImVec2(dropMax.x - 1.0f, y2), brdCol, thick);
+            }
+        }
+        if (queueDropFlashAnim_ > 0.02f) {
+            dl->AddRect(dropMin, dropMax, IM_COL32(96, 165, 250, static_cast<int>(queueDropFlashAnim_ * 255.0f)), 8.0f, 0, 2.2f);
+        }
+
+        // Centered floating drop pill badge when hovering directly (or when playlist is empty during drag)
+        const float badgeVis = queueItems_.empty() ? queueDragActiveAnim_ : queueDropHoverAnim_;
+        if (badgeVis > 0.06f) {
+            const char* dropTxt = draggingAlbum
+                ? u8"Отпустите, чтобы добавить альбом"
+                : (draggingArtist ? u8"Отпустите, чтобы добавить исполнителя" : u8"Отпустите, чтобы добавить трек");
+            const ImVec2 tSz = fontSmall_->CalcTextSizeA(12.5f, boxW - 28.0f, 0.0f, dropTxt);
+            const float pillW = std::min(boxW - 18.0f, tSz.x + 30.0f);
+            const float pillH = 68.0f;
+            const ImVec2 cPos((dropMin.x + dropMax.x) * 0.5f, (dropMin.y + dropMax.y) * 0.5f - (1.0f - badgeVis) * 8.0f);
+            const ImVec2 bMin(cPos.x - pillW * 0.5f, cPos.y - pillH * 0.5f);
+            const ImVec2 bMax(cPos.x + pillW * 0.5f, cPos.y + pillH * 0.5f);
+            const int aBg = static_cast<int>(badgeVis * 232.0f);
+            const int aBrd = static_cast<int>(badgeVis * 235.0f);
+            const int aTxt = static_cast<int>(badgeVis * 255.0f);
+            dl->AddRectFilled(bMin, bMax, IM_COL32(16, 26, 40, aBg), 10.0f);
+            dl->AddRect(bMin, bMax, IM_COL32(59, 130, 246, aBrd), 10.0f, 0, 1.5f);
+
+            const ImVec2 plusCenter(cPos.x, bMin.y + 23.0f);
+            dl->AddCircleFilled(plusCenter, 12.0f, IM_COL32(59, 130, 246, static_cast<int>(badgeVis * 220.0f)), 24);
+            dl->AddLine(ImVec2(plusCenter.x - 5.5f, plusCenter.y), ImVec2(plusCenter.x + 5.5f, plusCenter.y), IM_COL32(255, 255, 255, aTxt), 2.0f);
+            dl->AddLine(ImVec2(plusCenter.x, plusCenter.y - 5.5f), ImVec2(plusCenter.x, plusCenter.y + 5.5f), IM_COL32(255, 255, 255, aTxt), 2.0f);
+
+            const ImVec4 tClip(bMin.x + 8.0f, bMax.y - 26.0f, bMax.x - 8.0f, bMax.y - 6.0f);
+            dl->AddText(fontSmall_, 12.5f, ImVec2(cPos.x - std::min(tSz.x, pillW - 16.0f) * 0.5f, bMax.y - 24.0f),
+                IM_COL32(235, 243, 255, aTxt), dropTxt, nullptr, 0.0f, &tClip);
+        }
     }
 
     if (playIdx >= 0 && static_cast<size_t>(playIdx) < queueItems_.size()) {
@@ -3846,6 +3960,13 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
             audio_.SeekSeconds(static_cast<double>(sliderVal));
             if (!currentPlayingPath_.empty()) {
                 discographyPage_.RecordTrackProgress(currentPlayingPath_, static_cast<double>(sliderVal), totalSec, true);
+                // When automatic stats threshold counting is disabled, manual seek records the play once.
+                if (!appSettings_.enableStatsCounting && !currentTrackPlayRecorded_) {
+                    if (const TrackItem* curTr = FindTrackByPath(currentPlayingPath_)) {
+                        currentTrackPlayRecorded_ = true;
+                        library_.RecordListenEvent(*curTr, NowUnixSeconds(), std::max(1.0, static_cast<double>(sliderVal)));
+                    }
+                }
             }
         }
         isSeeking_ = false;
@@ -4589,7 +4710,7 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-    ImGui::BeginChild("##SettingsCardStats", ImVec2(cardW, 256.0f), ImGuiChildFlags_Border);
+    ImGui::BeginChild("##SettingsCardStats", ImVec2(cardW, 282.0f), ImGuiChildFlags_Border);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
@@ -4600,14 +4721,16 @@ void MusicPlayerUI::RenderSettingsTab() {
 
     ImGui::SetCursorPos(ImVec2(18.0f, 48.0f));
     ImGui::PushFont(fontSmall_);
-    if (ImGui::Checkbox(u8"Засчитывать прослушивание в статистику", &appSettings_.enableStatsCounting)) {
+    if (ImGui::Checkbox(u8"Засчитывать прослушивания в статистику", &appSettings_.enableStatsCounting)) {
         settingsChanged = true;
     }
+    ImGui::SetCursorPos(ImVec2(18.0f, 74.0f));
+    ImGui::TextColored(ColTextMuted, u8"Если выключено: учёт по таймеру отключён, но трек засчитывается при ручной перемотке.");
 
     ImGui::BeginDisabled(!appSettings_.enableStatsCounting);
-    ImGui::SetCursorPos(ImVec2(18.0f, 82.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 102.0f));
     ImGui::TextColored(ColTextSecond, u8"Режим засчитывания прослушивания:");
-    ImGui::SetCursorPos(ImVec2(18.0f, 104.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 126.0f));
     if (ImGui::RadioButton(u8"По проценту прослушивания", &appSettings_.listenCountMode, 0)) {
         appSettings_.listenCountMode = 0;
         settingsChanged = true;
@@ -4619,9 +4742,9 @@ void MusicPlayerUI::RenderSettingsTab() {
     }
 
     ImGui::BeginDisabled(appSettings_.listenCountMode != 0);
-    ImGui::SetCursorPos(ImVec2(18.0f, 136.0f));
-    ImGui::TextColored(ColTextSecond, u8"Минимальный процент прослушивания");
     ImGui::SetCursorPos(ImVec2(18.0f, 158.0f));
+    ImGui::TextColored(ColTextSecond, u8"Минимальный процент прослушивания");
+    ImGui::SetCursorPos(ImVec2(18.0f, 180.0f));
     ImGui::SetNextItemWidth(std::max(180.0f, cardW - 140.0f));
     if (ImGui::SliderInt("##MinListenPercent", &appSettings_.minListenPercent, 10, 100, "%d%%")) {
         appSettings_.minListenPercent = std::clamp(appSettings_.minListenPercent, 10, 100);
@@ -4630,9 +4753,9 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(appSettings_.listenCountMode != 1);
-    ImGui::SetCursorPos(ImVec2(18.0f, 190.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 214.0f));
     ImGui::TextColored(ColTextSecond, u8"Минимальное время прослушивания (сек)");
-    ImGui::SetCursorPos(ImVec2(18.0f, 212.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 236.0f));
     ImGui::SetNextItemWidth(std::max(180.0f, cardW - 140.0f));
     if (ImGui::SliderInt("##MinListenSeconds", &appSettings_.minListenSeconds, 5, 180, u8"%d сек")) {
         appSettings_.minListenSeconds = std::clamp(appSettings_.minListenSeconds, 5, 180);

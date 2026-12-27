@@ -604,9 +604,9 @@ void TextureCache::WorkerLoop() {
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
                 if (req.variant == Variant::Blurred) {
-                    constexpr int kBlurDim = 48;
+                    constexpr int kBlurDim = 96;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.15f);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.08f);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;

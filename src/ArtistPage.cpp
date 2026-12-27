@@ -482,6 +482,41 @@ void ArtistPage::Render(
 
     ImDrawList* bdl = ImGui::GetWindowDrawList();
     const ImVec2 bPos = ImGui::GetWindowPos();
+    const ImVec2 bMax(bPos.x + innerW, bPos.y + bannerH);
+
+    // Subtle atmospheric blurred artist header banner strictly clipped inside ##ArtistHeaderBanner
+    {
+        const std::string& resolvedBannerCover = !artistPhotoOverridePath.empty()
+            ? artistPhotoOverridePath
+            : (!avatarCoverPath_.empty()
+                ? avatarCoverPath_
+                : ((!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb)
+                    ? albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath
+                    : std::string{}));
+        ID3D11ShaderResourceView* bannerSrv = resolvedBannerCover.empty()
+            ? nullptr
+            : textures.GetBlurredTexture(resolvedBannerCover);
+        const ImVec2 bClipMin(bPos.x + 1.0f, bPos.y + 1.0f);
+        const ImVec2 bClipMax(bMax.x - 1.0f, bMax.y - 1.0f);
+        bdl->PushClipRect(bClipMin, bClipMax, true);
+        if (bannerSrv) {
+            ImVec2 uv0(0.0f, 0.0f);
+            ImVec2 uv1(1.0f, 1.0f);
+            ComputeArtistAspectFillUv(bannerSrv, innerW, bannerH, uv0, uv1);
+            if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
+                bdl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
+                bdl->AddImageRounded(ToImTex(bannerSrv), bPos, bMax, uv0, uv1, IM_COL32(255, 255, 255, 195), 10.0f);
+                bdl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+            } else {
+                bdl->AddImageRounded(ToImTex(bannerSrv), bPos, bMax, uv0, uv1, IM_COL32(255, 255, 255, 195), 10.0f);
+            }
+            bdl->AddRectFilledMultiColor(
+                bPos, bMax,
+                IM_COL32(12, 16, 24, 150), IM_COL32(12, 16, 24, 128),
+                IM_COL32(14, 19, 27, 212), IM_COL32(14, 19, 27, 198));
+        }
+        bdl->PopClipRect();
+    }
 
     const float avatarSize = 64.0f;
     const float avatarX = bPos.x + 20.0f;
@@ -582,11 +617,13 @@ void ArtistPage::Render(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    // Draw smooth crossfading blurred cover of the selected album across the ENTIRE ##ArtistLeftCol column
+    // Draw smooth crossfading blurred cover STRICTLY clipped inside ##ArtistLeftCol
     {
         ImDrawList* leftBgDl = ImGui::GetWindowDrawList();
         const ImVec2 leftMin = ImGui::GetWindowPos();
         const ImVec2 leftMax(leftMin.x + leftW, leftMin.y + bodyH);
+        const ImVec2 clipMin(leftMin.x + 1.0f, leftMin.y + 1.0f);
+        const ImVec2 clipMax(leftMax.x - 1.0f, leftMax.y - 1.0f);
 
         std::string targetCoverPath;
         if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb) {
@@ -602,7 +639,6 @@ void ArtistPage::Render(
             }
         }
 
-        // Kick off async blur decode for target cover without flashing black if it's not ready yet
         ID3D11ShaderResourceView* targetSrv = targetCoverPath.empty() ? nullptr : textures.GetBlurredTexture(targetCoverPath);
         if (targetSrv && targetCoverPath != blurActiveCoverPath_) {
             blurPrevCoverPath_ = blurActiveCoverPath_;
@@ -629,36 +665,69 @@ void ArtistPage::Render(
             ? textures.GetBlurredTexture(blurActiveCoverPath_)
             : targetSrv;
 
+        // When there are only a few albums, cap the atmospheric backdrop height so it dissolves
+        // gracefully into dark graphite instead of stretching one cover into a giant empty blob.
+        const bool isSparse = (nAlb <= 4);
+        const float bgSpanH = isSparse
+            ? std::min(bodyH, std::max(270.0f, 38.0f + static_cast<float>(nAlb) * 66.0f + 140.0f))
+            : bodyH;
+        const ImVec2 imgMax(leftMax.x, leftMin.y + bgSpanH);
+
         auto drawBlurredFill = [&](ID3D11ShaderResourceView* srv, int alpha) {
-            if (!srv || alpha <= 0 || leftW <= 1.0f || bodyH <= 1.0f) return;
+            if (!srv || alpha <= 0 || leftW <= 1.0f || bgSpanH <= 1.0f) return;
             ImVec2 uv0(0.0f, 0.0f);
             ImVec2 uv1(1.0f, 1.0f);
-            ComputeArtistAspectFillUv(srv, leftW, bodyH, uv0, uv1);
+            ComputeArtistAspectFillUv(srv, leftW, bgSpanH, uv0, uv1);
+            // Clamp extreme horizontal zoom on very tall columns so cover textures stay balanced
+            const float uSpan = uv1.x - uv0.x;
+            if (uSpan < 0.62f) {
+                const float cxUv = 0.5f * (uv0.x + uv1.x);
+                uv0.x = std::max(0.0f, cxUv - 0.31f);
+                uv1.x = std::min(1.0f, cxUv + 0.31f);
+            }
             const ImU32 tint = IM_COL32(255, 255, 255, std::clamp(alpha, 0, 255));
+            const ImDrawFlags roundFlags = isSparse ? ImDrawFlags_RoundCornersTop : ImDrawFlags_RoundCornersAll;
             if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                 leftBgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, leftMax, uv0, uv1, tint, 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, imgMax, uv0, uv1, tint, 10.0f, roundFlags);
                 leftBgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
             } else {
-                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, leftMax, uv0, uv1, tint, 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, imgMax, uv0, uv1, tint, 10.0f, roundFlags);
             }
         };
 
+        leftBgDl->PushClipRect(clipMin, clipMax, true);
         if (prevSrv) {
-            drawBlurredFill(prevSrv, 235);
+            drawBlurredFill(prevSrv, 210);
         }
         if (activeSrv) {
             const float inv = 1.0f - blurFadeAlpha_;
-            const float eased = 1.0f - inv * inv; // smooth ease-out dissolve
-            drawBlurredFill(activeSrv, static_cast<int>(std::lround(eased * 235.0f)));
+            const float eased = 1.0f - inv * inv;
+            drawBlurredFill(activeSrv, static_cast<int>(std::lround(eased * 210.0f)));
         }
         if (prevSrv || activeSrv) {
-            // Subtle dark glass vertical gradient scrim so vibrant colors shine through while album text stays crisp
-            leftBgDl->AddRectFilledMultiColor(
-                leftMin, leftMax,
-                IM_COL32(10, 14, 20, 118), IM_COL32(10, 14, 20, 118),
-                IM_COL32(10, 14, 20, 152), IM_COL32(10, 14, 20, 152));
+            if (isSparse) {
+                // Smooth dissolve into #141B24 below the sparse album list
+                const float fadeStartY = leftMin.y + std::max(90.0f, bgSpanH * 0.42f);
+                leftBgDl->AddRectFilledMultiColor(
+                    leftMin, ImVec2(leftMax.x, fadeStartY),
+                    IM_COL32(12, 16, 23, 128), IM_COL32(12, 16, 23, 128),
+                    IM_COL32(14, 19, 26, 178), IM_COL32(14, 19, 26, 178));
+                leftBgDl->AddRectFilledMultiColor(
+                    ImVec2(leftMin.x, fadeStartY), imgMax,
+                    IM_COL32(14, 19, 26, 178), IM_COL32(14, 19, 26, 178),
+                    IM_COL32(20, 27, 36, 255), IM_COL32(20, 27, 36, 255));
+                if (imgMax.y < leftMax.y) {
+                    leftBgDl->AddRectFilled(ImVec2(leftMin.x, imgMax.y), leftMax, IM_COL32(20, 27, 36, 255));
+                }
+            } else {
+                leftBgDl->AddRectFilledMultiColor(
+                    leftMin, leftMax,
+                    IM_COL32(10, 14, 20, 128), IM_COL32(10, 14, 20, 128),
+                    IM_COL32(10, 14, 20, 182), IM_COL32(10, 14, 20, 182));
+            }
         }
+        leftBgDl->PopClipRect();
     }
 
     ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
@@ -696,6 +765,30 @@ void ArtistPage::Render(
             std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", grp.titleLower.c_str());
             std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", artistLower_.c_str());
             ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
+
+            // Sleek floating glass drag preview card
+            ImDrawList* fdl = ImGui::GetForegroundDrawList();
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            const float pw = 248.0f;
+            const float ph = 58.0f;
+            const ImVec2 pMin(std::floor(mp.x + 14.0f), std::floor(mp.y + 12.0f));
+            const ImVec2 pMax(pMin.x + pw, pMin.y + ph);
+            fdl->AddRectFilled(ImVec2(pMin.x + 2.0f, pMin.y + 5.0f), ImVec2(pMax.x + 2.0f, pMax.y + 5.0f), IM_COL32(0, 0, 0, 120), 10.0f);
+            fdl->AddRectFilled(pMin, pMax, IM_COL32(18, 25, 36, 240), 10.0f);
+            fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 220), 10.0f, 0, 1.6f);
+
+            const float covSz = 42.0f;
+            const ImVec2 cPMin(pMin.x + 8.0f, pMin.y + 8.0f);
+            const ImVec2 cPMax(cPMin.x + covSz, cPMin.y + covSz);
+            if (ID3D11ShaderResourceView* pSrv = textures.GetOrRequest(grp.coverPath)) {
+                fdl->AddImageRounded(ToImTex(pSrv), cPMin, cPMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 6.0f);
+            } else {
+                fdl->AddRectFilled(cPMin, cPMax, IM_COL32(28, 38, 52, 255), 6.0f);
+                DrawVectorNote(fdl, ImVec2(cPMin.x + covSz * 0.5f, cPMin.y + covSz * 0.5f), covSz * 0.45f, IM_COL32(107, 126, 151, 255));
+            }
+            AddClippedText(fdl, fBold, 13.5f, ImVec2(pMin.x + 58.0f, pMin.y + 11.0f), pw - 68.0f, ToU32(ColTextPrimary), grp.title.c_str());
+            const std::string subTxt = artistName_ + u8" • " + grp.countLabel;
+            AddClippedText(fdl, fSmall, 11.8f, ImVec2(pMin.x + 58.0f, pMin.y + 31.0f), pw - 68.0f, IM_COL32(148, 178, 218, 255), subTxt.c_str());
             ImGui::EndDragDropSource();
         }
 
@@ -927,6 +1020,18 @@ void ArtistPage::Render(
 
             if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                 ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
+                ImDrawList* fdl = ImGui::GetForegroundDrawList();
+                const ImVec2 mp = ImGui::GetIO().MousePos;
+                const float pw = 228.0f;
+                const float ph = 46.0f;
+                const ImVec2 pMin(std::floor(mp.x + 14.0f), std::floor(mp.y + 12.0f));
+                const ImVec2 pMax(pMin.x + pw, pMin.y + ph);
+                fdl->AddRectFilled(ImVec2(pMin.x + 2.0f, pMin.y + 4.0f), ImVec2(pMax.x + 2.0f, pMax.y + 4.0f), IM_COL32(0, 0, 0, 110), 8.0f);
+                fdl->AddRectFilled(pMin, pMax, IM_COL32(18, 25, 36, 238), 8.0f);
+                fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 210), 8.0f, 0, 1.4f);
+                DrawVectorNote(fdl, ImVec2(pMin.x + 20.0f, pMin.y + ph * 0.5f), 18.0f, ToU32(ColAccentHover));
+                AddClippedText(fdl, fBold, 13.0f, ImVec2(pMin.x + 36.0f, pMin.y + 8.0f), pw - 46.0f, ToU32(ColTextPrimary), tr.title.c_str());
+                AddClippedText(fdl, fSmall, 11.2f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
                 ImGui::EndDragDropSource();
             }
 
@@ -1136,6 +1241,18 @@ void ArtistPage::Render(
         }
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
             ImGui::SetDragDropPayload("TRACK_PATH", tr.filePath.c_str(), tr.filePath.size() + 1);
+            ImDrawList* fdl = ImGui::GetForegroundDrawList();
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            const float pw = 228.0f;
+            const float ph = 46.0f;
+            const ImVec2 pMin(std::floor(mp.x + 14.0f), std::floor(mp.y + 12.0f));
+            const ImVec2 pMax(pMin.x + pw, pMin.y + ph);
+            fdl->AddRectFilled(ImVec2(pMin.x + 2.0f, pMin.y + 4.0f), ImVec2(pMax.x + 2.0f, pMax.y + 4.0f), IM_COL32(0, 0, 0, 110), 8.0f);
+            fdl->AddRectFilled(pMin, pMax, IM_COL32(18, 25, 36, 238), 8.0f);
+            fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 210), 8.0f, 0, 1.4f);
+            DrawVectorNote(fdl, ImVec2(pMin.x + 20.0f, pMin.y + ph * 0.5f), 18.0f, ToU32(ColAccentHover));
+            AddClippedText(fdl, fBold, 13.0f, ImVec2(pMin.x + 36.0f, pMin.y + 8.0f), pw - 46.0f, ToU32(ColTextPrimary), tr.title.c_str());
+            AddClippedText(fdl, fSmall, 11.2f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
             ImGui::EndDragDropSource();
         }
         if (ImGui::BeginPopupContextItem("##ArtistTopTrackCtx")) {

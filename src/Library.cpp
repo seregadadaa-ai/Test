@@ -2241,7 +2241,6 @@ void Library::SaveStats() {
 }
 
 void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds) {
-    if (!GetSettings().enableStatsCounting) return;
     ListenEvent ev;
     ev.trackPath = track.filePath;
     ev.title = track.title;

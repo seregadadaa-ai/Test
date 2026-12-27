@@ -2,9 +2,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 
 struct ma_device;
 struct ma_engine;
@@ -59,10 +61,13 @@ public:
     void RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_t channels);
 
 private:
-    static constexpr int kDeclickSampleCount = 1024;
+    static constexpr int kDeclickSampleCount = 529;    // ~12 ms raised-cosine fade-in at 44.1 kHz
+    static constexpr int kSeekFadeOutSamples = 441;    // ~10 ms raised-cosine fade-out before seek jump
 
     void DestroySlotLocked(int slot);
     void ReapExpiredFadeSlotsLocked();
+    void SeekWorkerLoop();
+    void CancelPendingSeek();
 
     mutable std::mutex mutex_;
     std::mutex audioCbMutex_;
@@ -77,7 +82,17 @@ private:
     int activeSlot_ = 0;
 
     std::atomic<int> declickFadeInSamples_{ 0 };
+    std::atomic<int> seekFadeOutRemaining_{ 0 };
+    std::atomic<bool> seekFadeOutComplete_{ false };
     std::atomic<bool> mutedForSeek_{ false };
+    std::atomic<bool> hasPendingSeek_{ false };
+    std::atomic<uint64_t> seekGeneration_{ 0 };
+    std::atomic<double> pendingSeekSeconds_{ 0.0 };
+    std::atomic<bool> seekWorkerStop_{ false };
+    std::mutex seekMutex_;
+    std::condition_variable seekCv_;
+    std::thread seekWorker_;
+
     std::atomic<float> targetVolume_{ 0.75f };
     float currentGain_ = 0.75f;
     float prevOut_[2] = { 0.0f, 0.0f };

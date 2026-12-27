@@ -889,6 +889,8 @@ void Library::LoadIndex() {
         loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
         loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
         loadedSettings.statsCardSize = std::clamp(js.value("statsCardSize", 1), 0, 2);
+        loadedSettings.tracksRowScale = std::clamp(js.value("tracksRowScale", 2), 0, 3);
+        loadedSettings.ratingsScale = std::clamp(js.value("ratingsScale", 2), 0, 3);
     }
 
     {
@@ -1010,7 +1012,9 @@ void Library::SaveIndex() {
         { "listenCountMode", std::clamp(settingsCopy.listenCountMode, 0, 1) },
         { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
         { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) },
-        { "statsCardSize", std::clamp(settingsCopy.statsCardSize, 0, 2) }
+        { "statsCardSize", std::clamp(settingsCopy.statsCardSize, 0, 2) },
+        { "tracksRowScale", std::clamp(settingsCopy.tracksRowScale, 0, 3) },
+        { "ratingsScale", std::clamp(settingsCopy.ratingsScale, 0, 3) }
     };
 
     nlohmann::json root = {
@@ -2100,13 +2104,15 @@ AppSettings Library::GetSettings() const {
     return settings_;
 }
 
-void Library::SetSettings(const AppSettings& settings) {
+void Library::SetSettings(const AppSettings& settings, bool forceSave) {
     AppSettings sanitized = settings;
     sanitized.listenCountMode = std::clamp(sanitized.listenCountMode, 0, 1);
     sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
     sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
     sanitized.statsCardSize = std::clamp(sanitized.statsCardSize, 0, 2);
-    bool changed = false;
+    sanitized.tracksRowScale = std::clamp(sanitized.tracksRowScale, 0, 3);
+    sanitized.ratingsScale = std::clamp(sanitized.ratingsScale, 0, 3);
+    bool changed = forceSave;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         if (settings_.autoRemoveListenLaterOnComplete != sanitized.autoRemoveListenLaterOnComplete ||
@@ -2114,10 +2120,12 @@ void Library::SetSettings(const AppSettings& settings) {
             settings_.listenCountMode != sanitized.listenCountMode ||
             settings_.minListenPercent != sanitized.minListenPercent ||
             settings_.minListenSeconds != sanitized.minListenSeconds ||
-            settings_.statsCardSize != sanitized.statsCardSize) {
-            settings_ = sanitized;
+            settings_.statsCardSize != sanitized.statsCardSize ||
+            settings_.tracksRowScale != sanitized.tracksRowScale ||
+            settings_.ratingsScale != sanitized.ratingsScale) {
             changed = true;
         }
+        settings_ = sanitized;
     }
     if (changed) {
         version_.fetch_add(1);

@@ -163,42 +163,81 @@ void ResizeExactRgbaBilinear(
     }
 }
 
-void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, int h, float satBoost = 1.15f) {
-    if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
-    std::vector<unsigned char> tmp(rgba.size());
-
-    for (int pass = 0; pass < 3; ++pass) {
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const int xm = std::max(0, x - 1);
-                const int xp = std::min(w - 1, x + 1);
-                const size_t il = (static_cast<size_t>(y) * w + xm) * 4;
-                const size_t ic = (static_cast<size_t>(y) * w + x) * 4;
-                const size_t ir = (static_cast<size_t>(y) * w + xp) * 4;
-                for (int c = 0; c < 3; ++c) {
-                    tmp[ic + c] = static_cast<unsigned char>(
-                        (static_cast<int>(rgba[il + c]) + static_cast<int>(rgba[ic + c]) + static_cast<int>(rgba[ir + c]) + 1) / 3);
-                }
-                tmp[ic + 3] = 255;
-            }
+void SeparableBoxBlur1DHorizontal(
+    const unsigned char* src, unsigned char* dst, int w, int h, int radius) {
+    const int win = radius * 2 + 1;
+    for (int y = 0; y < h; ++y) {
+        const size_t rowBase = static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+        int sumR = 0, sumG = 0, sumB = 0;
+        for (int k = -radius; k <= radius; ++k) {
+            const int x = std::clamp(k, 0, w - 1);
+            const size_t idx = rowBase + static_cast<size_t>(x) * 4;
+            sumR += src[idx + 0];
+            sumG += src[idx + 1];
+            sumB += src[idx + 2];
         }
-        for (int y = 0; y < h; ++y) {
-            const int ym = std::max(0, y - 1);
-            const int yp = std::min(h - 1, y + 1);
-            for (int x = 0; x < w; ++x) {
-                const size_t it = (static_cast<size_t>(ym) * w + x) * 4;
-                const size_t ic = (static_cast<size_t>(y) * w + x) * 4;
-                const size_t ib = (static_cast<size_t>(yp) * w + x) * 4;
-                for (int c = 0; c < 3; ++c) {
-                    rgba[ic + c] = static_cast<unsigned char>(
-                        (static_cast<int>(tmp[it + c]) + static_cast<int>(tmp[ic + c]) + static_cast<int>(tmp[ib + c]) + 1) / 3);
-                }
-                rgba[ic + 3] = 255;
-            }
+        for (int x = 0; x < w; ++x) {
+            const size_t outIdx = rowBase + static_cast<size_t>(x) * 4;
+            dst[outIdx + 0] = static_cast<unsigned char>((sumR + win / 2) / win);
+            dst[outIdx + 1] = static_cast<unsigned char>((sumG + win / 2) / win);
+            dst[outIdx + 2] = static_cast<unsigned char>((sumB + win / 2) / win);
+            dst[outIdx + 3] = 255;
+
+            const int xOld = std::clamp(x - radius, 0, w - 1);
+            const int xNew = std::clamp(x + radius + 1, 0, w - 1);
+            const size_t oldIdx = rowBase + static_cast<size_t>(xOld) * 4;
+            const size_t newIdx = rowBase + static_cast<size_t>(xNew) * 4;
+            sumR += static_cast<int>(src[newIdx + 0]) - static_cast<int>(src[oldIdx + 0]);
+            sumG += static_cast<int>(src[newIdx + 1]) - static_cast<int>(src[oldIdx + 1]);
+            sumB += static_cast<int>(src[newIdx + 2]) - static_cast<int>(src[oldIdx + 2]);
         }
     }
+}
 
-    // +15% saturation boost so blurred covers remain vivid under dark UI overlays
+void SeparableBoxBlur1DVertical(
+    const unsigned char* src, unsigned char* dst, int w, int h, int radius) {
+    const int win = radius * 2 + 1;
+    const size_t stride = static_cast<size_t>(w) * 4;
+    for (int x = 0; x < w; ++x) {
+        const size_t colOff = static_cast<size_t>(x) * 4;
+        int sumR = 0, sumG = 0, sumB = 0;
+        for (int k = -radius; k <= radius; ++k) {
+            const int y = std::clamp(k, 0, h - 1);
+            const size_t idx = static_cast<size_t>(y) * stride + colOff;
+            sumR += src[idx + 0];
+            sumG += src[idx + 1];
+            sumB += src[idx + 2];
+        }
+        for (int y = 0; y < h; ++y) {
+            const size_t outIdx = static_cast<size_t>(y) * stride + colOff;
+            dst[outIdx + 0] = static_cast<unsigned char>((sumR + win / 2) / win);
+            dst[outIdx + 1] = static_cast<unsigned char>((sumG + win / 2) / win);
+            dst[outIdx + 2] = static_cast<unsigned char>((sumB + win / 2) / win);
+            dst[outIdx + 3] = 255;
+
+            const int yOld = std::clamp(y - radius, 0, h - 1);
+            const int yNew = std::clamp(y + radius + 1, 0, h - 1);
+            const size_t oldIdx = static_cast<size_t>(yOld) * stride + colOff;
+            const size_t newIdx = static_cast<size_t>(yNew) * stride + colOff;
+            sumR += static_cast<int>(src[newIdx + 0]) - static_cast<int>(src[oldIdx + 0]);
+            sumG += static_cast<int>(src[newIdx + 1]) - static_cast<int>(src[oldIdx + 1]);
+            sumB += static_cast<int>(src[newIdx + 2]) - static_cast<int>(src[oldIdx + 2]);
+        }
+    }
+}
+
+void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, int h, float satBoost = 1.15f, int radius = 6) {
+    if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
+    const int safeRadius = std::clamp(radius, 1, std::max(1, std::min(w, h) / 4));
+    std::vector<unsigned char> tmp(rgba.size());
+
+    // 3 separable running-sum box passes closely approximate a silky Gaussian blur
+    for (int pass = 0; pass < 3; ++pass) {
+        SeparableBoxBlur1DHorizontal(rgba.data(), tmp.data(), w, h, safeRadius);
+        SeparableBoxBlur1DVertical(tmp.data(), rgba.data(), w, h, safeRadius);
+    }
+
+    // Saturation boost so blurred covers remain vivid under dark UI overlays
     const size_t pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
     for (size_t i = 0; i < pxCount; ++i) {
         const size_t idx = i * 4;
@@ -604,9 +643,9 @@ void TextureCache::WorkerLoop() {
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
                 if (req.variant == Variant::Blurred) {
-                    constexpr int kBlurDim = 96;
+                    constexpr int kBlurDim = 256;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.08f);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.14f, 6);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;

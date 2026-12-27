@@ -61,6 +61,8 @@ public:
         AllTracks
     };
 
+    void MarkDirty() { dirty_ = true; }
+
     void Render(
         HWND hwnd,
         Library& library,
@@ -115,6 +117,8 @@ private:
     void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
     bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
 
+    bool dirty_ = true;
+    uint64_t lastStatsVersion_ = 0;
     Period period_ = Period::AllTime;
     ChartPeriod artistsPeriod_ = ChartPeriod::AllTime;
     ChartPeriod albumsPeriod_ = ChartPeriod::AllTime;

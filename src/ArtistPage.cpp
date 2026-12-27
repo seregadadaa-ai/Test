@@ -1136,18 +1136,109 @@ void ArtistPage::Render(
     const ImVec2 gClipMax(gRight - 8.0f, mY + mH - 6.0f);
     const float wrapW = std::max(20.0f, gClipMax.x - gClipMin.x);
     const float maxTextH = std::max(14.0f, gClipMax.y - gClipMin.y);
+
+    // Build cleanly fitted genre text (max 2 lines, never overflowing the right border even on long single words)
+    auto truncateSingleLine = [&](const std::string& s, float maxW) -> std::string {
+        if (fSmall->CalcTextSizeA(11.5f, FLT_MAX, 0.0f, s.c_str()).x <= maxW) return s;
+        std::string cur = s;
+        while (!cur.empty()) {
+            // Pop one UTF-8 codepoint
+            do { cur.pop_back(); } while (!cur.empty() && (static_cast<unsigned char>(cur.back()) & 0xC0) == 0x80);
+            std::string candidate = cur + "...";
+            if (fSmall->CalcTextSizeA(11.5f, FLT_MAX, 0.0f, candidate.c_str()).x <= maxW) {
+                return candidate;
+            }
+        }
+        return "...";
+    };
+
+    const std::string displayGenresRaw = genresText_.empty() ? std::string(u8"Не указан") : genresText_;
+    std::vector<std::string> gLines;
+    bool genreTruncated = false;
+    {
+        // Split by " • " first, then greedily pack tokens into up to 2 lines
+        std::vector<std::string> tokens;
+        const std::string sep = u8" • ";
+        size_t start = 0;
+        while (start < displayGenresRaw.size()) {
+            const size_t pos = displayGenresRaw.find(sep, start);
+            const std::string tok = (pos == std::string::npos)
+                ? displayGenresRaw.substr(start)
+                : displayGenresRaw.substr(start, pos - start);
+            const std::string trimmedTok = TextUtil::Trim(tok);
+            if (!trimmedTok.empty()) tokens.push_back(trimmedTok);
+            if (pos == std::string::npos) break;
+            start = pos + sep.size();
+        }
+        if (tokens.empty()) tokens.push_back(displayGenresRaw);
+
+        std::string line;
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            const std::string& tok = tokens[i];
+            const std::string candidate = line.empty() ? tok : (line + u8", " + tok);
+            const float cw = fSmall->CalcTextSizeA(11.5f, FLT_MAX, 0.0f, candidate.c_str()).x;
+            if (cw <= wrapW) {
+                line = candidate;
+            } else {
+                if (line.empty()) {
+                    gLines.push_back(truncateSingleLine(tok, wrapW));
+                    if (gLines.back() != tok) genreTruncated = true;
+                } else {
+                    gLines.push_back(line);
+                    line = tok;
+                    if (gLines.size() >= 2) {
+                        genreTruncated = true;
+                        break;
+                    }
+                    if (fSmall->CalcTextSizeA(11.5f, FLT_MAX, 0.0f, line.c_str()).x > wrapW) {
+                        line = truncateSingleLine(line, wrapW);
+                        genreTruncated = true;
+                    }
+                }
+                if (gLines.size() >= 2) {
+                    genreTruncated = true;
+                    break;
+                }
+            }
+        }
+        if (!line.empty() && gLines.size() < 2) {
+            gLines.push_back(line);
+        } else if (!line.empty()) {
+            genreTruncated = true;
+        }
+        if (genreTruncated && !gLines.empty()) {
+            std::string& last = gLines.back();
+            if (last.size() < 3 || last.substr(last.size() - 3) != "...") {
+                last = truncateSingleLine(last + "...", wrapW);
+            }
+        }
+    }
+
+    const float lineStep = 14.5f;
+    const int maxLinesFit = std::max(1, static_cast<int>(maxTextH / lineStep));
+    if (static_cast<int>(gLines.size()) > maxLinesFit) {
+        gLines.resize(static_cast<size_t>(maxLinesFit));
+        genreTruncated = true;
+        gLines.back() = truncateSingleLine(gLines.back() + "...", wrapW);
+    }
+
     rdl->PushClipRect(gClipMin, gClipMax, true);
-    rdl->AddText(fSmall, 12.0f, gClipMin, ToU32(ColTextPrimary), genresText_.c_str(), nullptr, wrapW);
+    for (size_t li = 0; li < gLines.size(); ++li) {
+        rdl->AddText(fSmall, 11.5f, ImVec2(gClipMin.x, gClipMin.y + static_cast<float>(li) * lineStep),
+            ToU32(ColTextPrimary), gLines[li].c_str());
+    }
     rdl->PopClipRect();
 
-    // Tooltip when genres text overflows the card box
-    const ImVec2 measuredGenreSz = fSmall->CalcTextSizeA(12.0f, FLT_MAX, wrapW, genresText_.c_str());
-    const bool genreOverflows = (!genresText_.empty() && genresText_ != u8"Не указан" && measuredGenreSz.y > maxTextH + 2.0f);
-    if (genreOverflows) {
+    // Always allow hovering to read the full genre list cleanly when truncated or multi-genre
+    if (!displayGenresRaw.empty() && displayGenresRaw != u8"Не указан") {
         ImGui::SetCursorPos(ImVec2((cardW + mGap) * 2.0f, 24.0f));
         ImGui::InvisibleButton("##ArtistGenresHover", ImVec2(lastCardW, mH));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", genresText_.c_str());
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(320.0f);
+            ImGui::TextUnformatted(displayGenresRaw.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
         }
     }
 

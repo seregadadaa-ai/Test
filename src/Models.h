@@ -108,6 +108,8 @@ struct AppSettings {
     int minListenPercent = 50;   // 10..100
     int minListenSeconds = 30;   // 5..180
     int statsCardSize = 1;       // 0 = Small, 1 = Medium, 2 = Large (AllArtists/AllAlbums grids)
+    int tracksRowScale = 2;      // 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
+    int ratingsScale = 2;        // 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
 };
 
 enum class PlaySource {
@@ -141,13 +143,14 @@ enum class SortMode {
     Custom,
     TitleAsc,
     ArtistAsc,
-    QualityDesc,
+    QualityDesc, // Deprecated/hidden from UI dropdown; kept only for fallback compatibility
     SizeDesc,
     RecentlyAddedDesc,
     RecentlyPlayedDesc
 };
 
 enum class RowScale {
+    Tiny,
     Small,
     Medium,
     Large

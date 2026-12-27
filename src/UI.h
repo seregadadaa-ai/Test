@@ -34,6 +34,12 @@ public:
     void SetWindowCallbacks(
         std::function<void()> onMinimizeWindow,
         std::function<void()> onCloseWindow);
+    void SetMiniPlayerCallbacks(
+        std::function<void()> onEnterMiniMode,
+        std::function<void()> onExitMiniMode,
+        std::function<void()> onToggleAlwaysOnTop,
+        std::function<bool()> onIsAlwaysOnTop,
+        std::function<void()> onDragMiniWindow);
     void Render();
     void OnTrackEnded();
 
@@ -64,6 +70,7 @@ private:
     void RenderViewModeCombo(float width);
     void RenderQueueSidebar(float width, float height);
     void RenderBottomBar(float width, float height);
+    void RenderMiniPlayer(float width, float height);
     void RenderRepeatCountModal();
     void RenderRatingPopup();
     void RenderTabNameModal();
@@ -130,6 +137,13 @@ private:
 
     std::function<void()> onMinimizeWindow_;
     std::function<void()> onCloseWindow_;
+    std::function<void()> onEnterMiniMode_;
+    std::function<void()> onExitMiniMode_;
+    std::function<void()> onToggleAlwaysOnTop_;
+    std::function<bool()> onIsAlwaysOnTop_;
+    std::function<void()> onDragMiniWindow_;
+    bool miniModeActive_ = false;
+    bool miniVolumePopupOpen_ = false;
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
@@ -150,6 +164,9 @@ private:
     std::unordered_set<std::string> listenLaterListenedAlbums_;
     std::unordered_map<std::string, int> albumRatings_;
     AppSettings appSettings_;
+    AppSettings pendingSettings_;
+    bool pendingSettingsInitialized_ = false;
+    float settingsSavedFeedbackTimer_ = 0.0f;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
     // Filtered & sorted view indices
@@ -178,7 +195,8 @@ private:
     enum class RatingsSort {
         RatingDesc,
         RatingAsc,
-        TitleAsc
+        TitleAsc,
+        SizeDesc
     };
     ActiveTab activeTab_ = ActiveTab::Tracks;
     CustomTabViewMode customTabViewMode_ = CustomTabViewMode::Tracks;
@@ -241,6 +259,8 @@ private:
     // Main-list repeat & order modes (NEVER touched by queue playback)
     bool repeatOffActive_ = true;
     int repeatRemaining_ = 0;
+    // Right-panel Playlist independent repeat/loop toggle (NEVER touched by main-bar repeat)
+    bool queueLoopEnabled_ = false;
     int repeatEditValue_ = 0;
     bool openRepeatModalRequested_ = false;
     bool focusRepeatInput_ = false;

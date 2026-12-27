@@ -677,7 +677,15 @@ void StatsPage::Render(
         if (statusBannerTimer_ == 0.0f) statusBannerText_.clear();
     }
 
-    // Fetch listening events, rating history & album ratings
+    // Track stats version / dirty flag so every new scrobble refreshes all charts & counters instantly
+    const uint64_t curStatsVersion = library.GetStatsVersion();
+    if (curStatsVersion != lastStatsVersion_) {
+        lastStatsVersion_ = curStatsVersion;
+        dirty_ = true;
+    }
+    dirty_ = false;
+
+    // Fetch fresh listening events, rating history & album ratings
     std::vector<ListenEvent> allEvents;
     library.GetListenEventsSnapshot(allEvents);
     std::vector<RatingChangeEntry> ratingHistoryAll;

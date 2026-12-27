@@ -97,7 +97,7 @@ public:
 
     // Application settings (persisted in library.json)
     AppSettings GetSettings() const;
-    void SetSettings(const AppSettings& settings);
+    void SetSettings(const AppSettings& settings, bool forceSave = false);
 
 private:
     void EnsureDirectories();

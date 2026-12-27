@@ -16,6 +16,7 @@
 
 #include <tchar.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,13 @@ UINT g_SwapChainW = 0;
 UINT g_SwapChainH = 0;
 HWND g_MainHwnd = nullptr;
 MusicPlayerUI* g_UI = nullptr;
+bool g_IsMiniMode = false;
+bool g_MiniAlwaysOnTop = true;
+RECT g_SavedMainRect{ 100, 100, 1380, 880 };
+bool g_SavedMainMaximized = false;
+LONG_PTR g_SavedMainStyle = WS_OVERLAPPEDWINDOW;
+RECT g_SavedMiniRect{ 0, 0, 0, 0 };
+bool g_HasSavedMiniRect = false;
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -106,6 +114,103 @@ void EnableDarkTitleBar(HWND hwnd) {
         }
     }
     FreeLibrary(dwm);
+}
+
+void SetWindowRoundedCorners(HWND hwnd, bool rounded) {
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm) return;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    if (fn) {
+        constexpr DWORD DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        const DWORD pref = rounded ? 2u /* DWMWCP_ROUND */ : 0u /* DWMWCP_DEFAULT */;
+        fn(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
+    }
+    FreeLibrary(dwm);
+}
+
+void EnterMiniPlayerMode(HWND hwnd) {
+    if (!hwnd || g_IsMiniMode) return;
+
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (GetWindowPlacement(hwnd, &wp)) {
+        g_SavedMainMaximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+        g_SavedMainRect = wp.rcNormalPosition;
+    } else {
+        GetWindowRect(hwnd, &g_SavedMainRect);
+        g_SavedMainMaximized = false;
+    }
+    g_SavedMainStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+
+    if (g_SavedMainMaximized) {
+        ShowWindow(hwnd, SW_RESTORE);
+    }
+
+    // Borderless frame with native WS_THICKFRAME so mouse edge/corner resizing stays buttery smooth
+    LONG_PTR miniStyle = (WS_POPUP | WS_THICKFRAME | WS_VISIBLE);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, miniStyle);
+
+    int mx = 0, my = 0, mw = 340, mh = 430;
+    if (g_HasSavedMiniRect && (g_SavedMiniRect.right - g_SavedMiniRect.left) >= 240 &&
+        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= 280) {
+        mx = g_SavedMiniRect.left;
+        my = g_SavedMiniRect.top;
+        mw = g_SavedMiniRect.right - g_SavedMiniRect.left;
+        mh = g_SavedMiniRect.bottom - g_SavedMiniRect.top;
+    } else {
+        RECT workArea{};
+        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
+            mx = workArea.right - mw - 28;
+            my = workArea.bottom - mh - 28;
+        } else {
+            mx = 120;
+            my = 120;
+        }
+    }
+
+    g_IsMiniMode = true;
+    SetWindowRoundedCorners(hwnd, true);
+    SetWindowPos(
+        hwnd,
+        g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+        mx, my, mw, mh,
+        SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
+void ExitMiniPlayerMode(HWND hwnd) {
+    if (!hwnd || !g_IsMiniMode) return;
+
+    GetWindowRect(hwnd, &g_SavedMiniRect);
+    g_HasSavedMiniRect = true;
+
+    g_IsMiniMode = false;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, g_SavedMainStyle);
+    SetWindowRoundedCorners(hwnd, true);
+
+    const int w = std::max(760, static_cast<int>(g_SavedMainRect.right - g_SavedMainRect.left));
+    const int h = std::max(480, static_cast<int>(g_SavedMainRect.bottom - g_SavedMainRect.top));
+    SetWindowPos(
+        hwnd,
+        HWND_NOTOPMOST,
+        g_SavedMainRect.left,
+        g_SavedMainRect.top,
+        w, h,
+        SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    if (g_SavedMainMaximized) {
+        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    }
+}
+
+void ToggleMiniAlwaysOnTop(HWND hwnd) {
+    g_MiniAlwaysOnTop = !g_MiniAlwaysOnTop;
+    if (hwnd && g_IsMiniMode) {
+        SetWindowPos(
+            hwnd,
+            g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
@@ -221,10 +326,44 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
+    case WM_NCCALCSIZE: {
+        // In borderless mini-player mode, remove the OS non-client top caption strip so cover fills 100% edge-to-edge
+        if (g_IsMiniMode && wParam == TRUE) {
+            return 0;
+        }
+        break;
+    }
+    case WM_NCHITTEST: {
+        if (g_IsMiniMode) {
+            RECT wr{};
+            GetWindowRect(hWnd, &wr);
+            const int x = GET_X_LPARAM(lParam);
+            const int y = GET_Y_LPARAM(lParam);
+            constexpr int kBorder = 7;
+            const bool left = (x >= wr.left && x < wr.left + kBorder);
+            const bool right = (x <= wr.right && x > wr.right - kBorder);
+            const bool top = (y >= wr.top && y < wr.top + kBorder);
+            const bool bottom = (y <= wr.bottom && y > wr.bottom - kBorder);
+            if (top && left) return HTTOPLEFT;
+            if (top && right) return HTTOPRIGHT;
+            if (bottom && left) return HTBOTTOMLEFT;
+            if (bottom && right) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bottom) return HTBOTTOM;
+        }
+        break;
+    }
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-        mmi->ptMinTrackSize.x = 760;
-        mmi->ptMinTrackSize.y = 480;
+        if (g_IsMiniMode) {
+            mmi->ptMinTrackSize.x = 240;
+            mmi->ptMinTrackSize.y = 260;
+        } else {
+            mmi->ptMinTrackSize.x = 760;
+            mmi->ptMinTrackSize.y = 480;
+        }
         return 0;
     }
     case WM_DESTROY:
@@ -310,6 +449,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.SetWindowCallbacks(
         []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
+    ui.SetMiniPlayerCallbacks(
+        []() { if (g_MainHwnd) EnterMiniPlayerMode(g_MainHwnd); },
+        []() { if (g_MainHwnd) ExitMiniPlayerMode(g_MainHwnd); },
+        []() { if (g_MainHwnd) ToggleMiniAlwaysOnTop(g_MainHwnd); },
+        []() { return g_MiniAlwaysOnTop; },
+        []() {
+            if (g_MainHwnd && g_IsMiniMode) {
+                ReleaseCapture();
+                SendMessageW(g_MainHwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            }
+        });
 
     // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.
     const std::wstring startupFile = ParseStartupAudioArg();

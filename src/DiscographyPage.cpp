@@ -1150,91 +1150,76 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         ImGui::SetCursorPos(ImVec2(1.0f, kHdrH));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 16.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 6.0f));
         ImGui::BeginChild(
             "##AddDiscoBody",
             ImVec2(std::max(280.0f, winW - 2.0f), bodyH),
             ImGuiChildFlags_None,
             ImGuiWindowFlags_AlwaysVerticalScrollbar);
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor();
 
-        const float innerW = std::max(280.0f, ImGui::GetContentRegionAvail().x - 6.0f);
+        const float innerW = std::max(260.0f, ImGui::GetContentRegionAvail().x - 4.0f);
         ImFont* fSmall = fonts.caption ? fonts.caption : ImGui::GetFont();
         ImFont* fBold = fonts.bold ? fonts.bold : ImGui::GetFont();
         ImFont* fSub = fonts.subHeader ? fonts.subHeader : fBold;
 
-        const float boldLineH = std::ceil(fBold->FontSize * 1.25f);
         const float smallLineH = std::ceil(fSmall->FontSize * 1.25f);
         const float inputH = std::max(34.0f, std::ceil(fSmall->FontSize + 18.0f));
-        const float inputPadY = std::max(4.0f, std::floor((inputH - fSmall->FontSize) * 0.5f));
-        const float browseW = 102.0f;
+        const float inputPadY = std::max(5.0f, std::floor((inputH - fSmall->FontSize) * 0.5f));
+        const float browseW = 104.0f;
 
         ImGui::PushFont(fSub);
         ImGui::TextColored(ColTextPrimary, u8"Укажите студийные альбомы и папки релизов исполнителя");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0.0f, 14.0f));
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
-        // Studio album cards — all vertical geometry computed from real font metrics
+        // Studio album cards — automatic ImGui vertical sizing, zero overlapping coordinates
         int removeStudioIdx = -1;
         for (int i = 0; i < static_cast<int>(modalStudioInputs_.size()); ++i) {
             auto& si = modalStudioInputs_[static_cast<size_t>(i)];
             ImGui::PushID(1000 + i);
 
-            const float cardPadX = 16.0f;
-            const float cInnerW = std::max(240.0f, innerW - cardPadX * 2.0f);
-
-            const float bonusPadX = 14.0f;
-            const float bonusTopPad = 14.0f;
-            const float bonusBotPad = 14.0f;
-            const float bonusBtnH = std::max(30.0f, std::ceil(smallLineH + 10.0f));
-            const float bonusHeaderH = std::max(bonusBtnH, boldLineH);
-            const float bonusDescY = bonusTopPad + bonusHeaderH + 10.0f;
-            const float bonusInnerTextW = std::max(160.0f, cInnerW - bonusPadX * 2.0f);
-            const char* kBonusHintText = u8"Прикрепятся в конец именно этого альбома с меткой БОНУС.";
-            const ImVec2 hintMeasured = fSmall->CalcTextSizeA(fSmall->FontSize, FLT_MAX, bonusInnerTextW, kBonusHintText);
-            const float bonusDescH = std::max(smallLineH, std::ceil(hintMeasured.y + 2.0f));
-            const float bonusSelY = bonusDescY + bonusDescH + 10.0f;
-            const float bonusSelH = std::max(smallLineH, 24.0f);
-            const float bonusBoxH = std::ceil(si.bonusTrackPaths.empty()
-                ? (bonusDescY + bonusDescH + bonusBotPad)
-                : (bonusSelY + bonusSelH + bonusBotPad));
-
-            const float titleY = 14.0f;
-            const float inputY = titleY + boldLineH + 12.0f;
-            const float bonusBoxY = inputY + inputH + 14.0f;
-            const float cardH = std::ceil(bonusBoxY + bonusBoxH + 16.0f);
-
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.102f, 0.137f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-            ImGui::BeginChild("##StudioAlbumCard", ImVec2(innerW, cardH), ImGuiChildFlags_Border,
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+            ImGui::BeginChild(
+                "##StudioAlbumCard",
+                ImVec2(innerW, 0.0f),
+                ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::PopStyleVar(3);
-            ImGui::PopStyleColor(2);
 
-            ImGui::SetCursorPos(ImVec2(cardPadX, titleY));
-            ImGui::PushFont(fBold);
-            ImGui::TextColored(ColTextPrimary, u8"Студийный альбом #%d", i + 1);
-            ImGui::PopFont();
+            const float cInnerW = std::max(220.0f, ImGui::GetContentRegionAvail().x);
 
-            if (modalStudioInputs_.size() > 1) {
-                ImGui::SetCursorPos(ImVec2(cardPadX + cInnerW - 24.0f, titleY - 2.0f));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.9f, 0.3f, 0.3f, 0.2f));
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-                if (ImGui::Button("X##RmStudio", ImVec2(24.0f, 24.0f))) {
-                    removeStudioIdx = i;
+            // Header row: title + optional remove "X" button
+            if (ImGui::BeginTable("##StdHdrTbl", 2, ImGuiTableFlags_SizingStretchProp, ImVec2(cInnerW, 0.0f))) {
+                ImGui::TableSetupColumn("title", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("rm", ImGuiTableColumnFlags_WidthFixed, 28.0f);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::PushFont(fBold);
+                ImGui::TextColored(ColTextPrimary, u8"Студийный альбом #%d", i + 1);
+                ImGui::PopFont();
+
+                ImGui::TableSetColumnIndex(1);
+                if (modalStudioInputs_.size() > 1) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.9f, 0.3f, 0.3f, 0.22f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+                    if (ImGui::Button("X##RmStudio", ImVec2(24.0f, 24.0f))) {
+                        removeStudioIdx = i;
+                    }
+                    ImGui::PopStyleVar(3);
+                    ImGui::PopStyleColor(2);
                 }
-                ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(2);
+                ImGui::EndTable();
             }
 
+            // Folder input + Browse button row
             const float inputW = std::max(120.0f, cInnerW - browseW - 10.0f);
-            ImGui::SetCursorPos(ImVec2(cardPadX, inputY));
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
@@ -1247,7 +1232,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(2);
 
-            ImGui::SetCursorPos(ImVec2(cardPadX + inputW + 10.0f, inputY));
+            ImGui::SameLine(0.0f, 10.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ColBgCardHover);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.215f, 0.285f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
@@ -1264,60 +1249,65 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(4);
             ImGui::PopStyleColor(3);
 
-            // Bonus tracks nested box — zero border/text collision and exact vertical centering
-            ImGui::SetCursorPos(ImVec2(cardPadX, bonusBoxY));
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            // Bonus tracks nested box — pure table alignment & AutoResizeY
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.088f, 0.100f, 0.106f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.450f, 0.360f, 0.130f, 0.65f));
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-            ImGui::BeginChild("##BonusBox", ImVec2(cInnerW, bonusBoxH), ImGuiChildFlags_Border,
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 6.0f));
+            ImGui::BeginChild(
+                "##BonusBox",
+                ImVec2(cInnerW, 0.0f),
+                ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            ImGui::PopStyleVar(3);
-            ImGui::PopStyleColor(2);
 
+            const float bInnerW = std::max(180.0f, ImGui::GetContentRegionAvail().x);
             const char* kBonusBtnLbl = u8"Выбрать бонусные треки...";
-            const float bBtnW = std::min(cInnerW * 0.48f, std::max(206.0f, fSmall->CalcTextSizeA(fSmall->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 28.0f));
-            const float bBtnX = std::max(bonusPadX + 180.0f, cInnerW - bonusPadX - bBtnW);
-            const float bCenterY = bonusTopPad + bonusHeaderH * 0.5f;
+            const float bBtnW = std::min(bInnerW * 0.52f, std::max(204.0f, fSmall->CalcTextSizeA(fSmall->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 28.0f));
+            const float bBtnH = std::max(30.0f, std::ceil(smallLineH + 10.0f));
 
-            ImGui::SetCursorPos(ImVec2(bonusPadX, bCenterY - fBold->FontSize * 0.5f - 0.5f));
-            ImGui::PushFont(fBold);
-            const ImVec2 bTitlePos = ImGui::GetCursorScreenPos();
-            const float bTitleMaxW = std::max(80.0f, bBtnX - bonusPadX - 10.0f);
-            const ImVec4 bTitleClip(bTitlePos.x, bTitlePos.y - 2.0f, bTitlePos.x + bTitleMaxW, bTitlePos.y + fBold->FontSize + 5.0f);
-            ImGui::GetWindowDrawList()->AddText(fBold, fBold->FontSize, bTitlePos, ToU32(ColBonusText), u8"Бонусные треки к этому альбому", nullptr, 0.0f, &bTitleClip);
-            ImGui::PopFont();
+            if (ImGui::BeginTable("##BonusHdrTbl", 2, ImGuiTableFlags_SizingStretchProp, ImVec2(bInnerW, 0.0f))) {
+                ImGui::TableSetupColumn("lbl", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("btn", ImGuiTableColumnFlags_WidthFixed, bBtnW + 4.0f);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::PushFont(fBold);
+                ImGui::TextColored(ColBonusText, u8"Бонусные треки к этому альбому");
+                ImGui::PopFont();
 
-            ImGui::SetCursorPos(ImVec2(bBtnX, bCenterY - bonusBtnH * 0.5f));
-            ImGui::PushStyleColor(ImGuiCol_Button, ColBonusBg);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.24f, 0.08f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ColBonusBorder);
-            ImGui::PushStyleColor(ImGuiCol_Text, ColBonusText);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 0.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-            ImGui::PushFont(fSmall);
-            if (ImGui::Button(u8"Выбрать бонусные треки...##PickBonus", ImVec2(bBtnW, bonusBtnH))) {
-                const auto pickedFiles = PickMultipleAudioFilesWin32(hwnd);
-                for (const auto& f : pickedFiles) {
-                    if (std::find(si.bonusTrackPaths.begin(), si.bonusTrackPaths.end(), f) == si.bonusTrackPaths.end()) {
-                        si.bonusTrackPaths.push_back(f);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::PushStyleColor(ImGuiCol_Button, ColBonusBg);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.24f, 0.08f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ColBonusBorder);
+                ImGui::PushStyleColor(ImGuiCol_Text, ColBonusText);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 0.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+                ImGui::PushFont(fSmall);
+                if (ImGui::Button(u8"Выбрать бонусные треки...##PickBonus", ImVec2(bBtnW, bBtnH))) {
+                    const auto pickedFiles = PickMultipleAudioFilesWin32(hwnd);
+                    for (const auto& f : pickedFiles) {
+                        if (std::find(si.bonusTrackPaths.begin(), si.bonusTrackPaths.end(), f) == si.bonusTrackPaths.end()) {
+                            si.bonusTrackPaths.push_back(f);
+                        }
                     }
                 }
+                ImGui::PopFont();
+                ImGui::PopStyleVar(4);
+                ImGui::PopStyleColor(4);
+                ImGui::EndTable();
             }
-            ImGui::PopFont();
-            ImGui::PopStyleVar(4);
-            ImGui::PopStyleColor(4);
 
-            ImGui::SetCursorPos(ImVec2(bonusPadX, bonusDescY));
             ImGui::PushFont(fSmall);
-            ImGui::PushTextWrapPos(bonusPadX + bonusInnerTextW);
-            ImGui::TextColored(ColTextMuted, "%s", kBonusHintText);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + bInnerW);
+            ImGui::TextColored(ColTextMuted, u8"Прикрепятся в конец именно этого альбома с меткой БОНУС.");
             ImGui::PopTextWrapPos();
             if (!si.bonusTrackPaths.empty()) {
-                ImGui::SetCursorPos(ImVec2(bonusPadX, bonusSelY));
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
                 ImGui::TextColored(ColBonusText, u8"Выбрано бонусных треков: %zu", si.bonusTrackPaths.size());
                 ImGui::SameLine(0.0f, 12.0f);
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -1328,10 +1318,16 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
                 ImGui::PopStyleColor(2);
             }
             ImGui::PopFont();
-            ImGui::EndChild();
 
             ImGui::EndChild();
-            ImGui::Dummy(ImVec2(0.0f, 14.0f));
+            ImGui::PopStyleVar(3);
+            ImGui::PopStyleColor(2);
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar(3);
+            ImGui::PopStyleColor(2);
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
             ImGui::PopID();
         }
         if (removeStudioIdx >= 0 && static_cast<size_t>(removeStudioIdx) < modalStudioInputs_.size()) {
@@ -1358,26 +1354,24 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             DrawDashedRect(ImGui::GetWindowDrawList(), dMin, dMax, IM_COL32(72, 108, 158, 175), 1.0f, 5.0f, 4.0f);
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 20.0f));
+        ImGui::Dummy(ImVec2(0.0f, 16.0f));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
         ImGui::PushFont(fBold);
         ImGui::TextColored(ColTextSecond, u8"Дополнительные категории релизов (необязательно)");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
+        // Pure sequential ImGui layout with crisp spacing between category label and input field
         auto renderOptFolderRow = [&](const char* id, const char* title, const char* hint, std::string& field) {
             ImGui::PushID(id);
-            const float labelX = 22.0f;
-            const float rowTopY = ImGui::GetCursorPosY();
-            ImGui::SetCursorPos(ImVec2(labelX, rowTopY + 8.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColTextPrimary, "%s", title);
             ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
-            const float fieldY = rowTopY + 8.0f + smallLineH + 9.0f;
-            const float rowGap = 10.0f;
-            const float inputW = std::max(140.0f, innerW - browseW - rowGap);
-
-            ImGui::SetCursorPos(ImVec2(labelX, fieldY));
+            const float inputW = std::max(140.0f, innerW - browseW - 10.0f);
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
@@ -1390,7 +1384,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(2);
 
-            ImGui::SetCursorPos(ImVec2(labelX + inputW + rowGap, fieldY));
+            ImGui::SameLine(0.0f, 10.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ColBgCardHover);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.165f, 0.215f, 0.285f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
@@ -1407,8 +1401,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(4);
             ImGui::PopStyleColor(3);
 
-            ImGui::SetCursorPos(ImVec2(labelX, fieldY + inputH + 14.0f));
-            ImGui::Dummy(ImVec2(1.0f, 1.0f));
+            ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::PopID();
         };
 
@@ -1421,14 +1414,16 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         renderOptFolderRow("cat_unrel", u8"Неизданное (Unreleased)", u8"Опциональная папка с неизданными треками (Unreleased)...", modalUnreleasedFolder_);
 
         if (!modalErrorText_.empty()) {
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColDanger, "%s", modalErrorText_.c_str());
             ImGui::PopFont();
         }
-        ImGui::Dummy(ImVec2(0.0f, 24.0f));
+        ImGui::Dummy(ImVec2(0.0f, 16.0f));
 
         ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
 
         // Modal footer bar
         dl->AddLine(ImVec2(winPos.x, winPos.y + winH - kFooterH), ImVec2(winPos.x + winW, winPos.y + winH - kFooterH), ToU32(ColBorder), 1.0f);

@@ -104,6 +104,7 @@ struct CustomTabItem {
 struct AppSettings {
     bool autoRemoveListenLaterOnComplete = false;
     bool enableStatsCounting = true;
+    int listenCountMode = 0;     // 0 = percent of duration, 1 = minimum seconds
     int minListenPercent = 50;   // 10..100
     int minListenSeconds = 30;   // 5..180
 };

@@ -1234,10 +1234,10 @@ void StatsPage::Render(
         return out;
     };
 
-    constexpr float kCompactTileSz = 175.0f;
-    const float tileGap = 12.0f;
-    const int tileCols = std::max(2, static_cast<int>((pageW + tileGap) / (kCompactTileSz + tileGap)));
-    const float gridTileSz = std::min(kCompactTileSz, std::floor((pageW - tileGap * static_cast<float>(tileCols - 1)) / static_cast<float>(tileCols)));
+    constexpr float kGridTileGap = 14.0f;
+    const float tileGap = kGridTileGap;
+    const int tileCols = 4;
+    const float gridTileSz = std::max(120.0f, std::floor((pageW - tileGap * static_cast<float>(tileCols - 1)) / static_cast<float>(tileCols)));
 
     auto renderTopTracksRows = [&](const std::vector<RankedEntry>& chartTracks, size_t maxShow, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1338,6 +1338,10 @@ void StatsPage::Render(
         const int effCols = std::max(1, cols);
         const size_t showCount = std::min(chartArtists.size(), maxShow);
         const int rows = static_cast<int>((showCount + static_cast<size_t>(effCols) - 1) / static_cast<size_t>(effCols));
+        const float textPadX = 12.0f;
+        const float textMaxW = std::max(40.0f, tileSz - textPadX * 2.0f);
+        const float titleFontSz = (tileSz >= 180.0f) ? 15.0f : 13.5f;
+        const float subFontSz = (tileSz >= 180.0f) ? 12.5f : 11.5f;
         for (size_t i = 0; i < showCount; ++i) {
             const auto& item = chartArtists[i];
             const int r = static_cast<int>(i) / effCols;
@@ -1358,20 +1362,22 @@ void StatsPage::Render(
             const std::string onlinePhoto = artistPhotos.GetOrRequestPhotoPath(item.artist);
             const std::string& resolvedImg = !onlinePhoto.empty() ? onlinePhoto : item.coverPath;
             const std::string initials = MakeInitials(item.artist);
-            DrawCoverSquareTile(textures, dl, resolvedImg, pMin, pMax, 6.0f, item.trackPath, initials.c_str(), fHeader);
+            DrawCoverSquareTile(textures, dl, resolvedImg, pMin, pMax, 8.0f, item.trackPath, initials.c_str(), fHeader);
 
-            const float gradTopY = pMax.y - std::min(tileSz * 0.52f, 84.0f);
+            const float gradH = std::min(tileSz * 0.50f, 88.0f);
             dl->AddRectFilledMultiColor(
-                ImVec2(pMin.x, gradTopY), pMax,
+                ImVec2(pMin.x, pMax.y - gradH), pMax,
                 IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
-                IM_COL32(0, 0, 0, 215), IM_COL32(0, 0, 0, 215));
+                IM_COL32(0, 0, 0, 222), IM_COL32(0, 0, 0, 222));
             if (hov) {
-                dl->AddRect(pMin, pMax, U32(ColAccentHover), 6.0f, 0, 2.0f);
+                dl->AddRect(pMin, pMax, U32(ColAccentHover), 8.0f, 0, 2.0f);
             }
 
             const std::string playsTxt = FormatPlaysRu(item.playCount);
-            AddClippedText(dl, fBold, 14.0f, ImVec2(pMin.x + 10.0f, pMax.y - 38.0f), tileSz - 20.0f, IM_COL32(255, 255, 255, 255), item.title.c_str());
-            AddClippedText(dl, fSmall, 11.8f, ImVec2(pMin.x + 10.0f, pMax.y - 20.0f), tileSz - 20.0f, IM_COL32(212, 218, 228, 240), playsTxt.c_str());
+            const float playsY = pMax.y - 10.0f - subFontSz;
+            const float titleY = playsY - titleFontSz - 4.0f;
+            AddClippedText(dl, fBold, titleFontSz, ImVec2(pMin.x + textPadX, titleY), textMaxW, IM_COL32(255, 255, 255, 255), item.title.c_str());
+            AddClippedText(dl, fSmall, subFontSz, ImVec2(pMin.x + textPadX, playsY), textMaxW, IM_COL32(218, 226, 238, 240), playsTxt.c_str());
             ImGui::PopID();
         }
         ioY += static_cast<float>(rows) * tileSz + static_cast<float>(std::max(0, rows - 1)) * tileGap + 8.0f;
@@ -1382,6 +1388,11 @@ void StatsPage::Render(
         const int effCols = std::max(1, cols);
         const size_t showCount = std::min(chartAlbums.size(), maxShow);
         const int rows = static_cast<int>((showCount + static_cast<size_t>(effCols) - 1) / static_cast<size_t>(effCols));
+        const float textPadX = 12.0f;
+        const float textMaxW = std::max(40.0f, tileSz - textPadX * 2.0f);
+        const float titleFontSz = (tileSz >= 180.0f) ? 14.5f : 13.0f;
+        const float artistFontSz = (tileSz >= 180.0f) ? 12.5f : 11.5f;
+        const float playsFontSz = (tileSz >= 180.0f) ? 11.8f : 11.0f;
         for (size_t i = 0; i < showCount; ++i) {
             const auto& item = chartAlbums[i];
             const int r = static_cast<int>(i) / effCols;
@@ -1399,21 +1410,24 @@ void StatsPage::Render(
             const bool hov = ImGui::IsItemHovered();
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-            DrawCoverSquareTile(textures, dl, item.coverPath, pMin, pMax, 6.0f, item.trackPath, nullptr, fHeader);
+            DrawCoverSquareTile(textures, dl, item.coverPath, pMin, pMax, 8.0f, item.trackPath, nullptr, fHeader);
 
-            const float gradTopY = pMax.y - std::min(tileSz * 0.58f, 96.0f);
+            const float gradH = std::min(tileSz * 0.60f, 108.0f);
             dl->AddRectFilledMultiColor(
-                ImVec2(pMin.x, gradTopY), pMax,
+                ImVec2(pMin.x, pMax.y - gradH), pMax,
                 IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
-                IM_COL32(0, 0, 0, 220), IM_COL32(0, 0, 0, 220));
+                IM_COL32(0, 0, 0, 232), IM_COL32(0, 0, 0, 232));
             if (hov) {
-                dl->AddRect(pMin, pMax, U32(ColAccentHover), 6.0f, 0, 2.0f);
+                dl->AddRect(pMin, pMax, U32(ColAccentHover), 8.0f, 0, 2.0f);
             }
 
             const std::string playsTxt = FormatPlaysRu(item.playCount);
-            AddClippedText(dl, fBold, 13.5f, ImVec2(pMin.x + 10.0f, pMax.y - 52.0f), tileSz - 20.0f, IM_COL32(255, 255, 255, 255), item.title.c_str());
-            AddClippedText(dl, fSmall, 11.8f, ImVec2(pMin.x + 10.0f, pMax.y - 34.0f), tileSz - 20.0f, IM_COL32(226, 232, 240, 240), item.artist.c_str());
-            AddClippedText(dl, fSmall, 11.2f, ImVec2(pMin.x + 10.0f, pMax.y - 18.0f), tileSz - 20.0f, IM_COL32(180, 192, 208, 230), playsTxt.c_str());
+            const float playsY = pMax.y - 9.0f - playsFontSz;
+            const float artistY = playsY - artistFontSz - 3.0f;
+            const float titleY = artistY - titleFontSz - 4.0f;
+            AddClippedText(dl, fBold, titleFontSz, ImVec2(pMin.x + textPadX, titleY), textMaxW, IM_COL32(255, 255, 255, 255), item.title.c_str());
+            AddClippedText(dl, fSmall, artistFontSz, ImVec2(pMin.x + textPadX, artistY), textMaxW, IM_COL32(226, 232, 240, 242), item.artist.c_str());
+            AddClippedText(dl, fSmall, playsFontSz, ImVec2(pMin.x + textPadX, playsY), textMaxW, IM_COL32(180, 194, 214, 235), playsTxt.c_str());
             ImGui::PopID();
         }
         ioY += static_cast<float>(rows) * tileSz + static_cast<float>(std::max(0, rows - 1)) * tileGap + 8.0f;
@@ -1496,7 +1510,146 @@ void StatsPage::Render(
     }
 
     // =========================================================================
-    // 1. OVERVIEW HEADER ROW + PERIOD SWITCHER (hidden in subviews)
+    // 1. TOP ARTISTS (FULL WIDTH, STRICTLY 4 PER ROW)
+    // =========================================================================
+    {
+        const auto chartArtists = buildTopArtists(artistsPeriod_);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        ImGui::SetCursorPos(ImVec2(padX, curY));
+        const ImVec2 aHeadPos = ImGui::GetCursorScreenPos();
+        AddClippedText(dl, fBold, 18.0f, aHeadPos, pageW - 180.0f, U32(ColTextPrimary), u8"Топ исполнителей");
+        RenderLastFmPeriodCombo("##StatsArtistsPerBtn", "##StatsArtistsPerPopup", artistsPeriod_, fSmall, padX + pageW, curY - 2.0f);
+        curY += 34.0f;
+
+        if (chartArtists.empty()) {
+            ImGui::SetCursorPos(ImVec2(padX, curY));
+            ImGui::PushFont(fBody);
+            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
+            ImGui::PopFont();
+            curY += 36.0f;
+        } else {
+            const size_t showMax = 4;
+            renderArtistTilesGrid(chartArtists, showMax, padX, tileCols, gridTileSz, curY);
+            if (chartArtists.size() > showMax) {
+                const char* moreLbl = u8"Ещё исполнители";
+                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
+                const float mbW = mSz.x + 22.0f;
+                ImGui::SetCursorPos(ImVec2(padX + pageW - mbW, curY));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
+                const ImVec2 bMin = ImGui::GetCursorScreenPos();
+                if (ImGui::Button("##MoreArtistsBtn", ImVec2(mbW, 24.0f))) {
+                    subView_ = SubView::AllArtists;
+                    scrollResetPending_ = true;
+                }
+                const bool mHov = ImGui::IsItemHovered();
+                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::PopStyleColor(2);
+                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
+                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
+                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
+                curY += 28.0f;
+            }
+        }
+        curY += 18.0f;
+    }
+
+    // =========================================================================
+    // 2. TOP ALBUMS (FULL WIDTH, STRICTLY 4 PER ROW)
+    // =========================================================================
+    {
+        const auto chartAlbums = buildTopAlbumsChart(albumsPeriod_);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        ImGui::SetCursorPos(ImVec2(padX, curY));
+        const ImVec2 albHeadPos = ImGui::GetCursorScreenPos();
+        AddClippedText(dl, fBold, 18.0f, albHeadPos, pageW - 180.0f, U32(ColTextPrimary), u8"Топ альбомов");
+        RenderLastFmPeriodCombo("##StatsAlbumsPerBtn", "##StatsAlbumsPerPopup", albumsPeriod_, fSmall, padX + pageW, curY - 2.0f);
+        curY += 34.0f;
+
+        if (chartAlbums.empty()) {
+            ImGui::SetCursorPos(ImVec2(padX, curY));
+            ImGui::PushFont(fBody);
+            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
+            ImGui::PopFont();
+            curY += 36.0f;
+        } else {
+            const size_t showMax = 4;
+            renderAlbumTilesGrid(chartAlbums, showMax, padX, tileCols, gridTileSz, curY);
+            if (chartAlbums.size() > showMax) {
+                const char* moreLbl = u8"Ещё альбомы";
+                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
+                const float mbW = mSz.x + 22.0f;
+                ImGui::SetCursorPos(ImVec2(padX + pageW - mbW, curY));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
+                const ImVec2 bMin = ImGui::GetCursorScreenPos();
+                if (ImGui::Button("##MoreAlbumsBtn", ImVec2(mbW, 24.0f))) {
+                    subView_ = SubView::AllAlbums;
+                    scrollResetPending_ = true;
+                }
+                const bool mHov = ImGui::IsItemHovered();
+                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::PopStyleColor(2);
+                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
+                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
+                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
+                curY += 28.0f;
+            }
+        }
+        curY += 18.0f;
+    }
+
+    // =========================================================================
+    // 3. TOP TRACKS (FULL WIDTH, BLUE->CYAN GRADIENT BAR)
+    // =========================================================================
+    {
+        const auto chartTracks = buildTopTracksChart(tracksPeriod_);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        ImGui::SetCursorPos(ImVec2(padX, curY));
+        const ImVec2 hPos = ImGui::GetCursorScreenPos();
+        AddClippedText(dl, fBold, 18.0f, hPos, pageW - 180.0f, U32(ColTextPrimary), u8"Топ треков");
+        RenderLastFmPeriodCombo("##StatsTracksPerBtn", "##StatsTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY - 2.0f);
+        curY += 34.0f;
+
+        if (chartTracks.empty()) {
+            ImGui::SetCursorPos(ImVec2(padX, curY));
+            ImGui::PushFont(fBody);
+            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
+            ImGui::PopFont();
+            curY += 36.0f;
+        } else {
+            renderTopTracksRows(chartTracks, 5, curY);
+
+            curY += 8.0f;
+            if (chartTracks.size() > 5) {
+                const char* moreLbl = u8"Ещё треки";
+                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
+                const float mbW = mSz.x + 22.0f;
+                ImGui::SetCursorPos(ImVec2(padX + pageW - mbW, curY));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
+                const ImVec2 bMin = ImGui::GetCursorScreenPos();
+                if (ImGui::Button("##MoreTracksBtn", ImVec2(mbW, 24.0f))) {
+                    subView_ = SubView::AllTracks;
+                    scrollResetPending_ = true;
+                }
+                const bool mHov = ImGui::IsItemHovered();
+                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::PopStyleColor(2);
+                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
+                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
+                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
+                curY += 28.0f;
+            }
+        }
+        curY += 22.0f;
+    }
+
+    // =========================================================================
+    // 4. OVERVIEW SUMMARY HEADER + PERIOD SWITCHER + 3 KPI CARDS
     // =========================================================================
     ImGui::SetCursorPos(ImVec2(padX, curY));
     ImGui::PushFont(fHeader);
@@ -1525,13 +1678,11 @@ void StatsPage::Render(
         period_ = Period::AllTime;
     }
 
-    // =========================================================================
-    // 2. THREE KPI CARDS (26 px stat font)
-    // =========================================================================
+    curY += 42.0f;
+
     const float kpiGap = 14.0f;
     const float kpiW = (pageW - kpiGap * 2.0f) / 3.0f;
     const float kpiH = 98.0f;
-    curY = 58.0f;
 
     auto drawKpiCard = [&](int idx, const char* label, const std::string& mainVal, const std::string& sub) {
         ImGui::SetCursorPos(ImVec2(padX + idx * (kpiW + kpiGap), curY));
@@ -1567,10 +1718,10 @@ void StatsPage::Render(
         std::string(u8"Всего: ") + std::to_string(sessionCount),
         sessSub);
 
-    curY += kpiH + 18.0f;
+    curY += kpiH + 16.0f;
 
     // =========================================================================
-    // 3. WEEKLY ACTIVITY DOT-MATRIX CHART (ПН..ВС x Н-4..Н-1)
+    // 4.5 WEEKLY ACTIVITY DOT-MATRIX CHART (ПН..ВС x Н-4..Н-1)
     // =========================================================================
     const float matrixH = 228.0f;
     ImGui::SetCursorPos(ImVec2(padX, curY));
@@ -1645,151 +1796,7 @@ void StatsPage::Render(
         ImGui::Dummy(ImVec2(pageW, matrixH));
     }
 
-    curY += matrixH + 14.0f;
-
-    // =========================================================================
-    // 4. TWO-COLUMN TOP ARTISTS (LEFT) | TOP ALBUMS (RIGHT)
-    // =========================================================================
-    {
-        const auto chartArtists = buildTopArtists(artistsPeriod_);
-        const auto chartAlbums = buildTopAlbumsChart(albumsPeriod_);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        const float twoColGap = 22.0f;
-        const bool sideBySide = (pageW >= 680.0f);
-        const float colW = sideBySide ? std::floor((pageW - twoColGap) * 0.5f) : pageW;
-        const float leftX = padX;
-        const float rightX = sideBySide ? (padX + colW + twoColGap) : padX;
-
-        const int halfCols = sideBySide ? std::max(2, std::min(3, static_cast<int>((colW + tileGap) / (155.0f + tileGap)))) : tileCols;
-        const float halfTileSz = sideBySide
-            ? std::min(190.0f, std::floor((colW - tileGap * static_cast<float>(halfCols - 1)) / static_cast<float>(halfCols)))
-            : gridTileSz;
-        const size_t halfMaxShow = sideBySide ? static_cast<size_t>(halfCols * 2) : static_cast<size_t>(tileCols);
-
-        float leftY = curY;
-        ImGui::SetCursorPos(ImVec2(leftX, leftY));
-        const ImVec2 aHeadPos = ImGui::GetCursorScreenPos();
-        AddClippedText(dl, fBold, 17.5f, aHeadPos, colW - 150.0f, U32(ColTextPrimary), u8"Топ исполнителей");
-        RenderLastFmPeriodCombo("##StatsArtistsPerBtn", "##StatsArtistsPerPopup", artistsPeriod_, fSmall, leftX + colW, leftY - 2.0f);
-        leftY += 32.0f;
-
-        if (chartArtists.empty()) {
-            ImGui::SetCursorPos(ImVec2(leftX, leftY));
-            ImGui::PushFont(fBody);
-            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
-            ImGui::PopFont();
-            leftY += 36.0f;
-        } else {
-            renderArtistTilesGrid(chartArtists, halfMaxShow, leftX, halfCols, halfTileSz, leftY);
-            if (chartArtists.size() > halfMaxShow) {
-                const char* moreLbl = u8"Ещё исполнители";
-                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
-                const float mbW = mSz.x + 22.0f;
-                ImGui::SetCursorPos(ImVec2(leftX + colW - mbW, leftY));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
-                const ImVec2 bMin = ImGui::GetCursorScreenPos();
-                if (ImGui::Button("##MoreArtistsBtn", ImVec2(mbW, 24.0f))) {
-                    subView_ = SubView::AllArtists;
-                    scrollResetPending_ = true;
-                }
-                const bool mHov = ImGui::IsItemHovered();
-                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::PopStyleColor(2);
-                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
-                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
-                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
-                leftY += 28.0f;
-            }
-        }
-
-        float rightY = sideBySide ? curY : (leftY + 14.0f);
-        ImGui::SetCursorPos(ImVec2(rightX, rightY));
-        const ImVec2 albHeadPos = ImGui::GetCursorScreenPos();
-        AddClippedText(dl, fBold, 17.5f, albHeadPos, colW - 150.0f, U32(ColTextPrimary), u8"Топ альбомов");
-        RenderLastFmPeriodCombo("##StatsAlbumsPerBtn", "##StatsAlbumsPerPopup", albumsPeriod_, fSmall, rightX + colW, rightY - 2.0f);
-        rightY += 32.0f;
-
-        if (chartAlbums.empty()) {
-            ImGui::SetCursorPos(ImVec2(rightX, rightY));
-            ImGui::PushFont(fBody);
-            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
-            ImGui::PopFont();
-            rightY += 36.0f;
-        } else {
-            renderAlbumTilesGrid(chartAlbums, halfMaxShow, rightX, halfCols, halfTileSz, rightY);
-            if (chartAlbums.size() > halfMaxShow) {
-                const char* moreLbl = u8"Ещё альбомы";
-                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
-                const float mbW = mSz.x + 22.0f;
-                ImGui::SetCursorPos(ImVec2(rightX + colW - mbW, rightY));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
-                const ImVec2 bMin = ImGui::GetCursorScreenPos();
-                if (ImGui::Button("##MoreAlbumsBtn", ImVec2(mbW, 24.0f))) {
-                    subView_ = SubView::AllAlbums;
-                    scrollResetPending_ = true;
-                }
-                const bool mHov = ImGui::IsItemHovered();
-                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::PopStyleColor(2);
-                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
-                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
-                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
-                rightY += 28.0f;
-            }
-        }
-
-        curY = std::max(leftY, rightY) + 18.0f;
-    }
-
-    // =========================================================================
-    // 4.5 TOP TRACKS (FULL WIDTH, BLUE->CYAN GRADIENT BAR)
-    // =========================================================================
-    {
-        const auto chartTracks = buildTopTracksChart(tracksPeriod_);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        ImGui::SetCursorPos(ImVec2(padX, curY));
-        const ImVec2 hPos = ImGui::GetCursorScreenPos();
-        AddClippedText(dl, fBold, 17.5f, hPos, pageW - 180.0f, U32(ColTextPrimary), u8"Топ треков");
-        RenderLastFmPeriodCombo("##StatsTracksPerBtn", "##StatsTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY - 2.0f);
-        curY += 32.0f;
-
-        if (chartTracks.empty()) {
-            ImGui::SetCursorPos(ImVec2(padX, curY));
-            ImGui::PushFont(fBody);
-            ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
-            ImGui::PopFont();
-            curY += 36.0f;
-        } else {
-            renderTopTracksRows(chartTracks, 5, curY);
-
-            curY += 8.0f;
-            if (chartTracks.size() > 5) {
-                const char* moreLbl = u8"Ещё треки";
-                const ImVec2 mSz = fSmall->CalcTextSizeA(13.0f, 200.0f, 0.0f, moreLbl);
-                const float mbW = mSz.x + 22.0f;
-                ImGui::SetCursorPos(ImVec2(padX + pageW - mbW, curY));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
-                const ImVec2 bMin = ImGui::GetCursorScreenPos();
-                if (ImGui::Button("##MoreTracksBtn", ImVec2(mbW, 24.0f))) {
-                    subView_ = SubView::AllTracks;
-                    scrollResetPending_ = true;
-                }
-                const bool mHov = ImGui::IsItemHovered();
-                if (mHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::PopStyleColor(2);
-                const ImU32 linkCol = U32(mHov ? ColAccentHover : ColAccent);
-                dl->AddText(fSmall, 13.0f, ImVec2(bMin.x + 4.0f, bMin.y + 4.0f), linkCol, moreLbl);
-                DrawChevronRight(dl, ImVec2(bMin.x + mbW - 8.0f, bMin.y + 12.0f), 4.0f, linkCol);
-                curY += 28.0f;
-            }
-        }
-        curY += 18.0f;
-    }
+    curY += matrixH + 18.0f;
 
     // =========================================================================
     // 4.8 ACTIVITY FEED SECTION (moved BELOW Top Tracks)

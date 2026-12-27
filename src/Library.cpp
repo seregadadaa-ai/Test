@@ -859,6 +859,7 @@ void Library::LoadIndex() {
         const auto& js = doc["settings"];
         loadedSettings.autoRemoveListenLaterOnComplete = js.value("autoRemoveListenLaterOnComplete", false);
         loadedSettings.enableStatsCounting = js.value("enableStatsCounting", true);
+        loadedSettings.listenCountMode = std::clamp(js.value("listenCountMode", 0), 0, 1);
         loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
         loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
     }
@@ -979,6 +980,7 @@ void Library::SaveIndex() {
     nlohmann::json settingsJson = {
         { "autoRemoveListenLaterOnComplete", settingsCopy.autoRemoveListenLaterOnComplete },
         { "enableStatsCounting", settingsCopy.enableStatsCounting },
+        { "listenCountMode", std::clamp(settingsCopy.listenCountMode, 0, 1) },
         { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
         { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) }
     };
@@ -2072,6 +2074,7 @@ AppSettings Library::GetSettings() const {
 
 void Library::SetSettings(const AppSettings& settings) {
     AppSettings sanitized = settings;
+    sanitized.listenCountMode = std::clamp(sanitized.listenCountMode, 0, 1);
     sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
     sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
     bool changed = false;
@@ -2079,6 +2082,7 @@ void Library::SetSettings(const AppSettings& settings) {
         std::lock_guard<std::mutex> lock(dataMutex_);
         if (settings_.autoRemoveListenLaterOnComplete != sanitized.autoRemoveListenLaterOnComplete ||
             settings_.enableStatsCounting != sanitized.enableStatsCounting ||
+            settings_.listenCountMode != sanitized.listenCountMode ||
             settings_.minListenPercent != sanitized.minListenPercent ||
             settings_.minListenSeconds != sanitized.minListenSeconds) {
             settings_ = sanitized;
@@ -2237,6 +2241,7 @@ void Library::SaveStats() {
 }
 
 void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds) {
+    if (!GetSettings().enableStatsCounting) return;
     ListenEvent ev;
     ev.trackPath = track.filePath;
     ev.title = track.title;

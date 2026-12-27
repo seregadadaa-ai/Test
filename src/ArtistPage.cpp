@@ -329,6 +329,9 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
         }
     } else {
         visualAlbumIndex_ = 0.0f;
+        blurActiveCoverPath_.clear();
+        blurPrevCoverPath_.clear();
+        blurFadeAlpha_ = 1.0f;
     }
 
     albumCardHoverAnim_.assign(albums_.size(), 0.0f);
@@ -579,28 +582,82 @@ void ArtistPage::Render(
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    // Draw blurred cover of the selected album strictly inside ##ArtistLeftCol bounds
+    // Draw smooth crossfading blurred cover of the selected album across the ENTIRE ##ArtistLeftCol column
     {
         ImDrawList* leftBgDl = ImGui::GetWindowDrawList();
         const ImVec2 leftMin = ImGui::GetWindowPos();
         const ImVec2 leftMax(leftMin.x + leftW, leftMin.y + bodyH);
-        std::string leftCoverPath;
+
+        std::string targetCoverPath;
         if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb) {
-            leftCoverPath = albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath;
+            const auto& selAlb = albums_[static_cast<size_t>(selectedAlbumIdx_)];
+            targetCoverPath = selAlb.coverPath;
+            if (targetCoverPath.empty()) {
+                for (const auto& t : selAlb.tracks) {
+                    if (!t.coverPath.empty()) {
+                        targetCoverPath = t.coverPath;
+                        break;
+                    }
+                }
+            }
         }
-        ID3D11ShaderResourceView* leftBlurSrv = leftCoverPath.empty() ? nullptr : textures.GetBlurredTexture(leftCoverPath);
-        if (leftBlurSrv && leftW > 1.0f && bodyH > 1.0f) {
+
+        // Kick off async blur decode for target cover without flashing black if it's not ready yet
+        ID3D11ShaderResourceView* targetSrv = targetCoverPath.empty() ? nullptr : textures.GetBlurredTexture(targetCoverPath);
+        if (targetSrv && targetCoverPath != blurActiveCoverPath_) {
+            blurPrevCoverPath_ = blurActiveCoverPath_;
+            blurActiveCoverPath_ = targetCoverPath;
+            blurFadeAlpha_ = blurPrevCoverPath_.empty() ? 1.0f : 0.0f;
+        } else if (blurActiveCoverPath_.empty() && !targetCoverPath.empty() && targetSrv) {
+            blurActiveCoverPath_ = targetCoverPath;
+            blurFadeAlpha_ = 1.0f;
+        }
+
+        const float dtBlur = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
+        if (blurFadeAlpha_ < 1.0f) {
+            blurFadeAlpha_ = std::min(1.0f, blurFadeAlpha_ + dtBlur * 4.5f);
+            if (blurFadeAlpha_ >= 0.999f) {
+                blurFadeAlpha_ = 1.0f;
+                blurPrevCoverPath_.clear();
+            }
+        }
+
+        ID3D11ShaderResourceView* prevSrv = (blurFadeAlpha_ < 1.0f && !blurPrevCoverPath_.empty())
+            ? textures.GetBlurredTexture(blurPrevCoverPath_)
+            : nullptr;
+        ID3D11ShaderResourceView* activeSrv = !blurActiveCoverPath_.empty()
+            ? textures.GetBlurredTexture(blurActiveCoverPath_)
+            : targetSrv;
+
+        auto drawBlurredFill = [&](ID3D11ShaderResourceView* srv, int alpha) {
+            if (!srv || alpha <= 0 || leftW <= 1.0f || bodyH <= 1.0f) return;
             ImVec2 uv0(0.0f, 0.0f);
             ImVec2 uv1(1.0f, 1.0f);
-            ComputeArtistAspectFillUv(leftBlurSrv, leftW, bodyH, uv0, uv1);
+            ComputeArtistAspectFillUv(srv, leftW, bodyH, uv0, uv1);
+            const ImU32 tint = IM_COL32(255, 255, 255, std::clamp(alpha, 0, 255));
             if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                 leftBgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 200), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, leftMax, uv0, uv1, tint, 10.0f);
                 leftBgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
             } else {
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 200), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, leftMax, uv0, uv1, tint, 10.0f);
             }
-            leftBgDl->AddRectFilled(leftMin, leftMax, IM_COL32(15, 20, 28, 125), 10.0f);
+        };
+
+        if (prevSrv) {
+            drawBlurredFill(prevSrv, 235);
+        }
+        if (activeSrv) {
+            const float inv = 1.0f - blurFadeAlpha_;
+            const float eased = 1.0f - inv * inv; // smooth ease-out dissolve
+            drawBlurredFill(activeSrv, static_cast<int>(std::lround(eased * 235.0f)));
+        }
+        if (prevSrv || activeSrv) {
+            // Subtle dark glass vertical gradient scrim so vibrant colors shine through while album text stays crisp
+            leftBgDl->AddRectFilledMultiColor(
+                leftMin, leftMax,
+                IM_COL32(10, 14, 20, 118), IM_COL32(10, 14, 20, 118),
+                IM_COL32(10, 14, 20, 152), IM_COL32(10, 14, 20, 152));
         }
     }
 
@@ -661,15 +718,15 @@ void ArtistPage::Render(
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
         const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
-        const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 27, 36, 155));
-        const ImVec4 cardHov(32.0f / 255.0f, 43.0f / 255.0f, 58.0f / 255.0f, 195.0f / 255.0f);
-        const ImVec4 cardSel(27.0f / 255.0f, 42.0f / 255.0f, 62.0f / 255.0f, 200.0f / 255.0f);
+        const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(14, 19, 26, 126));
+        const ImVec4 cardHov(26.0f / 255.0f, 36.0f / 255.0f, 50.0f / 255.0f, 168.0f / 255.0f);
+        const ImVec4 cardSel(20.0f / 255.0f, 34.0f / 255.0f, 52.0f / 255.0f, 178.0f / 255.0f);
         const ImVec4 fillCol = isSelected
             ? LerpVec4(cardSel, cardHov, anim * 0.35f)
             : LerpVec4(cardBase, cardHov, anim);
         const ImVec4 brdCol = isSelected
             ? ColAccent
-            : LerpVec4(colLeftGlassBorder, ImVec4(1.0f, 1.0f, 1.0f, 0.22f), anim);
+            : LerpVec4(ImVec4(1.0f, 1.0f, 1.0f, 0.10f), ImVec4(1.0f, 1.0f, 1.0f, 0.28f), anim);
         ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), 8.0f);
         ldl->AddRect(cMin, cMax, ToU32(brdCol), 8.0f, 0, isSelected ? 1.6f : 1.0f);
 

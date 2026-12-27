@@ -1047,14 +1047,15 @@ std::string MusicPlayerUI::GetAlbumBackButtonLabel() const {
 
 bool MusicPlayerUI::DoesTrackQualifyForStats(const TrackItem& tr, double realSec) const {
     if (!appSettings_.enableStatsCounting) return false;
-    const double dur = tr.durationSeconds;
-    const double minSecReq = (dur > 0.0)
-        ? std::min<double>(static_cast<double>(std::clamp(appSettings_.minListenSeconds, 5, 180)), dur)
-        : static_cast<double>(std::clamp(appSettings_.minListenSeconds, 5, 180));
+    const double dur = (tr.durationSeconds > 0.0) ? tr.durationSeconds : audio_.GetTotalSeconds();
+    if (appSettings_.listenCountMode == 1) {
+        const double minSecReq = static_cast<double>(std::clamp(appSettings_.minListenSeconds, 5, 180));
+        return realSec >= minSecReq;
+    }
     const double pctFrac = static_cast<double>(std::clamp(appSettings_.minListenPercent, 10, 100)) / 100.0;
-    if (realSec < minSecReq) return false;
-    if (dur > 0.0 && realSec < dur * pctFrac) return false;
-    return true;
+    if (dur <= 0.0) return realSec >= 5.0;
+    const double eps = (appSettings_.minListenPercent >= 100) ? 0.15 : 0.0;
+    return realSec >= std::max(0.5, dur * pctFrac - eps);
 }
 
 void MusicPlayerUI::HandleListenLaterTrackCompleted(const std::string& filePath, double listenedSec, double durationSec, bool reachedNaturalEnd) {
@@ -1671,6 +1672,13 @@ void MusicPlayerUI::Render() {
     if (!currentPlayingPath_.empty() && audio_.IsPlaying() && !isSeeking_) {
         currentTrackPlayAccumSec_ += static_cast<double>(std::clamp(io.DeltaTime, 0.0f, 0.25f));
         discographyPage_.RecordTrackProgress(currentPlayingPath_, audio_.GetCurrentSeconds(), audio_.GetTotalSeconds(), false);
+        if (!currentTrackPlayRecorded_ && appSettings_.enableStatsCounting) {
+            const TrackItem* curTr = FindTrackByPath(currentPlayingPath_);
+            if (curTr && DoesTrackQualifyForStats(*curTr, currentTrackPlayAccumSec_)) {
+                currentTrackPlayRecorded_ = true;
+                library_.RecordListenEvent(*curTr, NowUnixSeconds(), currentTrackPlayAccumSec_);
+            }
+        }
     }
 
     constexpr ImGuiWindowFlags rootFlags =
@@ -4581,7 +4589,7 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-    ImGui::BeginChild("##SettingsCardStats", ImVec2(cardW, 206.0f), ImGuiChildFlags_Border);
+    ImGui::BeginChild("##SettingsCardStats", ImVec2(cardW, 256.0f), ImGuiChildFlags_Border);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
@@ -4597,23 +4605,40 @@ void MusicPlayerUI::RenderSettingsTab() {
     }
 
     ImGui::BeginDisabled(!appSettings_.enableStatsCounting);
-    ImGui::SetCursorPos(ImVec2(18.0f, 84.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 82.0f));
+    ImGui::TextColored(ColTextSecond, u8"Режим засчитывания прослушивания:");
+    ImGui::SetCursorPos(ImVec2(18.0f, 104.0f));
+    if (ImGui::RadioButton(u8"По проценту прослушивания", &appSettings_.listenCountMode, 0)) {
+        appSettings_.listenCountMode = 0;
+        settingsChanged = true;
+    }
+    ImGui::SameLine(0.0f, 18.0f);
+    if (ImGui::RadioButton(u8"По минимальному времени (сек)", &appSettings_.listenCountMode, 1)) {
+        appSettings_.listenCountMode = 1;
+        settingsChanged = true;
+    }
+
+    ImGui::BeginDisabled(appSettings_.listenCountMode != 0);
+    ImGui::SetCursorPos(ImVec2(18.0f, 136.0f));
     ImGui::TextColored(ColTextSecond, u8"Минимальный процент прослушивания");
-    ImGui::SetCursorPos(ImVec2(18.0f, 106.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 158.0f));
     ImGui::SetNextItemWidth(std::max(180.0f, cardW - 140.0f));
     if (ImGui::SliderInt("##MinListenPercent", &appSettings_.minListenPercent, 10, 100, "%d%%")) {
         appSettings_.minListenPercent = std::clamp(appSettings_.minListenPercent, 10, 100);
         settingsChanged = true;
     }
+    ImGui::EndDisabled();
 
-    ImGui::SetCursorPos(ImVec2(18.0f, 138.0f));
+    ImGui::BeginDisabled(appSettings_.listenCountMode != 1);
+    ImGui::SetCursorPos(ImVec2(18.0f, 190.0f));
     ImGui::TextColored(ColTextSecond, u8"Минимальное время прослушивания (сек)");
-    ImGui::SetCursorPos(ImVec2(18.0f, 160.0f));
+    ImGui::SetCursorPos(ImVec2(18.0f, 212.0f));
     ImGui::SetNextItemWidth(std::max(180.0f, cardW - 140.0f));
     if (ImGui::SliderInt("##MinListenSeconds", &appSettings_.minListenSeconds, 5, 180, u8"%d сек")) {
         appSettings_.minListenSeconds = std::clamp(appSettings_.minListenSeconds, 5, 180);
         settingsChanged = true;
     }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
     ImGui::PopFont();
     ImGui::EndChild();

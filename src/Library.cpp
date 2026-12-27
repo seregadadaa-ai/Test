@@ -81,6 +81,19 @@ bool IsSupportedAudioExt(const std::string& lowerExt) {
     return TextUtil::IsSupportedAudioExtension(lowerExt);
 }
 
+std::string CanonicalPathKey(const std::string& utf8Path) {
+    if (utf8Path.empty()) return {};
+    const std::wstring wide = TextUtil::Utf8ToWide(utf8Path);
+    if (!wide.empty()) {
+        std::error_code ec;
+        const fs::path canon = fs::weakly_canonical(fs::path(wide), ec);
+        if (!ec && !canon.empty()) {
+            return TextUtil::NormalizePathForCompare(TextUtil::WideToUtf8(canon.wstring()));
+        }
+    }
+    return TextUtil::NormalizePathForCompare(utf8Path);
+}
+
 uint32_t ReadBE32(const unsigned char* p) {
     return (static_cast<uint32_t>(p[0]) << 24) |
            (static_cast<uint32_t>(p[1]) << 16) |
@@ -784,6 +797,9 @@ void Library::LoadIndex() {
 
     std::vector<TrackItem> loaded;
     loaded.reserve(doc["tracks"].size());
+    std::unordered_map<std::string, size_t> seenTrackIndexByKey;
+    seenTrackIndexByKey.reserve(doc["tracks"].size());
+    bool hadDuplicateTracks = false;
 
     int fallbackIdx = 0;
     for (const auto& j : doc["tracks"]) {
@@ -809,6 +825,27 @@ void Library::LoadIndex() {
         t.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
         ++fallbackIdx;
         PopulateDerivedFields(t);
+
+        const std::string canonKey = CanonicalPathKey(t.filePath);
+        auto dupIt = seenTrackIndexByKey.find(canonKey);
+        if (dupIt != seenTrackIndexByKey.end()) {
+            hadDuplicateTracks = true;
+            TrackItem& existing = loaded[dupIt->second];
+            if (existing.rating == 0 && t.rating > 0) existing.rating = t.rating;
+            if (!existing.isSkipped && t.isSkipped) existing.isSkipped = true;
+            if (existing.customTags.empty() && !t.customTags.empty()) {
+                existing.customTags = t.customTags;
+                existing.customTagsLower = t.customTagsLower;
+            }
+            if (existing.coverPath.empty() && !t.coverPath.empty()) existing.coverPath = t.coverPath;
+            if (existing.lastPlayedTimestamp < t.lastPlayedTimestamp) existing.lastPlayedTimestamp = t.lastPlayedTimestamp;
+            if (existing.addedTimestamp == 0 || (t.addedTimestamp > 0 && t.addedTimestamp < existing.addedTimestamp)) {
+                existing.addedTimestamp = t.addedTimestamp;
+            }
+            if (existing.customOrderIndex > t.customOrderIndex) existing.customOrderIndex = t.customOrderIndex;
+            continue;
+        }
+        seenTrackIndexByKey.emplace(canonKey, loaded.size());
         loaded.push_back(std::move(t));
     }
 
@@ -967,6 +1004,9 @@ void Library::LoadIndex() {
         settings_ = loadedSettings;
     }
     version_.fetch_add(1);
+    if (hadDuplicateTracks) {
+        SaveIndex();
+    }
 }
 
 void Library::SaveIndex() {
@@ -1238,7 +1278,7 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
         std::lock_guard<std::mutex> lock(dataMutex_);
         existingIdx.reserve(tracks_.size());
         for (size_t i = 0; i < tracks_.size(); ++i) {
-            existingIdx[tracks_[i].filePath] = i;
+            existingIdx[CanonicalPathKey(tracks_[i].filePath)] = i;
             if (tracks_[i].customOrderIndex > maxOrder) maxOrder = tracks_[i].customOrderIndex;
         }
     }
@@ -1246,15 +1286,20 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
     std::unordered_map<std::wstring, std::string> folderCoverCache;
     std::vector<TrackItem> newTracks;
     std::unordered_set<std::string> seenResult;
+    std::unordered_set<std::string> seenNewKeys;
 
     for (const auto& entry : filesToImport) {
         const std::string utf8Path = TextUtil::WideToUtf8(entry.first);
-        if (seenResult.insert(utf8Path).second) {
+        const std::string canonKey = CanonicalPathKey(utf8Path);
+        if (seenResult.insert(canonKey).second) {
             resultPaths.push_back(utf8Path);
         }
 
-        auto exIt = existingIdx.find(utf8Path);
+        auto exIt = existingIdx.find(canonKey);
         if (exIt != existingIdx.end()) {
+            continue;
+        }
+        if (!seenNewKeys.insert(canonKey).second) {
             continue;
         }
 
@@ -1268,18 +1313,30 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
     if (!newTracks.empty()) {
         {
             std::lock_guard<std::mutex> lock(dataMutex_);
-            std::unordered_set<std::string> present;
-            present.reserve(tracks_.size());
-            for (const auto& t : tracks_) present.insert(t.filePath);
-
+            std::unordered_map<std::string, size_t> presentIdx;
+            presentIdx.reserve(tracks_.size());
             int curMax = -1;
-            for (const auto& t : tracks_) {
-                if (t.customOrderIndex > curMax) curMax = t.customOrderIndex;
+            for (size_t i = 0; i < tracks_.size(); ++i) {
+                presentIdx[CanonicalPathKey(tracks_[i].filePath)] = i;
+                if (tracks_[i].customOrderIndex > curMax) curMax = tracks_[i].customOrderIndex;
             }
             for (auto& nt : newTracks) {
-                if (present.insert(nt.filePath).second) {
+                const std::string key = CanonicalPathKey(nt.filePath);
+                auto pit = presentIdx.find(key);
+                if (pit == presentIdx.end()) {
                     nt.customOrderIndex = ++curMax;
+                    presentIdx.emplace(key, tracks_.size());
                     tracks_.push_back(std::move(nt));
+                } else {
+                    TrackItem& existing = tracks_[pit->second];
+                    if (existing.title.empty() && !nt.title.empty()) existing.title = nt.title;
+                    if (existing.artist.empty() && !nt.artist.empty()) existing.artist = nt.artist;
+                    if (existing.album.empty() && !nt.album.empty()) existing.album = nt.album;
+                    if (existing.genre.empty() && !nt.genre.empty()) existing.genre = nt.genre;
+                    if (existing.coverPath.empty() && !nt.coverPath.empty()) existing.coverPath = nt.coverPath;
+                    if (existing.durationSeconds <= 0.0 && nt.durationSeconds > 0.0) existing.durationSeconds = nt.durationSeconds;
+                    if (existing.qualityText.empty() && !nt.qualityText.empty()) existing.qualityText = nt.qualityText;
+                    PopulateDerivedFields(existing);
                 }
             }
         }
@@ -1714,7 +1771,7 @@ void Library::ScanWorker(std::wstring folderWide) {
         std::lock_guard<std::mutex> lock(dataMutex_);
         existingMap.reserve(tracks_.size());
         for (const auto& t : tracks_) {
-            existingMap[t.filePath] = t;
+            existingMap[CanonicalPathKey(t.filePath)] = t;
             if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
         }
     }
@@ -1760,7 +1817,8 @@ void Library::ScanWorker(std::wstring folderWide) {
         }
 
         const std::string utf8Path = TextUtil::WideToUtf8(entry.path);
-        auto it = existingMap.find(utf8Path);
+        const std::string canonKey = CanonicalPathKey(utf8Path);
+        auto it = existingMap.find(canonKey);
         if (it != existingMap.end() && it->second.fileSizeBytes == entry.size &&
             !it->second.qualityText.empty() && !it->second.genre.empty()) {
             continue;
@@ -1781,7 +1839,7 @@ void Library::ScanWorker(std::wstring folderWide) {
             parsed.customOrderIndex = ++maxOrder;
         }
 
-        existingMap[utf8Path] = std::move(parsed);
+        existingMap[canonKey] = std::move(parsed);
         ++newlyAddedOrUpdated;
 
         if (newlyAddedOrUpdated % 150 == 0) {

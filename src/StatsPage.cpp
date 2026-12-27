@@ -1658,7 +1658,12 @@ void StatsPage::Render(
                 }
             }
             const float navTotalW = wPrev + 8.0f + midW + 4.0f + wNext;
-            const float navX = std::max(padX + 200.0f, padX + pageW - navTotalW);
+            const float perPgW10 = CalcPillButtonWidth(fSmall, "10##PgCnt10", 8.0f);
+            const float perPgW15 = CalcPillButtonWidth(fSmall, "15##PgCnt15", 8.0f);
+            const float perPgW20 = CalcPillButtonWidth(fSmall, "20##PgCnt20", 8.0f);
+            const float perPgLblW = fSmall->CalcTextSizeA(12.5f, 160.0f, 0.0f, u8"На стр.:").x + 8.0f;
+            const float perPgTotalW = perPgLblW + perPgW10 + perPgW15 + perPgW20 + 8.0f;
+            const float navX = std::max(padX + 180.0f, padX + pageW - navTotalW - 20.0f - perPgTotalW);
 
             ImGui::SetCursorPos(ImVec2(navX, ioY));
             ImGui::BeginDisabled(pageRef <= 0);
@@ -1697,6 +1702,8 @@ void StatsPage::Render(
                 scrollResetPending_ = true;
             }
             ImGui::EndDisabled();
+
+            renderItemsPerPageSelector(padX + pageW, ioY + 1.0f, pageRef);
             ioY += 38.0f;
         };
 
@@ -1704,15 +1711,14 @@ void StatsPage::Render(
             const ChartPeriod prevP = artistsPeriod_;
             const float comboW = RenderLastFmPeriodCombo("##SubArtistsPerBtn", "##SubArtistsPerPopup", artistsPeriod_, fSmall, padX + pageW, curY);
             if (artistsPeriod_ != prevP) { artistsPage_ = 0; scrollResetPending_ = true; }
-            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, artistsPage_);
-            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 12.0f, curY);
             const auto allTopArtists = buildTopArtists(artistsPeriod_);
             const int totalPages = std::max(1, (static_cast<int>(allTopArtists.size()) + itemsPerPage_ - 1) / itemsPerPage_);
             artistsPage_ = std::clamp(artistsPage_, 0, totalPages - 1);
 
             ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все исполнители");
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 36.0f), U32(ColTextPrimary), u8"Все исполнители");
             curY += 38.0f;
             if (allTopArtists.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
@@ -1724,7 +1730,9 @@ void StatsPage::Render(
                 for (size_t pi = startIdx; pi < endIdx; ++pi) {
                     const auto& it = allTopArtists[pi];
                     const std::string ph = artistPhotos.GetOrRequestPhotoPath(it.artist);
-                    textures.GetOrRequest(!ph.empty() ? ph : it.coverPath, it.trackPath);
+                    if (!ph.empty()) {
+                        textures.GetOrRequest(ph);
+                    }
                 }
                 renderArtistTilesGrid(allTopArtists, startIdx, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
                 renderPaginationBar(static_cast<int>(allTopArtists.size()), artistsPage_, curY);
@@ -1733,15 +1741,14 @@ void StatsPage::Render(
             const ChartPeriod prevP = albumsPeriod_;
             const float comboW = RenderLastFmPeriodCombo("##SubAlbumsPerBtn", "##SubAlbumsPerPopup", albumsPeriod_, fSmall, padX + pageW, curY);
             if (albumsPeriod_ != prevP) { albumsPage_ = 0; scrollResetPending_ = true; }
-            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, albumsPage_);
-            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 12.0f, curY);
             const auto allTopAlbums = buildTopAlbumsChart(albumsPeriod_);
             const int totalPages = std::max(1, (static_cast<int>(allTopAlbums.size()) + itemsPerPage_ - 1) / itemsPerPage_);
             albumsPage_ = std::clamp(albumsPage_, 0, totalPages - 1);
 
             ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все альбомы");
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 36.0f), U32(ColTextPrimary), u8"Все альбомы");
             curY += 38.0f;
             if (allTopAlbums.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
@@ -1760,15 +1767,14 @@ void StatsPage::Render(
             const ChartPeriod prevP = tracksPeriod_;
             const float comboW = RenderLastFmPeriodCombo("##SubTracksPerBtn", "##SubTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY);
             if (tracksPeriod_ != prevP) { tracksPage_ = 0; scrollResetPending_ = true; }
-            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, tracksPage_);
-            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 12.0f, curY);
             const auto allTopTracks = buildTopTracksChart(tracksPeriod_);
             const int totalPages = std::max(1, (static_cast<int>(allTopTracks.size()) + itemsPerPage_ - 1) / itemsPerPage_);
             tracksPage_ = std::clamp(tracksPage_, 0, totalPages - 1);
 
             ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все треки");
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 36.0f), U32(ColTextPrimary), u8"Все треки");
             curY += 38.0f;
             if (allTopTracks.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));

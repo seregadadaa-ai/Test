@@ -97,6 +97,17 @@ public:
     void RecordTrackProgress(const std::string& filePath, double currentSec, double totalSec, bool forceSave = false);
     int GetTrackMaxPercent(const std::string& filePath) const;
     bool LookupTrackInfo(const std::string& filePath, TrackItem& outTrack) const;
+    bool ContainsTrackOrAlbum(const std::string& filePath, const std::string& artistLower, const std::string& albumLower) const;
+    uint64_t GetSignature() const {
+        uint64_t h = static_cast<uint64_t>(discographies_.size()) * 1099511628211ULL;
+        for (const auto& d : discographies_) {
+            h ^= static_cast<uint64_t>(d.releases.size()) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            for (const auto& r : d.releases) {
+                h ^= static_cast<uint64_t>(r.tracks.size()) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            }
+        }
+        return h;
+    }
     void Render(
         HWND hwnd,
         Library& library,

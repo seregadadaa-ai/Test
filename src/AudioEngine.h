@@ -2,12 +2,9 @@
 
 #include <array>
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
-#include <thread>
 
 struct ma_device;
 struct ma_engine;
@@ -68,15 +65,32 @@ public:
     bool IsOutputActive() const;
 
 private:
-    static constexpr int kDeclickSampleCount = 882;    // ~20 ms raised-cosine fade-in at 44.1 kHz
-    static constexpr int kSeekFadeOutSamples = 882;    // ~20 ms raised-cosine fade-out before seek/pause/end
-    static constexpr int kSeekSilenceSamples = 132;    // ~3 ms pure zero-silence bridge during decoder seek
-    static constexpr size_t kFftRingSize = 4096;       // Power of two lock-free PCM ring buffer
+    enum class TransitionState : int {
+        Playing = 0,
+        FadeOut = 1,
+        SeekAndSilence = 2,
+        FadeIn = 3
+    };
+
+    enum class PendingAction : int {
+        None = 0,
+        Seek = 1,
+        Pause = 2,
+        SeekEnd = 3,
+        SwitchTrack = 4,
+        Stop = 5,
+        Restart = 6
+    };
+
+    static constexpr int kFadeOutFrames = 1024;   // ~23 ms smooth fade-out at 44.1 kHz
+    static constexpr int kSilenceFrames = 256;    // ~5.8 ms pure zero-silence bridge after seek/switch
+    static constexpr int kFadeInFrames = 1024;    // ~23 ms smooth fade-in at 44.1 kHz
+    static constexpr size_t kFftRingSize = 4096;  // Power of two lock-free PCM ring buffer
 
     void DestroySlotLocked(int slot);
-    void ReapExpiredFadeSlotsLocked();
-    void SeekWorkerLoop();
-    void CancelPendingSeek();
+    void ExecutePendingActionInCallback();
+    void ResetAgcState();
+    void ArmFadeOutLocked(PendingAction action);
 
     mutable std::mutex mutex_;
     std::mutex audioCbMutex_;
@@ -85,27 +99,26 @@ private:
     ma_device* device_ = nullptr;
     ma_sound* sounds_[2] = { nullptr, nullptr };
     bool slotAllocated_[2] = { false, false };
-    bool slotFadingOut_[2] = { false, false };
     std::string slotFilePath_[2];
-    std::chrono::steady_clock::time_point slotFadeStopAt_[2]{};
     int activeSlot_ = 0;
 
-    std::atomic<int> declickFadeInSamples_{ 0 };
-    std::atomic<int> seekFadeOutRemaining_{ 0 };
-    std::atomic<int> seekSilenceRemaining_{ 0 };
-    std::atomic<bool> seekFadeOutComplete_{ false };
-    std::atomic<bool> mutedForSeek_{ false };
-    std::atomic<bool> hasPendingSeek_{ false };
-    std::atomic<uint64_t> seekGeneration_{ 0 };
-    std::atomic<double> pendingSeekSeconds_{ 0.0 };
-    std::atomic<bool> seekWorkerStop_{ false };
-    std::mutex seekMutex_;
-    std::condition_variable seekCv_;
-    std::thread seekWorker_;
+    // Staged sound prepared off the audio thread for clickless track switching
+    ma_sound* pendingSound_ = nullptr;
+    std::string pendingSoundPath_;
+    double pendingSoundDuration_ = 0.0;
 
+    // Frame-accurate callback state machine (zero clicks on seek, pause, stop, or track switch)
+    std::atomic<int> state_{ static_cast<int>(TransitionState::Playing) };
+    std::atomic<int> pendingAction_{ static_cast<int>(PendingAction::None) };
+    std::atomic<double> pendingSeekSeconds_{ 0.0 };
+    std::atomic<uint64_t> pendingSeekFrame_{ 0 };
+    std::atomic<bool> pendingSeekFrameValid_{ false };
+    std::atomic<bool> actionExecutedInSilence_{ false };
+    std::atomic<int> fadeCounter_{ 0 };
+    std::atomic<int> silenceCounter_{ 0 };
     std::atomic<bool> seekRequestedEnd_{ false };
-    std::atomic<bool> pendingSeekEndFade_{ false };
-    std::atomic<bool> pendingPauseFade_{ false };
+
+    // Optional AGC / RMS normalization state (reset to neutral during silence bridge)
     std::atomic<bool> normalizationEnabled_{ false };
     float normRmsSq_ = 0.025f;
     float normGain_ = 1.0f;
@@ -124,5 +137,6 @@ private:
     bool suppressEndedCheck_ = false;
     float volume_ = 0.75f;
     double cachedDurationSeconds_ = 0.0;
+    uint32_t activeSampleRate_ = 44100;
     std::string currentFilePath_;
 };

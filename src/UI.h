@@ -62,7 +62,7 @@ private:
     void LoadFonts();
 
     void SyncLibraryIfNeeded();
-    void RebuildFilteredTracks();
+    void RebuildFilteredTracks(bool force = false);
     void SortFilteredTracks();
     void RebuildLookupMap();
 
@@ -80,7 +80,8 @@ private:
     void RenderClearPlaylistConfirmModal();
     void RenderDeleteQueueSelectedConfirmModal();
     void RenderListenLaterConfirmModal();
-    float RenderCurrentlyListeningSection(float padX, float availW, float startY);
+    void RebuildCurrentlyListeningCache(bool forDiscography);
+    float RenderCurrentlyListeningSection(float padX, float availW, float startY, bool filterToDiscography = false);
 
     void RenderTracksTab();
     void RenderDiscographyTab();
@@ -190,6 +191,25 @@ private:
     float settingsSavedFeedbackTimer_ = 0.0f;
     float listeningProgressSaveTimer_ = 0.0f;
     bool currentlyListeningExpanded_ = false;
+    struct CurrentlyListeningCard {
+        std::string key;
+        bool isAlbum = false;
+        std::string title;
+        std::string subtitle;
+        std::string coverPath;
+        float progress = 0.0f;
+        int64_t lastUpdated = 0;
+        ListeningProgressItem resumeTarget;
+    };
+    bool clCacheDirtyListenLater_ = true;
+    bool clCacheDirtyDisco_ = true;
+    int clLastMode_ = -1;
+    uint64_t clLastDiscoSig_ = 0;
+    std::vector<CurrentlyListeningCard> clCardsListenLater_;
+    std::vector<CurrentlyListeningCard> clCardsDisco_;
+    std::vector<std::string> clOrderListenLater_;
+    std::vector<std::string> clOrderDisco_;
+    std::string tracksCacheKey_;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
     // Filtered & sorted view indices
@@ -286,6 +306,7 @@ private:
     bool repeatOffActive_ = true;
     int repeatRemaining_ = 0;
     int repeatEditValue_ = 0;
+    int repeatModalTargetQueueIdx_ = -1;
     bool openRepeatModalRequested_ = false;
     bool focusRepeatInput_ = false;
     bool shuffleEnabled_ = false;

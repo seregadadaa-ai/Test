@@ -37,7 +37,7 @@ public:
     // from audioFilePath's embedded tags (or folder cover). Keeps only the active track's HD texture in RAM/VRAM.
     ID3D11ShaderResourceView* GetOriginalCoverTexture(const std::string& audioFilePath);
 
-    // Returns cached 48x48 box-blurred SRV immediately, or schedules async decode+blur and returns nullptr.
+    // Returns cached 160x160 multi-pass blurred SRV immediately, or schedules async decode+blur and returns nullptr.
     ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path);
 
     // Releases normal, HD, original & blurred cached textures for utf8Path so the next request reloads fresh pixels.

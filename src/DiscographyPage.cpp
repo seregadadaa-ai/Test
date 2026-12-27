@@ -747,6 +747,30 @@ bool DiscographyPage::LookupTrackInfo(const std::string& filePath, TrackItem& ou
     return false;
 }
 
+bool DiscographyPage::ContainsTrackOrAlbum(const std::string& filePath, const std::string& artistLower, const std::string& albumLower) const {
+    if (discographies_.empty()) return false;
+    const std::string targetNorm = filePath.empty() ? std::string() : TextUtil::NormalizePathForCompare(filePath);
+    for (const auto& disc : discographies_) {
+        for (const auto& rel : disc.releases) {
+            if (!targetNorm.empty()) {
+                for (const auto& tr : rel.tracks) {
+                    if (TextUtil::NormalizePathForCompare(tr.filePath) == targetNorm) {
+                        return true;
+                    }
+                }
+            }
+            if (!albumLower.empty() && TextUtil::ToLowerUtf8(TextUtil::Trim(rel.title)) == albumLower) {
+                if (artistLower.empty() ||
+                    TextUtil::ToLowerUtf8(TextUtil::Trim(rel.artist)) == artistLower ||
+                    TextUtil::ToLowerUtf8(TextUtil::Trim(disc.artistName)) == artistLower) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool DiscographyPage::ReplaceTrackAudioFile(
     HWND hwnd,
     ArtistDiscography& disc,
@@ -1368,38 +1392,48 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             modalStudioInputs_.erase(modalStudioInputs_.begin() + removeStudioIdx);
         }
 
-        // Dashed "+ Добавить ещё студийный альбом" button (strictly centered vertically)
+        // Standard centered "+ Добавить ещё студийный альбом" button (32px height, normal FramePadding)
         {
-            const float addAlbH = std::max(38.0f, std::ceil(smallLineH + 18.0f));
+            const float addAlbH = 32.0f;
             const ImVec2 dMin = ImGui::GetCursorScreenPos();
             const ImVec2 dMax(dMin.x + innerW, dMin.y + addAlbH);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.082f, 0.114f, 0.157f, 0.55f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.118f, 0.173f, 0.255f, 0.78f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.082f, 0.114f, 0.157f, 0.65f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.118f, 0.173f, 0.255f, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.150f, 0.220f, 0.320f, 0.95f));
             ImGui::PushStyleColor(ImGuiCol_Text, ColAccentHover);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
             ImGui::PushFont(fSmall);
             if (ImGui::Button(u8"+ Добавить ещё студийный альбом", ImVec2(innerW, addAlbH))) {
                 modalStudioInputs_.push_back(StudioAlbumInput{});
             }
             ImGui::PopFont();
-            ImGui::PopStyleVar(4);
-            ImGui::PopStyleColor(3);
-            DrawDashedRect(ImGui::GetWindowDrawList(), dMin, dMax, IM_COL32(72, 108, 158, 175), 1.0f, 5.0f, 4.0f);
+            ImGui::PopStyleVar(3);
+            ImGui::PopStyleColor(4);
+            DrawDashedRect(ImGui::GetWindowDrawList(), dMin, dMax, IM_COL32(72, 108, 158, 185), 1.0f, 5.0f, 4.0f);
         }
 
         ImGui::Dummy(ImVec2(0.0f, 16.0f));
         ImGui::Separator();
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+        // Optional categories container: ZERO fixed height! Border drawn strictly from real group bounds.
+        const float optInnerW = std::max(200.0f, innerW - 28.0f);
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
+        const int bgSlot = bdl->VtxBuffer.Size;
+        bdl->ChannelsSplit(2);
+        bdl->ChannelsSetCurrent(1);
+
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14.0f);
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
 
         ImGui::PushFont(fBold);
         ImGui::TextColored(ColTextSecond, u8"Дополнительные категории релизов (необязательно)");
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
-        // Pure sequential ImGui layout with crisp spacing between category label and input field
         auto renderOptFolderRow = [&](const char* id, const char* title, const char* hint, std::string& field) {
             ImGui::PushID(id);
             ImGui::PushFont(fSmall);
@@ -1407,7 +1441,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-            const float inputW = std::max(140.0f, innerW - browseW - 10.0f);
+            const float inputW = std::max(120.0f, optInnerW - browseW - 10.0f);
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
@@ -1426,7 +1460,6 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
             ImGui::PushFont(fSmall);
             if (ImGui::Button(u8"Обзор...##OptBr", ImVec2(browseW, inputH))) {
@@ -1434,10 +1467,10 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
                 if (!picked.empty()) field = picked;
             }
             ImGui::PopFont();
-            ImGui::PopStyleVar(4);
+            ImGui::PopStyleVar(3);
             ImGui::PopStyleColor(3);
 
-            ImGui::Dummy(ImVec2(0.0f, 15.0f));
+            ImGui::Dummy(ImVec2(0.0f, 12.0f));
             ImGui::PopID();
         };
 
@@ -1449,19 +1482,36 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         renderOptFolderRow("cat_demo", u8"Демо (Demo)", u8"Опциональная папка с демо-записями (Demo)...", modalDemoFolder_);
         renderOptFolderRow("cat_unrel", u8"Неизданное (Unreleased)", u8"Опциональная папка с неизданными треками (Unreleased)...", modalUnreleasedFolder_);
 
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        ImGui::EndGroup();
+
+        const ImVec2 grpMin = ImGui::GetItemRectMin();
+        const ImVec2 grpMax = ImGui::GetItemRectMax();
+        const ImVec2 frameMin(grpMin.x - 14.0f, grpMin.y);
+        const ImVec2 frameMax(frameMin.x + innerW, grpMax.y);
+
+        (void)bgSlot;
+        bdl->ChannelsSetCurrent(0);
+        bdl->AddRectFilled(frameMin, frameMax, IM_COL32(19, 26, 35, 255), 8.0f);
+        bdl->AddRect(frameMin, frameMax, ToU32(ColBorder), 8.0f, 0, 1.0f);
+        bdl->ChannelsMerge();
+
         if (!modalErrorText_.empty()) {
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColDanger, "%s", modalErrorText_.c_str());
             ImGui::PopFont();
         }
-        ImGui::Dummy(ImVec2(0.0f, 16.0f));
+        ImGui::Dummy(ImVec2(0.0f, 18.0f));
 
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
 
-        // Modal footer bar
+        // Modal footer bar with solid opaque background so scrolled content never overlaps buttons
+        const ImVec2 footMin(winPos.x + 1.0f, winPos.y + winH - kFooterH);
+        const ImVec2 footMax(winPos.x + winW - 1.0f, winPos.y + winH - 1.0f);
+        dl->AddRectFilled(footMin, footMax, IM_COL32(17, 23, 31, 255), 10.0f, ImDrawFlags_RoundCornersBottom);
         dl->AddLine(ImVec2(winPos.x, winPos.y + winH - kFooterH), ImVec2(winPos.x + winW, winPos.y + winH - kFooterH), ToU32(ColBorder), 1.0f);
         const float cancelW = 92.0f;
         const float addW = 112.0f;

@@ -817,9 +817,14 @@ void SpekPage::Render(
         TextUtil::NormalizePathForCompare(liveTargetPath_) == TextUtil::NormalizePathForCompare(currentPlayingPath);
 
     const bool isAudioPlaying = (audio && audio->IsOutputActive());
-    // Zero background CPU load: FFT runs ONLY after user clicks "Проверить текущий трек" AND audio is actively playing.
-    if (trackMatchesLive && isAudioPlaying && viewMode_ == ViewMode::Spectrum) {
+    // Live FFT runs strictly for 10.0 seconds during active playback, then freezes on the last frame.
+    if (trackMatchesLive && isAudioPlaying && !liveFrozenAfterLimit_ && viewMode_ == ViewMode::Spectrum) {
+        liveElapsedSec_ += dt;
         UpdateLiveSpectrum(audio, dt);
+        if (liveElapsedSec_ >= kLiveAutoStopSec) {
+            liveElapsedSec_ = kLiveAutoStopSec;
+            liveFrozenAfterLimit_ = true;
+        }
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -905,6 +910,8 @@ void SpekPage::Render(
         liveTargetPath_ = currentPlayingPath;
         liveInitialized_ = false;
         liveHasSignal_ = false;
+        liveFrozenAfterLimit_ = false;
+        liveElapsedSec_ = 0.0f;
         StartAnalysis(currentPlayingPath);
     }
     ImGui::PopStyleColor(4);
@@ -918,10 +925,12 @@ void SpekPage::Render(
     if (ImGui::Button(pickLbl, ImVec2(pickBtnW, btnH))) {
         const std::string chosen = PickAudioFileDialog(hwnd);
         if (!chosen.empty()) {
-            liveModeEnabled_ = false;
-            liveTargetPath_.clear();
+            liveModeEnabled_ = true;
+            liveTargetPath_ = chosen;
             liveInitialized_ = false;
             liveHasSignal_ = false;
+            liveFrozenAfterLimit_ = false;
+            liveElapsedSec_ = 0.0f;
             StartAnalysis(chosen);
         }
     }

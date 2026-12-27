@@ -121,5 +121,8 @@ private:
     bool liveInitialized_ = false;
     bool liveHasSignal_ = false;
     bool liveModeEnabled_ = false;
+    bool liveFrozenAfterLimit_ = false;
+    float liveElapsedSec_ = 0.0f;
+    static constexpr float kLiveAutoStopSec = 10.0f;
     std::string liveTargetPath_;
 };

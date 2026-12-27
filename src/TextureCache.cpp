@@ -226,13 +226,13 @@ void SeparableBoxBlur1DVertical(
     }
 }
 
-void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, int h, float satBoost = 1.15f, int radius = 6) {
+void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, int h, float satBoost = 1.18f, int radius = 9) {
     if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
     const int safeRadius = std::clamp(radius, 1, std::max(1, std::min(w, h) / 4));
     std::vector<unsigned char> tmp(rgba.size());
 
-    // 3 separable running-sum box passes closely approximate a silky Gaussian blur
-    for (int pass = 0; pass < 3; ++pass) {
+    // 4 separable running-sum box passes approximate a silky-smooth Gaussian blur without banding
+    for (int pass = 0; pass < 4; ++pass) {
         SeparableBoxBlur1DHorizontal(rgba.data(), tmp.data(), w, h, safeRadius);
         SeparableBoxBlur1DVertical(tmp.data(), rgba.data(), w, h, safeRadius);
     }
@@ -643,9 +643,9 @@ void TextureCache::WorkerLoop() {
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
                 if (req.variant == Variant::Blurred) {
-                    constexpr int kBlurDim = 256;
+                    constexpr int kBlurDim = 160;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.14f, 6);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.18f, 10);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;

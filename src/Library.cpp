@@ -903,6 +903,26 @@ void Library::LoadIndex() {
         }
     }
 
+    std::unordered_map<std::string, ListeningProgressItem> loadedProgress;
+    if (doc.contains("listeningProgress") && doc["listeningProgress"].is_array()) {
+        for (const auto& jp : doc["listeningProgress"]) {
+            if (!jp.is_object()) continue;
+            ListeningProgressItem item;
+            item.filePath = jp.value("filePath", "");
+            item.title = jp.value("title", "");
+            item.artist = jp.value("artist", "");
+            item.album = jp.value("album", "");
+            item.coverPath = jp.value("coverPath", "");
+            item.positionSeconds = jp.value("positionSeconds", 0.0);
+            item.durationSeconds = jp.value("durationSeconds", 0.0);
+            item.completed = jp.value("completed", false);
+            item.lastUpdated = jp.value("lastUpdated", static_cast<int64_t>(0));
+            if (!item.filePath.empty()) {
+                loadedProgress[TextUtil::NormalizePathForCompare(item.filePath)] = std::move(item);
+            }
+        }
+    }
+
     AppSettings loadedSettings;
     if (doc.contains("settings") && doc["settings"].is_object()) {
         const auto& js = doc["settings"];
@@ -911,15 +931,26 @@ void Library::LoadIndex() {
         loadedSettings.listenCountMode = std::clamp(js.value("listenCountMode", 0), 0, 1);
         loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
         loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
-        const int fallbackScale = std::clamp(js.value("tracksRowScale", 2), 0, 3);
-        const int unifiedScale = std::clamp(js.value("uiScale", fallbackScale), 0, 3);
+        const int rawScale = js.value("uiScale", js.value("tracksRowScale", 1));
+        const int scaleVersion = js.value("scaleV2", 0);
+        int unifiedScale = 1;
+        if (scaleVersion >= 1) {
+            unifiedScale = std::clamp(rawScale, 0, 2);
+        } else {
+            // Migrate legacy 0=Tiny,1=Small,2=Medium,3=Large -> 0=Small,1=Medium,2=Large
+            unifiedScale = std::clamp(rawScale <= 1 ? 0 : (rawScale - 1), 0, 2);
+        }
         loadedSettings.uiScale = unifiedScale;
         loadedSettings.tracksRowScale = unifiedScale;
         loadedSettings.ratingsScale = unifiedScale;
-        loadedSettings.statsCardSize = std::clamp(unifiedScale == 0 ? 0 : (unifiedScale - 1), 0, 2);
+        loadedSettings.statsCardSize = unifiedScale;
         loadedSettings.enableVolumeNormalization = js.value("enableVolumeNormalization", false);
         loadedSettings.enableSpekTab = js.value("enableSpekTab", true);
         loadedSettings.volume = std::clamp(js.value("volume", 0.75f), 0.0f, 1.0f);
+        loadedSettings.showCurrentlyListening = js.value("showCurrentlyListening", true);
+        loadedSettings.currentlyListeningInListenLater = js.value("currentlyListeningInListenLater", true);
+        loadedSettings.currentlyListeningInDiscography = js.value("currentlyListeningInDiscography", true);
+        loadedSettings.currentlyListeningMode = std::clamp(js.value("currentlyListeningMode", 2), 0, 2);
     }
 
     {
@@ -932,6 +963,7 @@ void Library::LoadIndex() {
         listenLaterListenedTracks_ = std::move(loadedLaterListenedTracks);
         listenLaterListenedAlbums_ = std::move(loadedLaterListenedAlbums);
         albumRatings_ = std::move(loadedAlbumRatings);
+        listeningProgress_ = std::move(loadedProgress);
         settings_ = loadedSettings;
     }
     version_.fetch_add(1);
@@ -974,6 +1006,7 @@ void Library::SaveIndex() {
     std::unordered_set<std::string> laterListenedTracksCopy;
     std::unordered_set<std::string> laterListenedAlbumsCopy;
     std::unordered_map<std::string, int> albumRatingsCopy;
+    std::unordered_map<std::string, ListeningProgressItem> progressCopy;
     AppSettings settingsCopy;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -983,6 +1016,7 @@ void Library::SaveIndex() {
         laterListenedTracksCopy = listenLaterListenedTracks_;
         laterListenedAlbumsCopy = listenLaterListenedAlbums_;
         albumRatingsCopy = albumRatings_;
+        progressCopy = listeningProgress_;
         settingsCopy = settings_;
     }
 
@@ -1035,24 +1069,45 @@ void Library::SaveIndex() {
         }
     }
 
-    const int uScale = std::clamp(settingsCopy.uiScale, 0, 3);
+    nlohmann::json progressJson = nlohmann::json::array();
+    for (const auto& kv : progressCopy) {
+        const auto& p = kv.second;
+        progressJson.push_back({
+            { "filePath", p.filePath },
+            { "title", p.title },
+            { "artist", p.artist },
+            { "album", p.album },
+            { "coverPath", p.coverPath },
+            { "positionSeconds", p.positionSeconds },
+            { "durationSeconds", p.durationSeconds },
+            { "completed", p.completed },
+            { "lastUpdated", p.lastUpdated }
+        });
+    }
+
+    const int uScale = std::clamp(settingsCopy.uiScale, 0, 2);
     nlohmann::json settingsJson = {
         { "autoRemoveListenLaterOnComplete", settingsCopy.autoRemoveListenLaterOnComplete },
         { "enableStatsCounting", settingsCopy.enableStatsCounting },
         { "listenCountMode", std::clamp(settingsCopy.listenCountMode, 0, 1) },
         { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
         { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) },
+        { "scaleV2", 1 },
         { "uiScale", uScale },
-        { "statsCardSize", std::clamp(uScale == 0 ? 0 : (uScale - 1), 0, 2) },
+        { "statsCardSize", uScale },
         { "tracksRowScale", uScale },
         { "ratingsScale", uScale },
         { "enableVolumeNormalization", settingsCopy.enableVolumeNormalization },
         { "enableSpekTab", settingsCopy.enableSpekTab },
-        { "volume", std::clamp(settingsCopy.volume, 0.0f, 1.0f) }
+        { "volume", std::clamp(settingsCopy.volume, 0.0f, 1.0f) },
+        { "showCurrentlyListening", settingsCopy.showCurrentlyListening },
+        { "currentlyListeningInListenLater", settingsCopy.currentlyListeningInListenLater },
+        { "currentlyListeningInDiscography", settingsCopy.currentlyListeningInDiscography },
+        { "currentlyListeningMode", std::clamp(settingsCopy.currentlyListeningMode, 0, 2) }
     };
 
     nlohmann::json root = {
-        { "version", 5 },
+        { "version", 6 },
         { "tracks", std::move(arr) },
         { "tabs", std::move(tabsJson) },
         { "listenLaterTracks", std::move(laterTracksCopy) },
@@ -1060,6 +1115,7 @@ void Library::SaveIndex() {
         { "listenLaterListenedTracks", std::move(laterListenedTracksJson) },
         { "listenLaterListenedAlbums", std::move(laterListenedAlbumsJson) },
         { "albumRatings", std::move(albumRatingsJson) },
+        { "listeningProgress", std::move(progressJson) },
         { "settings", std::move(settingsJson) }
     };
 
@@ -1831,29 +1887,29 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
     map.reserve(tracks.size() / 12 + 16);
 
     for (const auto& t : tracks) {
-        const std::string primaryName = TextUtil::ExtractPrimaryArtist(t.artist);
-        const std::string primaryLower = TextUtil::ToLowerUtf8(primaryName);
-        auto it = map.find(primaryLower);
-        if (it == map.end()) {
-            ArtistAgg agg;
-            agg.item.name = primaryName;
-            agg.item.nameLower = primaryLower;
-            agg.item.coverPath = t.coverPath;
-            agg.item.trackCount = 1;
-            agg.item.totalDurationSeconds = t.durationSeconds;
-            agg.albumKeys.insert(t.albumLower);
-            map.emplace(primaryLower, std::move(agg));
-        } else {
-            auto& agg = it->second;
-            agg.item.trackCount += 1;
-            agg.item.totalDurationSeconds += t.durationSeconds;
-            agg.albumKeys.insert(t.albumLower);
-            if (agg.item.coverPath.empty() && !t.coverPath.empty()) {
-                agg.item.coverPath = t.coverPath;
-            }
-            // Prefer exact primary name if track is solo (no feat./;)
-            if (t.artistLower == primaryLower && agg.item.name != t.artist) {
-                agg.item.name = t.artist;
+        // Split joint/feat. artist strings so each participating artist gets this track on their own card
+        const std::vector<std::string> participants = TextUtil::SplitArtists(t.artist);
+        for (const auto& artistName : participants) {
+            const std::string artistLower = TextUtil::ToLowerUtf8(artistName);
+            auto it = map.find(artistLower);
+            if (it == map.end()) {
+                ArtistAgg agg;
+                agg.item.name = artistName;
+                agg.item.nameLower = artistLower;
+                agg.item.coverPath.clear(); // Artist cards strictly use official Deezer portraits, never album covers
+                agg.item.trackCount = 1;
+                agg.item.totalDurationSeconds = t.durationSeconds;
+                agg.albumKeys.insert(t.albumLower);
+                map.emplace(artistLower, std::move(agg));
+            } else {
+                auto& agg = it->second;
+                agg.item.trackCount += 1;
+                agg.item.totalDurationSeconds += t.durationSeconds;
+                agg.albumKeys.insert(t.albumLower);
+                // Prefer exact casing from solo tracks
+                if (t.artistLower == artistLower && agg.item.name != t.artist) {
+                    agg.item.name = t.artist;
+                }
             }
         }
     }
@@ -2154,11 +2210,12 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
     sanitized.listenCountMode = std::clamp(sanitized.listenCountMode, 0, 1);
     sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
     sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
-    sanitized.uiScale = std::clamp(sanitized.uiScale, 0, 3);
+    sanitized.uiScale = std::clamp(sanitized.uiScale, 0, 2);
     sanitized.tracksRowScale = sanitized.uiScale;
     sanitized.ratingsScale = sanitized.uiScale;
-    sanitized.statsCardSize = std::clamp(sanitized.uiScale == 0 ? 0 : (sanitized.uiScale - 1), 0, 2);
+    sanitized.statsCardSize = sanitized.uiScale;
     sanitized.volume = std::clamp(sanitized.volume, 0.0f, 1.0f);
+    sanitized.currentlyListeningMode = std::clamp(sanitized.currentlyListeningMode, 0, 2);
     bool changed = forceSave;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2173,10 +2230,91 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
             settings_.ratingsScale != sanitized.ratingsScale ||
             settings_.enableVolumeNormalization != sanitized.enableVolumeNormalization ||
             settings_.enableSpekTab != sanitized.enableSpekTab ||
+            settings_.showCurrentlyListening != sanitized.showCurrentlyListening ||
+            settings_.currentlyListeningInListenLater != sanitized.currentlyListeningInListenLater ||
+            settings_.currentlyListeningInDiscography != sanitized.currentlyListeningInDiscography ||
+            settings_.currentlyListeningMode != sanitized.currentlyListeningMode ||
             std::fabs(settings_.volume - sanitized.volume) > 0.0005f) {
             changed = true;
         }
         settings_ = sanitized;
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::GetListeningProgressSnapshot(std::vector<ListeningProgressItem>& out) const {
+    out.clear();
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    out.reserve(listeningProgress_.size());
+    for (const auto& kv : listeningProgress_) {
+        out.push_back(kv.second);
+    }
+}
+
+void Library::UpdateListeningProgress(const ListeningProgressItem& item, bool forceSave) {
+    if (item.filePath.empty()) return;
+    const std::string key = TextUtil::NormalizePathForCompare(item.filePath);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        auto it = listeningProgress_.find(key);
+        if (it == listeningProgress_.end()) {
+            listeningProgress_.emplace(key, item);
+            changed = true;
+        } else {
+            auto& cur = it->second;
+            if (cur.completed != item.completed ||
+                std::fabs(cur.positionSeconds - item.positionSeconds) >= 1.5 ||
+                (forceSave && std::fabs(cur.positionSeconds - item.positionSeconds) >= 0.25)) {
+                cur.filePath = item.filePath;
+                if (!item.title.empty()) cur.title = item.title;
+                if (!item.artist.empty()) cur.artist = item.artist;
+                if (!item.album.empty()) cur.album = item.album;
+                if (!item.coverPath.empty()) cur.coverPath = item.coverPath;
+                cur.positionSeconds = item.positionSeconds;
+                if (item.durationSeconds > 0.0) cur.durationSeconds = item.durationSeconds;
+                cur.completed = item.completed;
+                cur.lastUpdated = item.lastUpdated;
+                changed = true;
+            }
+        }
+    }
+    if (changed && forceSave) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::MarkListeningTrackCompleted(const std::string& utf8FilePath) {
+    if (utf8FilePath.empty()) return;
+    const std::string key = TextUtil::NormalizePathForCompare(utf8FilePath);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        auto it = listeningProgress_.find(key);
+        if (it != listeningProgress_.end() && !it->second.completed) {
+            it->second.completed = true;
+            it->second.positionSeconds = it->second.durationSeconds;
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::ClearListeningProgress() {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (!listeningProgress_.empty()) {
+            listeningProgress_.clear();
+            changed = true;
+        }
     }
     if (changed) {
         version_.fetch_add(1);

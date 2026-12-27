@@ -40,7 +40,8 @@ public:
         std::function<void()> onExitMiniMode,
         std::function<void()> onToggleAlwaysOnTop,
         std::function<bool()> onIsAlwaysOnTop,
-        std::function<void()> onDragMiniWindow);
+        std::function<void()> onDragMiniWindow,
+        std::function<void()> onResetMiniSize);
     void Render();
     void OnTrackEnded();
 
@@ -77,7 +78,9 @@ private:
     void RenderTabNameModal();
     void RenderCustomTagsModal();
     void RenderClearPlaylistConfirmModal();
+    void RenderDeleteQueueSelectedConfirmModal();
     void RenderListenLaterConfirmModal();
+    float RenderCurrentlyListeningSection(float padX, float availW, float startY);
 
     void RenderTracksTab();
     void RenderDiscographyTab();
@@ -138,6 +141,8 @@ private:
     void PersistVolumeSetting(bool immediate = false);
     bool DoesTrackQualifyForStats(const TrackItem& tr, double realSec, bool atNaturalEnd = false) const;
     void HandleListenLaterTrackCompleted(const std::string& filePath, double listenedSec, double durationSec, bool reachedNaturalEnd);
+    void SaveCurrentListeningProgress(bool forceSave = false, double overridePosSec = -1.0, double overrideDurSec = -1.0);
+    void ResumeListeningProgressItem(const ListeningProgressItem& item);
 
     HWND hwnd_ = nullptr;
     AudioEngine& audio_;
@@ -152,6 +157,7 @@ private:
     std::function<void()> onToggleAlwaysOnTop_;
     std::function<bool()> onIsAlwaysOnTop_;
     std::function<void()> onDragMiniWindow_;
+    std::function<void()> onResetMiniSize_;
     bool miniModeActive_ = false;
     bool miniVolumePopupOpen_ = false;
     bool miniQueuePopupOpen_ = false;
@@ -177,10 +183,13 @@ private:
     std::unordered_set<std::string> listenLaterListenedTracks_;
     std::unordered_set<std::string> listenLaterListenedAlbums_;
     std::unordered_map<std::string, int> albumRatings_;
+    std::vector<ListeningProgressItem> listeningProgress_;
     AppSettings appSettings_;
     AppSettings pendingSettings_;
     bool pendingSettingsInitialized_ = false;
     float settingsSavedFeedbackTimer_ = 0.0f;
+    float listeningProgressSaveTimer_ = 0.0f;
+    bool currentlyListeningExpanded_ = false;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
     // Filtered & sorted view indices
@@ -326,6 +335,7 @@ private:
     float queueDropFlashAnim_ = 0.0f;
     float queueDropPulsePhase_ = 0.0f;
     bool openClearPlaylistModalRequested_ = false;
+    bool openDeleteQueueSelectedModalRequested_ = false;
 
     enum class ListenLaterConfirmAction {
         None,

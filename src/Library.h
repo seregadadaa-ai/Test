@@ -108,6 +108,12 @@ public:
     AppSettings GetSettings() const;
     void SetSettings(const AppSettings& settings, bool forceSave = false);
 
+    // "Сейчас слушаю" (Currently Listening) progress persisted in library.json
+    void GetListeningProgressSnapshot(std::vector<ListeningProgressItem>& out) const;
+    void UpdateListeningProgress(const ListeningProgressItem& item, bool forceSave = false);
+    void MarkListeningTrackCompleted(const std::string& utf8FilePath);
+    void ClearListeningProgress();
+
 private:
     void EnsureDirectories();
     void EnsureDefaultTabsLocked();
@@ -130,6 +136,7 @@ private:
     std::unordered_set<std::string> listenLaterListenedTracks_;
     std::unordered_set<std::string> listenLaterListenedAlbums_;
     std::unordered_map<std::string, int> albumRatings_;
+    std::unordered_map<std::string, ListeningProgressItem> listeningProgress_;
     AppSettings settings_;
 
     mutable std::mutex statsMutex_;

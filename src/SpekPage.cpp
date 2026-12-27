@@ -808,9 +808,19 @@ void SpekPage::Render(
     const SpekPageFonts& fonts,
     AudioEngine* audio) {
     UploadPendingTextureIfReady(textures.GetDevice());
-    (void)audio;
-    // Zero background CPU load: NEVER run automatic live FFT while listening.
-    // Analysis runs strictly on a background std::thread when user clicks "Проверить текущий трек" or "Выбрать аудио...".
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.05f);
+
+    const bool trackMatchesLive =
+        liveModeEnabled_ &&
+        !liveTargetPath_.empty() &&
+        !currentPlayingPath.empty() &&
+        TextUtil::NormalizePathForCompare(liveTargetPath_) == TextUtil::NormalizePathForCompare(currentPlayingPath);
+
+    const bool isAudioPlaying = (audio && audio->IsOutputActive());
+    // Zero background CPU load: FFT runs ONLY after user clicks "Проверить текущий трек" AND audio is actively playing.
+    if (trackMatchesLive && isAudioPlaying && viewMode_ == ViewMode::Spectrum) {
+        UpdateLiveSpectrum(audio, dt);
+    }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 120.0f || avail.y < 120.0f) return;
@@ -891,6 +901,10 @@ void SpekPage::Render(
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
     ImGui::PushStyleColor(ImGuiCol_Border, hasCurrentTrack ? ColAccentHover : ColBorder);
     if (ImGui::Button(currLbl, ImVec2(currBtnW, btnH))) {
+        liveModeEnabled_ = true;
+        liveTargetPath_ = currentPlayingPath;
+        liveInitialized_ = false;
+        liveHasSignal_ = false;
         StartAnalysis(currentPlayingPath);
     }
     ImGui::PopStyleColor(4);
@@ -904,6 +918,10 @@ void SpekPage::Render(
     if (ImGui::Button(pickLbl, ImVec2(pickBtnW, btnH))) {
         const std::string chosen = PickAudioFileDialog(hwnd);
         if (!chosen.empty()) {
+            liveModeEnabled_ = false;
+            liveTargetPath_.clear();
+            liveInitialized_ = false;
+            liveHasSignal_ = false;
             StartAnalysis(chosen);
         }
     }
@@ -950,7 +968,9 @@ void SpekPage::Render(
     const float plotOuterW = std::max(80.0f, avail.x - 24.0f);
     const float plotOuterH = std::max(80.0f, avail.y - headerH - 22.0f);
 
-    if (analyzing_.load()) {
+    const bool showLiveNow = (viewMode_ == ViewMode::Spectrum && trackMatchesLive);
+
+    if (analyzing_.load() && !showLiveNow) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
@@ -972,7 +992,7 @@ void SpekPage::Render(
         return;
     }
 
-    if (hasData_ && !activeResult_.ok) {
+    if (hasData_ && !activeResult_.ok && !showLiveNow) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColVerdictBadBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
@@ -982,7 +1002,7 @@ void SpekPage::Render(
         return;
     }
 
-    if (!hasData_) {
+    if (!hasData_ && !showLiveNow) {
         // Clean idle grid with zero background CPU load until user starts an analysis
         const float axisLeftIdle = 42.0f;
         const float axisRightIdle = 14.0f;
@@ -1091,8 +1111,11 @@ void SpekPage::Render(
             dl->AddText(fSmall, 12.0f, ImVec2(lx, py1 + 6.0f), ToU32(ColTextMuted), ft.lbl);
         }
 
-        // Static analyzed FFT curve (no automatic live wave / zero background CPU load)
-        const auto& curve = activeResult_.logCurveDb;
+        // Live FFT wave when user clicked "Проверить текущий трек" (animates on Play, freezes on Pause);
+        // otherwise static analyzed FFT curve for external file.
+        const std::vector<float>& curve = (showLiveNow && liveInitialized_ && liveCurveDb_.size() >= 2)
+            ? liveCurveDb_
+            : activeResult_.logCurveDb;
         if (curve.size() >= 2) {
             const size_t n = curve.size();
             std::vector<ImVec2> pts(n);

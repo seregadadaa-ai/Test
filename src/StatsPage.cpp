@@ -1173,29 +1173,22 @@ void StatsPage::Render(
         std::unordered_map<std::string, RankedEntry> map;
         for (const auto& ev : allEvents) {
             if (cut > 0 && ev.timestamp < cut) continue;
-            const std::string artistTrim = TextUtil::Trim(ev.artist);
-            if (artistTrim.empty()) continue;
-            const std::string aLower = TextUtil::ToLowerUtf8(artistTrim);
-            auto& entry = map[aLower];
-            if (entry.key.empty()) {
-                entry.key = aLower;
-                entry.title = artistTrim;
-                entry.artist = artistTrim;
-                for (const auto& al : allAlbums) {
-                    if (al.artistLower == aLower && !al.coverPath.empty()) {
-                        entry.coverPath = al.coverPath;
-                        break;
-                    }
+            const std::vector<std::string> parts = TextUtil::SplitArtists(ev.artist);
+            for (const auto& rawPart : parts) {
+                const std::string artistTrim = TextUtil::Trim(rawPart);
+                if (artistTrim.empty()) continue;
+                const std::string aLower = TextUtil::ToLowerUtf8(artistTrim);
+                auto& entry = map[aLower];
+                if (entry.key.empty()) {
+                    entry.key = aLower;
+                    entry.title = artistTrim;
+                    entry.artist = artistTrim;
+                    // Strictly no album cover fallback for artist photos.
+                    entry.coverPath.clear();
+                    entry.trackPath.clear();
                 }
-                if (entry.coverPath.empty()) {
-                    auto pit = pathToIndex.find(ev.trackPath);
-                    if (pit != pathToIndex.end() && pit->second < allTracks.size()) {
-                        entry.coverPath = allTracks[pit->second].coverPath;
-                        entry.trackPath = ev.trackPath;
-                    }
-                }
+                entry.playCount += 1;
             }
-            entry.playCount += 1;
         }
         std::vector<RankedEntry> out;
         out.reserve(map.size());
@@ -1289,24 +1282,22 @@ void StatsPage::Render(
     constexpr int kOverviewCols = 4;
     const float overviewTileSz = std::max(64.0f, std::floor((overviewColW - overviewTileGap * static_cast<float>(kOverviewCols - 1)) / static_cast<float>(kOverviewCols)));
 
-    // Unified 4-step global scale (0=Tiny, 1=Small, 2=Medium, 3=Large) synced across the whole app
+    // Unified 3-step global scale (0=Small, 1=Medium, 2=Large) synced across the whole app
     AppSettings appSettings = library.GetSettings();
-    const int unifiedScale = std::clamp(appSettings.uiScale, 0, 3);
-    const float subTileGap = (unifiedScale == 0) ? 8.0f : ((unifiedScale == 1) ? 10.0f : ((unifiedScale == 2) ? 12.0f : 16.0f));
+    const int unifiedScale = std::clamp(appSettings.uiScale, 0, 2);
+    const float subTileGap = (unifiedScale == 0) ? 10.0f : ((unifiedScale == 1) ? 12.0f : 16.0f);
     int subTileCols = 5;
     if (unifiedScale == 0) {
-        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 108.0f)), 6, 14);
-    } else if (unifiedScale == 1) {
         subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 132.0f)), 5, 12);
-    } else if (unifiedScale == 2) {
+    } else if (unifiedScale == 1) {
         subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 172.0f)), 4, 9);
     } else {
         subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 236.0f)), 3, 6);
     }
     const float subTileSz = std::max(80.0f, std::floor((pageW - subTileGap * static_cast<float>(subTileCols - 1)) / static_cast<float>(subTileCols)));
 
-    const float trackRowBaseH = (unifiedScale == 0) ? 54.0f : ((unifiedScale == 1) ? 62.0f : ((unifiedScale == 2) ? 68.0f : 78.0f));
-    const float trackCoverSz = (unifiedScale == 0) ? 34.0f : ((unifiedScale == 1) ? 40.0f : ((unifiedScale == 2) ? 44.0f : 54.0f));
+    const float trackRowBaseH = (unifiedScale == 0) ? 62.0f : ((unifiedScale == 1) ? 68.0f : 78.0f);
+    const float trackCoverSz = (unifiedScale == 0) ? 40.0f : ((unifiedScale == 1) ? 44.0f : 54.0f);
 
     auto renderTopTracksRows = [&](const std::vector<RankedEntry>& chartTracks, size_t startOffset, size_t maxShow, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1436,9 +1427,19 @@ void StatsPage::Render(
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
             const std::string onlinePhoto = artistPhotos.GetOrRequestPhotoPath(item.artist);
-            const std::string& resolvedImg = !onlinePhoto.empty() ? onlinePhoto : item.coverPath;
-            const std::string initials = MakeInitials(item.artist);
-            DrawCoverSquareTile(textures, dl, resolvedImg, pMin, pMax, rounding, item.trackPath, initials.c_str(), fHeader);
+            ID3D11ShaderResourceView* artistTex = !onlinePhoto.empty() ? textures.GetOrRequest(onlinePhoto) : nullptr;
+            if (artistTex) {
+                dl->AddImageRounded(reinterpret_cast<ImTextureID>(artistTex), pMin, pMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
+            } else {
+                dl->AddRectFilled(pMin, pMax, IM_COL32(28, 38, 54, 255), rounding);
+                const float cx = (pMin.x + pMax.x) * 0.5f;
+                const float cy = (pMin.y + pMax.y) * 0.44f;
+                const float headR = std::max(10.0f, tileSz * 0.145f);
+                dl->AddCircleFilled(ImVec2(cx, cy - headR * 0.35f), headR, IM_COL32(84, 102, 128, 220), 28);
+                dl->PushClipRect(pMin, pMax, true);
+                dl->AddCircleFilled(ImVec2(cx, cy + headR * 2.55f), headR * 1.95f, IM_COL32(84, 102, 128, 220), 32);
+                dl->PopClipRect();
+            }
 
             const float gradH = std::min(tileSz * 0.58f, 76.0f);
             dl->AddRectFilledMultiColor(
@@ -1547,37 +1548,32 @@ void StatsPage::Render(
         curY += 44.0f;
 
         auto applyGlobalScale = [&](int newScale) {
-            newScale = std::clamp(newScale, 0, 3);
+            newScale = std::clamp(newScale, 0, 2);
             appSettings.uiScale = newScale;
             appSettings.tracksRowScale = newScale;
             appSettings.ratingsScale = newScale;
-            appSettings.statsCardSize = std::clamp(newScale == 0 ? 0 : (newScale - 1), 0, 2);
-            library.SetSettings(appSettings);
+            appSettings.statsCardSize = newScale;
+            library.SetSettings(appSettings, true);
         };
 
         auto renderCardSizeSwitcher = [&](float rightEdgeX, float posY) -> float {
-            const float wTn = CalcPillButtonWidth(fSmall, u8"Мелкий##CardSzTn", 9.0f);
             const float wSm = CalcPillButtonWidth(fSmall, u8"Маленький##CardSzSm", 9.0f);
             const float wMd = CalcPillButtonWidth(fSmall, u8"Средний##CardSzMd", 9.0f);
             const float wLg = CalcPillButtonWidth(fSmall, u8"Большой##CardSzLg", 9.0f);
-            const float totalW = wTn + wSm + wMd + wLg + 12.0f;
+            const float totalW = wSm + wMd + wLg + 8.0f;
             const float startX = rightEdgeX - totalW;
 
             ImGui::SetCursorPos(ImVec2(startX, posY));
-            if (RenderSegmentedPillButton(u8"Мелкий##CardSzTn", unifiedScale == 0, fSmall, 26.0f, 9.0f)) {
+            if (RenderSegmentedPillButton(u8"Маленький##CardSzSm", unifiedScale == 0, fSmall, 26.0f, 9.0f)) {
                 applyGlobalScale(0);
             }
             ImGui::SameLine(0.0f, 4.0f);
-            if (RenderSegmentedPillButton(u8"Маленький##CardSzSm", unifiedScale == 1, fSmall, 26.0f, 9.0f)) {
+            if (RenderSegmentedPillButton(u8"Средний##CardSzMd", unifiedScale == 1, fSmall, 26.0f, 9.0f)) {
                 applyGlobalScale(1);
             }
             ImGui::SameLine(0.0f, 4.0f);
-            if (RenderSegmentedPillButton(u8"Средний##CardSzMd", unifiedScale == 2, fSmall, 26.0f, 9.0f)) {
+            if (RenderSegmentedPillButton(u8"Большой##CardSzLg", unifiedScale == 2, fSmall, 26.0f, 9.0f)) {
                 applyGlobalScale(2);
-            }
-            ImGui::SameLine(0.0f, 4.0f);
-            if (RenderSegmentedPillButton(u8"Большой##CardSzLg", unifiedScale == 3, fSmall, 26.0f, 9.0f)) {
-                applyGlobalScale(3);
             }
             return totalW;
         };

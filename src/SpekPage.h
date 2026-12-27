@@ -120,4 +120,6 @@ private:
     std::vector<float> liveHann_;
     bool liveInitialized_ = false;
     bool liveHasSignal_ = false;
+    bool liveModeEnabled_ = false;
+    std::string liveTargetPath_;
 };

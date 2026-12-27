@@ -203,9 +203,9 @@ void EnterMiniPlayerMode(HWND hwnd) {
     LONG_PTR miniStyle = (WS_POPUP | WS_THICKFRAME | WS_VISIBLE);
     SetWindowLongPtrW(hwnd, GWL_STYLE, miniStyle);
 
-    int mx = 0, my = 0, mw = 340, mh = 430;
+    int mx = 0, my = 0, mw = 340, mh = 340;
     if (g_HasSavedMiniRect && (g_SavedMiniRect.right - g_SavedMiniRect.left) >= 240 &&
-        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= 280) {
+        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= 260) {
         mx = g_SavedMiniRect.left;
         my = g_SavedMiniRect.top;
         mw = g_SavedMiniRect.right - g_SavedMiniRect.left;
@@ -263,6 +263,29 @@ void ToggleMiniAlwaysOnTop(HWND hwnd) {
             0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+}
+
+void ResetMiniPlayerSize(HWND hwnd) {
+    if (!hwnd || !g_IsMiniMode) return;
+    constexpr int kDefaultSize = 340;
+    RECT wr{};
+    GetWindowRect(hwnd, &wr);
+    const int cx = (wr.left + wr.right) / 2;
+    const int cy = (wr.top + wr.bottom) / 2;
+    int nx = cx - kDefaultSize / 2;
+    int ny = cy - kDefaultSize / 2;
+    RECT wa{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+        nx = std::clamp(nx, static_cast<int>(wa.left), std::max(static_cast<int>(wa.left), static_cast<int>(wa.right) - kDefaultSize));
+        ny = std::clamp(ny, static_cast<int>(wa.top), std::max(static_cast<int>(wa.top), static_cast<int>(wa.bottom) - kDefaultSize));
+    }
+    SetWindowPos(
+        hwnd,
+        g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+        nx, ny, kDefaultSize, kDefaultSize,
+        SWP_NOACTIVATE);
+    GetWindowRect(hwnd, &g_SavedMiniRect);
+    g_HasSavedMiniRect = true;
 }
 
 void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
@@ -587,7 +610,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                 ReleaseCapture();
                 SendMessageW(g_MainHwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
             }
-        });
+        },
+        []() { if (g_MainHwnd) ResetMiniPlayerSize(g_MainHwnd); });
 
     // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.
     if (!startupFile.empty()) {

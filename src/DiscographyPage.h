@@ -83,6 +83,7 @@ struct DiscographyCallbacks {
     std::function<void(const std::string& oldFilePath)> onBeforeReplaceFile;
     std::function<void(const std::string& oldFilePath, const std::string& newFilePath)> onFileReplaced;
     std::function<void(const std::string& filePath)> onRevealInExplorer;
+    std::function<float(float padX, float availW, float startY)> renderCurrentlyListening;
 };
 
 class DiscographyPage {

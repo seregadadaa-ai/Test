@@ -101,19 +101,35 @@ struct CustomTabItem {
     std::vector<SavedAlbumRef> albums;
 };
 
+struct ListeningProgressItem {
+    std::string filePath;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string coverPath;
+    double positionSeconds = 0.0;
+    double durationSeconds = 0.0;
+    bool completed = false;
+    int64_t lastUpdated = 0;
+};
+
 struct AppSettings {
     bool autoRemoveListenLaterOnComplete = false;
     bool enableStatsCounting = true;
     int listenCountMode = 0;     // 0 = percent of duration, 1 = minimum seconds
     int minListenPercent = 50;   // 10..100
     int minListenSeconds = 30;   // 5..180
-    int uiScale = 2;             // Unified global scale: 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
+    int uiScale = 1;             // Unified global scale: 0 = Small, 1 = Medium, 2 = Large
     int statsCardSize = 1;       // Legacy mirror of uiScale for backwards compatibility
-    int tracksRowScale = 2;      // Legacy mirror of uiScale for backwards compatibility
-    int ratingsScale = 2;        // Legacy mirror of uiScale for backwards compatibility
+    int tracksRowScale = 1;      // Legacy mirror of uiScale for backwards compatibility
+    int ratingsScale = 1;        // Legacy mirror of uiScale for backwards compatibility
     bool enableVolumeNormalization = false; // Default OFF
     bool enableSpekTab = true;              // Default ON
     float volume = 0.75f;                   // Persisted master volume [0.0 .. 1.0]
+    bool showCurrentlyListening = true;
+    bool currentlyListeningInListenLater = true;
+    bool currentlyListeningInDiscography = true;
+    int currentlyListeningMode = 2; // 0 = albums only, 1 = tracks only, 2 = albums + tracks
 };
 
 enum class PlaySource {
@@ -155,10 +171,9 @@ enum class SortMode {
 };
 
 enum class RowScale {
-    Tiny,
-    Small,
-    Medium,
-    Large
+    Small = 0,
+    Medium = 1,
+    Large = 2
 };
 
 namespace TextUtil {
@@ -292,39 +307,146 @@ inline std::string NormalizeArtist(const std::string& s) {
     return trimmed.empty() ? u8"Неизвестный исполнитель" : trimmed;
 }
 
-inline std::string ExtractPrimaryArtist(const std::string& artist) {
+inline std::vector<std::string> SplitArtists(const std::string& artist) {
     const std::string trimmed = Trim(artist);
-    if (trimmed.empty()) return u8"Неизвестный исполнитель";
-
-    size_t cutPos = trimmed.size();
-
-    // Split on semicolon first
-    const size_t semi = trimmed.find(';');
-    if (semi != std::string::npos && semi < cutPos) {
-        cutPos = semi;
+    if (trimmed.empty()) {
+        return { u8"Неизвестный исполнитель" };
     }
 
-    // Split on featuring markers (case-insensitive)
-    const std::string lower = ToLowerUtf8(trimmed);
-    const char* markers[] = {
-        " feat. ", " ft. ", " featuring ", " feat ", " ft ",
-        "(feat.", "(ft.", "(featuring ",
-        "[feat.", "[ft.", "[featuring "
+    auto isSepWordChar = [](wchar_t ch) -> bool {
+        return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+               (ch >= L'0' && ch <= L'9') || (ch >= 0x0400 && ch <= 0x04FF);
     };
-    for (const char* m : markers) {
-        const size_t pos = lower.find(m);
-        if (pos != std::string::npos && pos < cutPos) {
-            cutPos = pos;
+
+    const std::wstring wide = Utf8ToWide(trimmed);
+    const std::wstring lower = Utf8ToWide(ToLowerUtf8(trimmed));
+    const size_t n = wide.size();
+
+    auto matchAt = [&](size_t pos, const wchar_t* kw) -> size_t {
+        size_t klen = 0;
+        while (kw[klen] != L'\0') ++klen;
+        if (pos + klen > n) return 0;
+        for (size_t i = 0; i < klen; ++i) {
+            if (lower[pos + i] != kw[i]) return 0;
         }
+        return klen;
+    };
+
+    std::vector<std::string> rawParts;
+    std::wstring current;
+    size_t i = 0;
+    while (i < n) {
+        const wchar_t ch = wide[i];
+
+        // Replace enclosing parens/brackets around feat markers cleanly
+        if (ch == L'(' || ch == L'[' || ch == L')' || ch == L']') {
+            if (ch == L'(' || ch == L'[') {
+                size_t p = i + 1;
+                while (p < n && wide[p] == L' ') ++p;
+                if (matchAt(p, L"feat.") || matchAt(p, L"ft.") || matchAt(p, L"featuring ") ||
+                    matchAt(p, L"feat ") || matchAt(p, L"ft ")) {
+                    if (!current.empty()) {
+                        rawParts.push_back(WideToUtf8(current));
+                        current.clear();
+                    }
+                    i = p;
+                    continue;
+                }
+            } else {
+                // Trim dangling close bracket if we split inside parens
+                if (!current.empty()) {
+                    size_t nextNonSpace = i + 1;
+                    while (nextNonSpace < n && wide[nextNonSpace] == L' ') ++nextNonSpace;
+                    if (nextNonSpace == n || wide[nextNonSpace] == L',' || wide[nextNonSpace] == L';' ||
+                        wide[nextNonSpace] == L'/' || wide[nextNonSpace] == L'&') {
+                        rawParts.push_back(WideToUtf8(current));
+                        current.clear();
+                        ++i;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Single-character delimiters: , ; & / ×
+        if (ch == L',' || ch == L';' || ch == L'&' || ch == L'/' || ch == L'\u00D7') {
+            if (!current.empty()) {
+                rawParts.push_back(WideToUtf8(current));
+                current.clear();
+            }
+            ++i;
+            continue;
+        }
+
+        // Word-boundary feat./ft./featuring/x tokens
+        const bool prevBoundary = (i == 0) || !isSepWordChar(wide[i - 1]);
+        if (prevBoundary) {
+            static const wchar_t* kKw[] = {
+                L"featuring", L"feat.", L"feat", L"ft.", L"ft", L"x"
+            };
+            size_t matchedLen = 0;
+            for (const wchar_t* kw : kKw) {
+                const size_t kl = matchAt(i, kw);
+                if (kl == 0) continue;
+                const size_t endPos = i + kl;
+                const bool nextBoundary = (endPos >= n) || !isSepWordChar(wide[endPos]);
+                // For bare "x", require whitespace on both sides to avoid splitting names like "X Japan"
+                if (kw[0] == L'x' && kw[1] == L'\0') {
+                    const bool leftSp = (i > 0 && wide[i - 1] == L' ');
+                    const bool rightSp = (endPos < n && wide[endPos] == L' ');
+                    if (!leftSp || !rightSp) continue;
+                }
+                if (nextBoundary) {
+                    matchedLen = kl;
+                    break;
+                }
+            }
+            if (matchedLen > 0) {
+                if (!current.empty()) {
+                    rawParts.push_back(WideToUtf8(current));
+                    current.clear();
+                }
+                i += matchedLen;
+                continue;
+            }
+        }
+
+        current.push_back(ch);
+        ++i;
+    }
+    if (!current.empty()) {
+        rawParts.push_back(WideToUtf8(current));
     }
 
-    std::string primary = Trim(trimmed.substr(0, cutPos));
-    // Also strip trailing comma or ampersand remnants if any
-    while (!primary.empty() && (primary.back() == ',' || primary.back() == ';')) {
-        primary.pop_back();
-        primary = Trim(primary);
+    std::vector<std::string> out;
+    std::vector<std::string> seenLower;
+    for (const auto& p : rawParts) {
+        std::string clean = Trim(p);
+        while (!clean.empty() && (clean.front() == '(' || clean.front() == '[' || clean.front() == '-' || clean.front() == '.')) {
+            if (clean.front() == '.') break;
+            clean.erase(clean.begin());
+            clean = Trim(clean);
+        }
+        while (!clean.empty() && (clean.back() == ')' || clean.back() == ']' || clean.back() == ',' || clean.back() == ';')) {
+            clean.pop_back();
+            clean = Trim(clean);
+        }
+        if (clean.empty()) continue;
+        const std::string cl = ToLowerUtf8(clean);
+        if (std::find(seenLower.begin(), seenLower.end(), cl) != seenLower.end()) continue;
+        seenLower.push_back(cl);
+        out.push_back(std::move(clean));
     }
-    return primary.empty() ? trimmed : primary;
+
+    if (out.empty()) {
+        out.push_back(trimmed);
+    }
+    return out;
+}
+
+inline std::string ExtractPrimaryArtist(const std::string& artist) {
+    const auto parts = SplitArtists(artist);
+    return parts.empty() ? u8"Неизвестный исполнитель" : parts.front();
 }
 
 inline std::string NormalizeAlbum(const std::string& s) {

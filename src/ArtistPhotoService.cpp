@@ -101,6 +101,13 @@ bool ContainsForbiddenPromoWord(const std::string& candidateLower) {
         "collection",
         "hits of",
         "best of",
+        "30 years",
+        "25 years",
+        "20 years",
+        "easy music player",
+        "music player",
+        "clair obscur",
+        "expedition 33",
         u8"трибьют",
         u8"юбилей",
         u8"саундтрек",
@@ -225,6 +232,22 @@ void ArtistPhotoService::EnsureCacheDir() {
 
     std::error_code ec;
     fs::create_directories(fs::path(artistsDirWide_), ec);
+
+    // One-time stale artist photo cache cleanup (removes old mismatched album/game/promo portraits)
+    const std::wstring markerWide = artistsDirWide_ + L"\\.cache_v3_deezer_strict";
+    if (!fs::exists(fs::path(markerWide), ec)) {
+        for (const auto& entry : fs::directory_iterator(fs::path(artistsDirWide_), ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            const std::wstring ext = entry.path().extension().wstring();
+            std::wstring extLow = ext;
+            for (wchar_t& ch : extLow) ch = static_cast<wchar_t>(std::towlower(ch));
+            if (extLow == L".jpg" || extLow == L".jpeg" || extLow == L".png" || extLow == L".tmp") {
+                fs::remove(entry.path(), ec);
+            }
+        }
+        const std::string tag = "v3\n";
+        WriteBytesAtomicWide(markerWide, tag);
+    }
 }
 
 std::wstring ArtistPhotoService::SanitizeArtistFileName(const std::string& artistName) {

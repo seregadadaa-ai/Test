@@ -251,8 +251,17 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
     size_t totalTrackCount = 0;
 
     for (const auto& t : allTracks) {
-        const std::string primaryLower = TextUtil::ToLowerUtf8(TextUtil::ExtractPrimaryArtist(t.artist));
-        if (primaryLower != artistLower_ && t.artistLower != artistLower_) continue;
+        const auto artists = TextUtil::SplitArtists(t.artist);
+        bool matches = (t.artistLower == artistLower_);
+        if (!matches) {
+            for (const auto& a : artists) {
+                if (TextUtil::ToLowerUtf8(a) == artistLower_) {
+                    matches = true;
+                    break;
+                }
+            }
+        }
+        if (!matches) continue;
 
         ++totalTrackCount;
         totalSeconds += t.durationSeconds;
@@ -301,14 +310,21 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
         grp.countLabel = TextUtil::FormatTrackCountRu(grp.tracks.size());
     }
 
-    if (!albums_.empty() && !albums_.front().coverPath.empty()) {
-        avatarCoverPath_ = albums_.front().coverPath;
-    }
+    avatarCoverPath_.clear();
 
     topTracks_.reserve(std::min<size_t>(10, totalTrackCount));
     for (const auto& t : allTracks) {
-        const std::string primaryLower = TextUtil::ToLowerUtf8(TextUtil::ExtractPrimaryArtist(t.artist));
-        if (primaryLower != artistLower_ && t.artistLower != artistLower_) continue;
+        const auto artists = TextUtil::SplitArtists(t.artist);
+        bool matches = (t.artistLower == artistLower_);
+        if (!matches) {
+            for (const auto& a : artists) {
+                if (TextUtil::ToLowerUtf8(a) == artistLower_) {
+                    matches = true;
+                    break;
+                }
+            }
+        }
+        if (!matches) continue;
         topTracks_.push_back(t);
     }
     std::sort(topTracks_.begin(), topTracks_.end(), [](const TrackItem& a, const TrackItem& b) {
@@ -480,18 +496,11 @@ void ArtistPage::Render(
     const ImVec2 bPos = ImGui::GetWindowPos();
     const ImVec2 bMax(bPos.x + innerW, bPos.y + bannerH);
 
-    // Subtle atmospheric blurred artist header banner strictly clipped inside ##ArtistHeaderBanner
+    // Banner uses strictly the official Deezer artist photo (never substitutes album/game covers)
     {
-        const std::string& resolvedBannerCover = !artistPhotoOverridePath.empty()
-            ? artistPhotoOverridePath
-            : (!avatarCoverPath_.empty()
-                ? avatarCoverPath_
-                : ((!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb)
-                    ? albums_[static_cast<size_t>(selectedAlbumIdx_)].coverPath
-                    : std::string{}));
-        ID3D11ShaderResourceView* bannerSrv = resolvedBannerCover.empty()
+        ID3D11ShaderResourceView* bannerSrv = artistPhotoOverridePath.empty()
             ? nullptr
-            : textures.GetBlurredTexture(resolvedBannerCover);
+            : textures.GetBlurredTexture(artistPhotoOverridePath);
         const ImVec2 bClipMin(bPos.x + 1.0f, bPos.y + 1.0f);
         const ImVec2 bClipMax(bMax.x - 1.0f, bMax.y - 1.0f);
         bdl->PushClipRect(bClipMin, bClipMax, true);
@@ -510,6 +519,11 @@ void ArtistPage::Render(
                 bPos, bMax,
                 IM_COL32(12, 16, 24, 150), IM_COL32(12, 16, 24, 128),
                 IM_COL32(14, 19, 27, 212), IM_COL32(14, 19, 27, 198));
+        } else {
+            bdl->AddRectFilledMultiColor(
+                bPos, bMax,
+                IM_COL32(22, 30, 44, 255), IM_COL32(18, 25, 38, 255),
+                IM_COL32(14, 19, 28, 255), IM_COL32(17, 24, 36, 255));
         }
         bdl->PopClipRect();
     }
@@ -517,12 +531,23 @@ void ArtistPage::Render(
     const float avatarSize = 64.0f;
     const float avatarX = bPos.x + 20.0f;
     const float avatarY = bPos.y + (bannerH - avatarSize) * 0.5f;
-    const std::string& resolvedAvatar = !artistPhotoOverridePath.empty() ? artistPhotoOverridePath : avatarCoverPath_;
-    DrawCover(textures, resolvedAvatar, avatarX, avatarY, avatarSize, avatarSize * 0.5f,
-        IM_COL32_WHITE, ToU32(ColBorderSoft), 1.5f);
+    if (!artistPhotoOverridePath.empty()) {
+        DrawCover(textures, artistPhotoOverridePath, avatarX, avatarY, avatarSize, avatarSize * 0.5f,
+            IM_COL32_WHITE, ToU32(ColBorderSoft), 1.5f);
+    } else {
+        // Neutral dark circle + crisp vector person silhouette (never uses album cover)
+        const ImVec2 ac(avatarX + avatarSize * 0.5f, avatarY + avatarSize * 0.5f);
+        bdl->AddCircleFilled(ac, avatarSize * 0.5f, IM_COL32(26, 35, 50, 255), 36);
+        bdl->AddCircle(ac, avatarSize * 0.5f, ToU32(ColBorderSoft), 36, 1.5f);
+        const ImU32 silCol = IM_COL32(122, 140, 166, 210);
+        bdl->AddCircleFilled(ImVec2(ac.x, ac.y - 8.5f), 9.5f, silCol, 24);
+        bdl->PathClear();
+        bdl->PathArcTo(ImVec2(ac.x, ac.y + 20.0f), 17.5f, 3.35f, 6.07f, 20);
+        bdl->PathFillConvex(silCol);
+    }
 
     const float nameX = avatarX + avatarSize + 18.0f;
-    const float maxNameW = std::max(120.0f, innerW - (avatarSize + 340.0f));
+    const float maxNameW = std::max(120.0f, innerW - (avatarSize + 168.0f));
     AddClippedText(bdl, fHeader, 24.0f, ImVec2(nameX, bPos.y + 18.0f), maxNameW, ToU32(ColTextPrimary), artistName_.c_str());
 
     const float btnY = 52.0f;
@@ -576,54 +601,6 @@ void ArtistPage::Render(
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(3);
     DrawVectorBackArrow(bdl, ImVec2(bPos.x + backBtnX + 16.0f, bPos.y + 30.0f), 5.2f, ToU32(ColTextSecond));
-
-    // Manual artist photo management buttons (right side below Back button)
-    {
-        const float photoBtnH = 26.0f;
-        const float photoBtnY = 54.0f;
-        const float resetW = 64.0f;
-        const float pickW = 86.0f;
-        const float refreshW = 108.0f;
-        const float pGap = 6.0f;
-        const float resetX = innerW - resetW - 18.0f;
-        const float pickX = resetX - pGap - pickW;
-        const float refreshX = pickX - pGap - refreshW;
-
-        ImGui::PushFont(fSmall);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.12f, 0.19f, 0.86f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
-        ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-
-        ImGui::SetCursorPos(ImVec2(refreshX, photoBtnY));
-        if (ImGui::Button(u8"Обновить фото##RefArtPhoto", ImVec2(refreshW, photoBtnH))) {
-            if (callbacks.onRefreshPhoto) callbacks.onRefreshPhoto(artistName_);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(u8"Очистить кэш и повторно загрузить фото артиста");
-        }
-
-        ImGui::SetCursorPos(ImVec2(pickX, photoBtnY));
-        if (ImGui::Button(u8"Свое фото##PickArtPhoto", ImVec2(pickW, photoBtnH))) {
-            if (callbacks.onPickCustomPhoto) callbacks.onPickCustomPhoto(artistName_);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(u8"Выбрать своё фото исполнителя с диска");
-        }
-
-        ImGui::SetCursorPos(ImVec2(resetX, photoBtnY));
-        if (ImGui::Button(u8"Сброс##ClrArtPhoto", ImVec2(resetW, photoBtnH))) {
-            if (callbacks.onResetPhoto) callbacks.onResetPhoto(artistName_);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(u8"Удалить кэшированное фото этого исполнителя");
-        }
-
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(3);
-        ImGui::PopFont();
-    }
 
     ImGui::EndChild();
 

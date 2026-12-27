@@ -57,6 +57,39 @@ inline ImTextureID ToImTex(ID3D11ShaderResourceView* srv) {
     return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(srv));
 }
 
+void ComputeArtistAspectFillUv(ID3D11ShaderResourceView* srv, float dstW, float dstH, ImVec2& outUv0, ImVec2& outUv1) {
+    outUv0 = ImVec2(0.0f, 0.0f);
+    outUv1 = ImVec2(1.0f, 1.0f);
+    if (!srv || dstW <= 1.0f || dstH <= 1.0f) return;
+
+    float texAspect = 1.0f;
+    ID3D11Resource* res = nullptr;
+    srv->GetResource(&res);
+    if (res) {
+        ID3D11Texture2D* tex = nullptr;
+        if (SUCCEEDED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) && tex) {
+            D3D11_TEXTURE2D_DESC desc{};
+            tex->GetDesc(&desc);
+            if (desc.Width > 0 && desc.Height > 0) {
+                texAspect = static_cast<float>(desc.Width) / static_cast<float>(desc.Height);
+            }
+            tex->Release();
+        }
+        res->Release();
+    }
+
+    const float dstAspect = dstW / dstH;
+    if (dstAspect < texAspect) {
+        const float frac = std::clamp(dstAspect / texAspect, 0.01f, 1.0f);
+        outUv0.x = 0.5f - frac * 0.5f;
+        outUv1.x = 0.5f + frac * 0.5f;
+    } else if (dstAspect > texAspect) {
+        const float frac = std::clamp(texAspect / dstAspect, 0.01f, 1.0f);
+        outUv0.y = 0.5f - frac * 0.5f;
+        outUv1.y = 0.5f + frac * 0.5f;
+    }
+}
+
 std::string FormatCompactHoursMinsRu(double totalSeconds) {
     const long long totalMinutes = static_cast<long long>(std::round(std::max(0.0, totalSeconds) / 60.0));
     const long long hrs = totalMinutes / 60;
@@ -557,25 +590,17 @@ void ArtistPage::Render(
         }
         ID3D11ShaderResourceView* leftBlurSrv = leftCoverPath.empty() ? nullptr : textures.GetBlurredTexture(leftCoverPath);
         if (leftBlurSrv && leftW > 1.0f && bodyH > 1.0f) {
-            const float ratio = leftW / bodyH;
             ImVec2 uv0(0.0f, 0.0f);
             ImVec2 uv1(1.0f, 1.0f);
-            if (ratio < 1.0f) {
-                uv0.x = 0.5f - ratio * 0.5f;
-                uv1.x = 0.5f + ratio * 0.5f;
-            } else {
-                const float inv = 1.0f / ratio;
-                uv0.y = 0.5f - inv * 0.5f;
-                uv1.y = 0.5f + inv * 0.5f;
-            }
+            ComputeArtistAspectFillUv(leftBlurSrv, leftW, bodyH, uv0, uv1);
             if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                 leftBgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 165), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 200), 10.0f);
                 leftBgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
             } else {
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 165), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 200), 10.0f);
             }
-            leftBgDl->AddRectFilled(leftMin, leftMax, IM_COL32(12, 16, 22, 130), 10.0f);
+            leftBgDl->AddRectFilled(leftMin, leftMax, IM_COL32(15, 20, 28, 125), 10.0f);
         }
     }
 

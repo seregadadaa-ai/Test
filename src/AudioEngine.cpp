@@ -6,14 +6,28 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 
 namespace {
 
-constexpr ma_uint64 kTrackFadeInMs = 8;
-constexpr ma_uint64 kTrackFadeOutMs = 8;
-constexpr ma_uint64 kSeekFadeOutMs = 5;
-constexpr ma_uint64 kSeekFadeInMs = 8;
-constexpr auto kFadeOutReapDelay = std::chrono::milliseconds(24);
+constexpr ma_uint32 kEngineChannels = 2;
+constexpr ma_uint32 kEngineSampleRate = 44100;
+constexpr auto kFadeOutReapDelay = std::chrono::milliseconds(18);
+constexpr float kVolumeRampCoeff = 0.008f;   // smooth per-sample volume ramp (~3 ms)
+constexpr float kMuteDecayFactor = 0.965f;   // clickless tail decay while muted/busy
+
+void DeviceDataCallback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount) {
+    if (!pDevice || !pOutput || frameCount == 0) return;
+    auto* self = static_cast<AudioEngine*>(pDevice->pUserData);
+    auto* out = static_cast<float*>(pOutput);
+    const ma_uint32 channels = pDevice->playback.channels > 0 ? pDevice->playback.channels : kEngineChannels;
+    if (!self) {
+        std::memset(out, 0, static_cast<size_t>(frameCount) * channels * sizeof(float));
+        return;
+    }
+    self->RenderAudioFrames(out, frameCount, channels);
+}
 
 } // namespace
 
@@ -23,20 +37,141 @@ AudioEngine::~AudioEngine() {
     Shutdown();
 }
 
+void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_t channels) {
+    const uint32_t chCount = (channels > 0) ? channels : 2;
+    const float targetVol = std::clamp(targetVolume_.load(std::memory_order_relaxed), 0.0f, 1.0f);
+
+    if (mutedForSeek_.load(std::memory_order_acquire)) {
+        for (uint32_t i = 0; i < frameCount; ++i) {
+            prevOut_[0] *= kMuteDecayFactor;
+            prevOut_[1] *= kMuteDecayFactor;
+            if (std::fabs(prevOut_[0]) < 1e-6f) prevOut_[0] = 0.0f;
+            if (std::fabs(prevOut_[1]) < 1e-6f) prevOut_[1] = 0.0f;
+            for (uint32_t c = 0; c < chCount; ++c) {
+                pOutput[i * chCount + c] = prevOut_[c < 2 ? c : 1];
+            }
+        }
+        return;
+    }
+
+    std::unique_lock<std::mutex> cbLock(audioCbMutex_, std::try_to_lock);
+    if (!cbLock.owns_lock() || !engine_) {
+        for (uint32_t i = 0; i < frameCount; ++i) {
+            prevOut_[0] *= kMuteDecayFactor;
+            prevOut_[1] *= kMuteDecayFactor;
+            if (std::fabs(prevOut_[0]) < 1e-6f) prevOut_[0] = 0.0f;
+            if (std::fabs(prevOut_[1]) < 1e-6f) prevOut_[1] = 0.0f;
+            for (uint32_t c = 0; c < chCount; ++c) {
+                pOutput[i * chCount + c] = prevOut_[c < 2 ? c : 1];
+            }
+        }
+        return;
+    }
+
+    ma_uint64 framesRead = 0;
+    const ma_result res = ma_engine_read_pcm_frames(engine_, pOutput, frameCount, &framesRead);
+    if (res != MA_SUCCESS || framesRead < frameCount) {
+        const size_t start = static_cast<size_t>(res == MA_SUCCESS ? framesRead : 0) * chCount;
+        const size_t total = static_cast<size_t>(frameCount) * chCount;
+        if (start < total) {
+            std::memset(pOutput + start, 0, (total - start) * sizeof(float));
+        }
+    }
+
+    int rem = declickSamples_.load(std::memory_order_relaxed);
+    const bool applyDeclick = (rem > 0);
+    const float tailL = prevOut_[0];
+    const float tailR = prevOut_[1];
+
+    for (uint32_t i = 0; i < frameCount; ++i) {
+        currentGain_ += (targetVol - currentGain_) * kVolumeRampCoeff;
+        float declickGain = 1.0f;
+        float tailBlend = 0.0f;
+        if (rem > 0) {
+            const float t = 1.0f - (static_cast<float>(rem) / static_cast<float>(kDeclickSampleCount));
+            // Smooth raised-cosine fade-in from previous sample value to prevent clicks
+            declickGain = 0.5f - 0.5f * std::cos(t * 3.14159265f);
+            tailBlend = 1.0f - declickGain;
+            --rem;
+        }
+
+        const float g = currentGain_ * declickGain;
+        float sampleL = pOutput[i * chCount + 0] * g;
+        float sampleR = (chCount > 1 ? pOutput[i * chCount + 1] : pOutput[i * chCount + 0]) * g;
+        if (applyDeclick && tailBlend > 0.0f) {
+            sampleL += tailL * tailBlend;
+            sampleR += tailR * tailBlend;
+        }
+
+        pOutput[i * chCount + 0] = std::clamp(sampleL, -1.0f, 1.0f);
+        if (chCount > 1) {
+            pOutput[i * chCount + 1] = std::clamp(sampleR, -1.0f, 1.0f);
+        }
+        for (uint32_t c = 2; c < chCount; ++c) {
+            pOutput[i * chCount + c] = std::clamp(pOutput[i * chCount + c] * g, -1.0f, 1.0f);
+        }
+
+        prevOut_[0] = pOutput[i * chCount + 0];
+        prevOut_[1] = (chCount > 1) ? pOutput[i * chCount + 1] : prevOut_[0];
+    }
+
+    if (applyDeclick) {
+        declickSamples_.store(rem, std::memory_order_release);
+    }
+}
+
 bool AudioEngine::Init() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (initialized_) return true;
 
     engine_ = new ma_engine();
     ma_engine_config cfg = ma_engine_config_init();
+    cfg.noDevice = MA_TRUE;
+    cfg.channels = kEngineChannels;
+    cfg.sampleRate = kEngineSampleRate;
     if (ma_engine_init(&cfg, engine_) != MA_SUCCESS) {
         delete engine_;
         engine_ = nullptr;
         return false;
     }
 
-    // Keep master engine volume at 1.0f so per-sound fade ramps control exact targetVolume
+    // Master gain is handled smoothly per-sample inside RenderAudioFrames.
     ma_engine_set_volume(engine_, 1.0f);
+
+    device_ = new ma_device();
+    ma_device_config dcfg = ma_device_config_init(ma_device_type_playback);
+    dcfg.playback.format = ma_format_f32;
+    dcfg.playback.channels = kEngineChannels;
+    dcfg.sampleRate = kEngineSampleRate;
+    dcfg.dataCallback = DeviceDataCallback;
+    dcfg.pUserData = this;
+
+    if (ma_device_init(nullptr, &dcfg, device_) != MA_SUCCESS) {
+        delete device_;
+        device_ = nullptr;
+        ma_engine_uninit(engine_);
+        delete engine_;
+        engine_ = nullptr;
+        return false;
+    }
+
+    currentGain_ = std::clamp(volume_, 0.0f, 1.0f);
+    targetVolume_.store(currentGain_, std::memory_order_relaxed);
+    prevOut_[0] = 0.0f;
+    prevOut_[1] = 0.0f;
+    declickSamples_.store(0, std::memory_order_relaxed);
+    mutedForSeek_.store(false, std::memory_order_release);
+
+    if (ma_device_start(device_) != MA_SUCCESS) {
+        ma_device_uninit(device_);
+        delete device_;
+        device_ = nullptr;
+        ma_engine_uninit(engine_);
+        delete engine_;
+        engine_ = nullptr;
+        return false;
+    }
+
     initialized_ = true;
     return true;
 }
@@ -44,17 +179,34 @@ bool AudioEngine::Init() {
 void AudioEngine::Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     suppressEndedCheck_ = true;
-    DestroySlotLocked(0);
-    DestroySlotLocked(1);
-    hasSound_ = false;
-    isPlaying_ = false;
-    cachedDurationSeconds_ = 0.0;
-    currentFilePath_.clear();
-    if (engine_) {
-        ma_engine_uninit(engine_);
-        delete engine_;
-        engine_ = nullptr;
+    mutedForSeek_.store(true, std::memory_order_release);
+
+    // Stop and uninitialize playback device FIRST so the callback can never touch engine_/sounds_.
+    if (device_) {
+        ma_device_stop(device_);
+        ma_device_uninit(device_);
+        delete device_;
+        device_ = nullptr;
     }
+
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        DestroySlotLocked(0);
+        DestroySlotLocked(1);
+        hasSound_ = false;
+        isPlaying_ = false;
+        cachedDurationSeconds_ = 0.0;
+        currentFilePath_.clear();
+        if (engine_) {
+            ma_engine_uninit(engine_);
+            delete engine_;
+            engine_ = nullptr;
+        }
+    }
+
+    prevOut_[0] = 0.0f;
+    prevOut_[1] = 0.0f;
+    declickSamples_.store(0, std::memory_order_relaxed);
     initialized_ = false;
 }
 
@@ -68,10 +220,21 @@ void AudioEngine::DestroySlotLocked(int slot) {
     }
     slotAllocated_[slot] = false;
     slotFadingOut_[slot] = false;
+    slotFilePath_[slot].clear();
 }
 
 void AudioEngine::ReapExpiredFadeSlotsLocked() {
     const auto now = std::chrono::steady_clock::now();
+    bool needLock = false;
+    for (int i = 0; i < 2; ++i) {
+        if (slotFadingOut_[i] && now >= slotFadeStopAt_[i]) {
+            needLock = true;
+            break;
+        }
+    }
+    if (!needLock) return;
+
+    std::lock_guard<std::mutex> cbLock(audioCbMutex_);
     for (int i = 0; i < 2; ++i) {
         if (slotFadingOut_[i] && now >= slotFadeStopAt_[i]) {
             DestroySlotLocked(i);
@@ -80,6 +243,55 @@ void AudioEngine::ReapExpiredFadeSlotsLocked() {
             }
         }
     }
+}
+
+void AudioEngine::ReleaseFileLock(const std::string& utf8Path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string normTarget = utf8Path.empty() ? std::string() : TextUtil::NormalizePathForCompare(utf8Path);
+    const std::string normCur = currentFilePath_.empty() ? std::string() : TextUtil::NormalizePathForCompare(currentFilePath_);
+
+    bool matchesAny = utf8Path.empty() || (!normCur.empty() && normCur == normTarget);
+    if (!matchesAny) {
+        for (int i = 0; i < 2; ++i) {
+            if (slotAllocated_[i] && !slotFilePath_[i].empty() &&
+                TextUtil::NormalizePathForCompare(slotFilePath_[i]) == normTarget) {
+                matchesAny = true;
+                break;
+            }
+        }
+    }
+    if (!matchesAny) return;
+
+    suppressEndedCheck_ = true;
+    mutedForSeek_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        if (utf8Path.empty() || (!normCur.empty() && normCur == normTarget)) {
+            DestroySlotLocked(0);
+            DestroySlotLocked(1);
+            hasSound_ = false;
+            isPlaying_ = false;
+            cachedDurationSeconds_ = 0.0;
+            currentFilePath_.clear();
+        } else {
+            for (int i = 0; i < 2; ++i) {
+                if (slotAllocated_[i] && !slotFilePath_[i].empty() &&
+                    TextUtil::NormalizePathForCompare(slotFilePath_[i]) == normTarget) {
+                    DestroySlotLocked(i);
+                    if (i == activeSlot_) {
+                        hasSound_ = false;
+                        isPlaying_ = false;
+                        cachedDurationSeconds_ = 0.0;
+                        currentFilePath_.clear();
+                    }
+                }
+            }
+        }
+    }
+    prevOut_[0] = 0.0f;
+    prevOut_[1] = 0.0f;
+    declickSamples_.store(0, std::memory_order_relaxed);
+    mutedForSeek_.store(false, std::memory_order_release);
 }
 
 bool AudioEngine::PlayFile(const std::string& utf8Path) {
@@ -95,12 +307,7 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
         return false;
     }
 
-    const int oldSlot = activeSlot_;
-    const int nextSlot = 1 - activeSlot_;
-
-    // Reuse the inactive slot cleanly
-    DestroySlotLocked(nextSlot);
-
+    // Load the new streaming sound outside audioCbMutex_ so disk I/O never stalls audio.
     auto* newSound = new ma_sound();
     const ma_uint32 flags = MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION;
     if (ma_sound_init_from_file_w(engine_, widePath.c_str(), flags, nullptr, nullptr, newSound) != MA_SUCCESS) {
@@ -116,33 +323,39 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
         newDuration = static_cast<double>(lengthSeconds);
     }
 
-    const float targetVolume = std::clamp(volume_, 0.0f, 1.0f);
+    const int oldSlot = activeSlot_;
+    const int nextSlot = 1 - activeSlot_;
 
-    // Smoothly fade out the previous active slot over 8 ms (no UI sleep_for)
-    if (sounds_[oldSlot] && slotAllocated_[oldSlot]) {
-        const float currentVol = std::clamp(ma_sound_get_current_fade_volume(sounds_[oldSlot]), 0.0f, 1.0f);
-        ma_sound_set_fade_in_milliseconds(sounds_[oldSlot], currentVol > 0.0f ? currentVol : targetVolume, 0.0f, kTrackFadeOutMs);
-        slotFadingOut_[oldSlot] = true;
-        slotFadeStopAt_[oldSlot] = std::chrono::steady_clock::now() + kFadeOutReapDelay;
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+
+        DestroySlotLocked(nextSlot);
+
+        // Immediately release previous active slot while the real-time declicker blends prevOut_
+        // cleanly into the new track over 512 samples (zero pop, no lingering open file handle).
+        if (sounds_[oldSlot] && slotAllocated_[oldSlot]) {
+            DestroySlotLocked(oldSlot);
+        }
+
+        declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+        if (ma_sound_start(newSound) != MA_SUCCESS) {
+            ma_sound_uninit(newSound);
+            delete newSound;
+            return false;
+        }
+
+        sounds_[nextSlot] = newSound;
+        slotAllocated_[nextSlot] = true;
+        slotFadingOut_[nextSlot] = false;
+        slotFilePath_[nextSlot] = utf8Path;
+        activeSlot_ = nextSlot;
+        cachedDurationSeconds_ = newDuration;
+        hasSound_ = true;
+        isPlaying_ = true;
+        suppressEndedCheck_ = false;
+        currentFilePath_ = utf8Path;
     }
 
-    // Start the new slot from silence with an 8 ms fade-in to targetVolume
-    ma_sound_set_fade_in_milliseconds(newSound, 0.0f, targetVolume, kTrackFadeInMs);
-    if (ma_sound_start(newSound) != MA_SUCCESS) {
-        ma_sound_uninit(newSound);
-        delete newSound;
-        return false;
-    }
-
-    sounds_[nextSlot] = newSound;
-    slotAllocated_[nextSlot] = true;
-    slotFadingOut_[nextSlot] = false;
-    activeSlot_ = nextSlot;
-    cachedDurationSeconds_ = newDuration;
-    hasSound_ = true;
-    isPlaying_ = true;
-    suppressEndedCheck_ = false;
-    currentFilePath_ = utf8Path;
     return true;
 }
 
@@ -153,23 +366,23 @@ bool AudioEngine::RestartCurrent() {
         return false;
     }
 
-    const float targetVolume = std::clamp(volume_, 0.0f, 1.0f);
-    const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
     suppressEndedCheck_ = true;
-    ma_sound_set_fade_in_milliseconds(cur, currentVol, 0.0f, kSeekFadeOutMs);
-    if (ma_sound_seek_to_pcm_frame(cur, 0) != MA_SUCCESS) {
-        suppressEndedCheck_ = false;
-        return false;
+    mutedForSeek_.store(true, std::memory_order_release);
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        if (ma_sound_seek_to_pcm_frame(cur, 0) == MA_SUCCESS) {
+            declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+            ok = (ma_sound_start(cur) == MA_SUCCESS);
+        }
     }
-    ma_sound_set_fade_in_milliseconds(cur, 0.0f, targetVolume, kSeekFadeInMs);
-    if (ma_sound_start(cur) != MA_SUCCESS) {
-        suppressEndedCheck_ = false;
-        return false;
-    }
+    mutedForSeek_.store(false, std::memory_order_release);
 
-    isPlaying_ = true;
+    if (ok) {
+        isPlaying_ = true;
+    }
     suppressEndedCheck_ = false;
-    return true;
+    return ok;
 }
 
 void AudioEngine::TogglePlayPause() {
@@ -177,17 +390,20 @@ void AudioEngine::TogglePlayPause() {
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || slotFadingOut_[activeSlot_]) return;
 
-    const float targetVolume = std::clamp(volume_, 0.0f, 1.0f);
     if (isPlaying_) {
-        const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
-        ma_sound_set_fade_in_milliseconds(cur, currentVol, 0.0f, kSeekFadeOutMs);
-        ma_sound_stop(cur);
-        isPlaying_ = false;
+        mutedForSeek_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+            ma_sound_stop(cur);
+            isPlaying_ = false;
+        }
+        mutedForSeek_.store(false, std::memory_order_release);
     } else {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
         if (ma_sound_at_end(cur)) {
             ma_sound_seek_to_pcm_frame(cur, 0);
         }
-        ma_sound_set_fade_in_milliseconds(cur, 0.0f, targetVolume, kTrackFadeInMs);
+        declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
         ma_sound_start(cur);
         isPlaying_ = true;
         suppressEndedCheck_ = false;
@@ -198,18 +414,21 @@ void AudioEngine::Pause() {
     std::lock_guard<std::mutex> lock(mutex_);
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || !isPlaying_ || slotFadingOut_[activeSlot_]) return;
-    const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
-    ma_sound_set_fade_in_milliseconds(cur, currentVol, 0.0f, kSeekFadeOutMs);
-    ma_sound_stop(cur);
-    isPlaying_ = false;
+    mutedForSeek_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        ma_sound_stop(cur);
+        isPlaying_ = false;
+    }
+    mutedForSeek_.store(false, std::memory_order_release);
 }
 
 void AudioEngine::Resume() {
     std::lock_guard<std::mutex> lock(mutex_);
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || isPlaying_ || slotFadingOut_[activeSlot_]) return;
-    const float targetVolume = std::clamp(volume_, 0.0f, 1.0f);
-    ma_sound_set_fade_in_milliseconds(cur, 0.0f, targetVolume, kTrackFadeInMs);
+    std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+    declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
     ma_sound_start(cur);
     isPlaying_ = true;
     suppressEndedCheck_ = false;
@@ -218,17 +437,20 @@ void AudioEngine::Resume() {
 void AudioEngine::Stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     suppressEndedCheck_ = true;
-    ma_sound* cur = sounds_[activeSlot_];
-    if (cur && slotAllocated_[activeSlot_]) {
-        const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
-        ma_sound_set_fade_in_milliseconds(cur, currentVol, 0.0f, kTrackFadeOutMs);
-        slotFadingOut_[activeSlot_] = true;
-        slotFadeStopAt_[activeSlot_] = std::chrono::steady_clock::now() + kFadeOutReapDelay;
+    mutedForSeek_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+        DestroySlotLocked(0);
+        DestroySlotLocked(1);
+        hasSound_ = false;
+        isPlaying_ = false;
+        cachedDurationSeconds_ = 0.0;
+        currentFilePath_.clear();
     }
-    hasSound_ = false;
-    isPlaying_ = false;
-    cachedDurationSeconds_ = 0.0;
-    currentFilePath_.clear();
+    prevOut_[0] = 0.0f;
+    prevOut_[1] = 0.0f;
+    declickSamples_.store(0, std::memory_order_relaxed);
+    mutedForSeek_.store(false, std::memory_order_release);
 }
 
 void AudioEngine::SeekSeconds(double seconds) {
@@ -240,14 +462,14 @@ void AudioEngine::SeekSeconds(double seconds) {
     ma_uint32 sampleRate = 0;
     if (ma_sound_get_data_format(cur, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS && sampleRate > 0) {
         const ma_uint64 targetFrame = static_cast<ma_uint64>(clamped * static_cast<double>(sampleRate));
-        const float targetVolume = std::clamp(volume_, 0.0f, 1.0f);
-        const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
-
         suppressEndedCheck_ = true;
-        // Fade down over 5 ms, seek PCM frame, immediately ramp back up to targetVolume over 8 ms
-        ma_sound_set_fade_in_milliseconds(cur, currentVol, 0.0f, kSeekFadeOutMs);
-        ma_sound_seek_to_pcm_frame(cur, targetFrame);
-        ma_sound_set_fade_in_milliseconds(cur, 0.0f, targetVolume, kSeekFadeInMs);
+        mutedForSeek_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+            ma_sound_seek_to_pcm_frame(cur, targetFrame);
+            declickSamples_.store(kDeclickSampleCount, std::memory_order_release);
+        }
+        mutedForSeek_.store(false, std::memory_order_release);
         suppressEndedCheck_ = false;
     }
 }
@@ -255,11 +477,7 @@ void AudioEngine::SeekSeconds(double seconds) {
 void AudioEngine::SetVolume(float volume) {
     std::lock_guard<std::mutex> lock(mutex_);
     volume_ = std::clamp(volume, 0.0f, 1.0f);
-    ma_sound* cur = sounds_[activeSlot_];
-    if (hasSound_ && cur && !slotFadingOut_[activeSlot_]) {
-        const float currentVol = std::clamp(ma_sound_get_current_fade_volume(cur), 0.0f, 1.0f);
-        ma_sound_set_fade_in_milliseconds(cur, currentVol, volume_, 6);
-    }
+    targetVolume_.store(volume_, std::memory_order_relaxed);
 }
 
 float AudioEngine::GetVolume() const {
@@ -351,4 +569,3 @@ bool AudioEngine::ProbeAudioInfo(const std::string& utf8Path, AudioProbeInfo& ou
     ma_decoder_uninit(&decoder);
     return true;
 }
-

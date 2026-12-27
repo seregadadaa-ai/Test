@@ -1,10 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
 
+struct ma_device;
 struct ma_engine;
 struct ma_sound;
 
@@ -34,6 +36,10 @@ public:
     void Stop();
     void SeekSeconds(double seconds);
 
+    // Synchronously stops and uninitializes matching (or all) audio file handles
+    // so external tag writers can modify the file without Windows sharing violations.
+    void ReleaseFileLock(const std::string& utf8Path = {});
+
     void SetVolume(float volume);
     float GetVolume() const;
 
@@ -49,17 +55,32 @@ public:
     // Lightweight metadata probe via miniaudio decoder (supports Unicode/Cyrillic paths).
     static bool ProbeAudioInfo(const std::string& utf8Path, AudioProbeInfo& outInfo);
 
+    // Real-time playback callback entry point (invoked by miniaudio device thread).
+    void RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_t channels);
+
 private:
+    static constexpr int kDeclickSampleCount = 512;
+
     void DestroySlotLocked(int slot);
     void ReapExpiredFadeSlotsLocked();
 
     mutable std::mutex mutex_;
+    std::mutex audioCbMutex_;
+
     ma_engine* engine_ = nullptr;
+    ma_device* device_ = nullptr;
     ma_sound* sounds_[2] = { nullptr, nullptr };
     bool slotAllocated_[2] = { false, false };
     bool slotFadingOut_[2] = { false, false };
+    std::string slotFilePath_[2];
     std::chrono::steady_clock::time_point slotFadeStopAt_[2]{};
     int activeSlot_ = 0;
+
+    std::atomic<int> declickSamples_{ 0 };
+    std::atomic<bool> mutedForSeek_{ false };
+    std::atomic<float> targetVolume_{ 0.75f };
+    float currentGain_ = 0.75f;
+    float prevOut_[2] = { 0.0f, 0.0f };
 
     bool initialized_ = false;
     bool hasSound_ = false;
@@ -69,4 +90,3 @@ private:
     double cachedDurationSeconds_ = 0.0;
     std::string currentFilePath_;
 };
-

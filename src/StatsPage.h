@@ -54,6 +54,13 @@ public:
         Tracks
     };
 
+    enum class SubView {
+        Overview,
+        AllArtists,
+        AllAlbums,
+        AllTracks
+    };
+
     void Render(
         HWND hwnd,
         Library& library,
@@ -112,6 +119,8 @@ private:
     ChartPeriod artistsPeriod_ = ChartPeriod::AllTime;
     ChartPeriod albumsPeriod_ = ChartPeriod::AllTime;
     ChartPeriod tracksPeriod_ = ChartPeriod::Last30Days;
+    SubView subView_ = SubView::Overview;
+    bool scrollResetPending_ = false;
     bool artistsExpanded_ = false;
     bool albumsExpanded_ = false;
     bool tracksExpanded_ = false;

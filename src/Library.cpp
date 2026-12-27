@@ -6,6 +6,10 @@
 #include <ShlObj.h>
 #include <nlohmann/json.hpp>
 
+#include <fileref.h>
+#include <tag.h>
+#include <tstring.h>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -22,6 +26,12 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr uint64_t kMaxTagReadBytes = 16 * 1024 * 1024;
+
+bool IsSoundtrackGenre(const std::string& genre) {
+    if (genre.empty()) return false;
+    const std::string gLow = TextUtil::ToLowerUtf8(genre);
+    return gLow.find("soundtrack") != std::string::npos;
+}
 
 int64_t CurrentUnixSeconds() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
@@ -1418,6 +1428,20 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
         std::fclose(f);
     }
 
+    // Use TagLib::FileRef for reliable cross-format genre & metadata reading (M4A/OGG/OPUS/MP3/FLAC/WAV)
+    {
+        TagLib::FileRef ref(TagLib::FileName(filePathWide.c_str()), false);
+        if (!ref.isNull() && ref.tag()) {
+            const TagLib::Tag* tg = ref.tag();
+            const std::string tlGenre = TextUtil::Trim(CleanId3Genre(tg->genre().to8Bit(true)));
+            if (!tlGenre.empty()) tags.genre = tlGenre;
+            if (tags.title.empty()) tags.title = TextUtil::Trim(tg->title().to8Bit(true));
+            if (tags.artist.empty()) tags.artist = TextUtil::Trim(tg->artist().to8Bit(true));
+            if (tags.album.empty()) tags.album = TextUtil::Trim(tg->album().to8Bit(true));
+            if (tags.year <= 0 && tg->year() > 1900 && tg->year() < 2100) tags.year = static_cast<int>(tg->year());
+        }
+    }
+
     t.title = TextUtil::Trim(tags.title);
     t.artist = TextUtil::Trim(tags.artist.empty() ? tags.albumArtist : tags.artist);
     t.album = TextUtil::Trim(tags.album);
@@ -1533,7 +1557,8 @@ void Library::ScanWorker(std::wstring folderWide) {
 
         const std::string utf8Path = TextUtil::WideToUtf8(entry.path);
         auto it = existingMap.find(utf8Path);
-        if (it != existingMap.end() && it->second.fileSizeBytes == entry.size && !it->second.qualityText.empty()) {
+        if (it != existingMap.end() && it->second.fileSizeBytes == entry.size &&
+            !it->second.qualityText.empty() && !it->second.genre.empty()) {
             continue;
         }
 
@@ -1974,15 +1999,9 @@ void Library::LoadStats() {
             ev.year = j.value("year", 0);
             ev.durationSeconds = j.value("durationSeconds", 0.0);
             ev.actualListenedSeconds = j.value("actualListenedSeconds", 0.0);
-            ev.isSoundtrack = j.value("isSoundtrack", false);
-            if (!ev.isSoundtrack && !ev.genre.empty()) {
-                const std::string gLow = TextUtil::ToLowerUtf8(ev.genre);
-                if (gLow.find("soundtrack") != std::string::npos ||
-                    gLow.find(u8"саундтрек") != std::string::npos ||
-                    gLow.find("ost") != std::string::npos) {
-                    ev.isSoundtrack = true;
-                }
-            }
+            ev.isSoundtrack = !ev.genre.empty()
+                ? IsSoundtrackGenre(ev.genre)
+                : j.value("isSoundtrack", false);
             ev.timestamp = j.value("timestamp", int64_t{ 0 });
             if (ev.timestamp > 0) {
                 loaded.push_back(std::move(ev));
@@ -2073,17 +2092,58 @@ void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec
     ev.title = track.title;
     ev.artist = track.artist;
     ev.album = track.album;
-    ev.genre = track.genre;
+    std::string resolvedGenre = TextUtil::Trim(track.genre);
+    if (!track.filePath.empty()) {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        const std::string normTarget = TextUtil::NormalizePathForCompare(track.filePath);
+        for (const auto& t : tracks_) {
+            if (TextUtil::NormalizePathForCompare(t.filePath) == normTarget) {
+                if (!t.genre.empty()) {
+                    resolvedGenre = TextUtil::Trim(t.genre);
+                }
+                break;
+            }
+        }
+    }
+
+    if (resolvedGenre.empty() && !track.filePath.empty()) {
+        const std::wstring wpath = TextUtil::Utf8ToWide(track.filePath);
+        if (!wpath.empty()) {
+            TagLib::FileRef ref(TagLib::FileName(wpath.c_str()), false);
+            if (!ref.isNull() && ref.tag()) {
+                const std::string probed = TextUtil::Trim(CleanId3Genre(ref.tag()->genre().to8Bit(true)));
+                if (!probed.empty()) {
+                    resolvedGenre = probed;
+                    bool updatedIndex = false;
+                    {
+                        std::lock_guard<std::mutex> lock(dataMutex_);
+                        const std::string normTarget = TextUtil::NormalizePathForCompare(track.filePath);
+                        for (auto& t : tracks_) {
+                            if (TextUtil::NormalizePathForCompare(t.filePath) == normTarget) {
+                                t.genre = resolvedGenre;
+                                PopulateDerivedFields(t);
+                                updatedIndex = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (updatedIndex) {
+                        dataVersion_.fetch_add(1);
+                        SaveIndex();
+                    }
+                }
+            }
+        }
+    }
+
+    ev.genre = resolvedGenre;
     ev.year = track.year;
     ev.durationSeconds = track.durationSeconds;
     const double clampedActual = (actualListenedSeconds > 0.0)
         ? ((track.durationSeconds > 0.0) ? std::min(actualListenedSeconds, track.durationSeconds) : actualListenedSeconds)
         : track.durationSeconds;
     ev.actualListenedSeconds = std::max(0.0, clampedActual);
-    const std::string gLow = TextUtil::ToLowerUtf8(track.genre);
-    ev.isSoundtrack = (gLow.find("soundtrack") != std::string::npos ||
-                       gLow.find(u8"саундтрек") != std::string::npos ||
-                       gLow.find("ost") != std::string::npos);
+    ev.isSoundtrack = IsSoundtrackGenre(ev.genre);
     ev.timestamp = (unixTimestampSec > 0) ? unixTimestampSec : CurrentUnixSeconds();
 
     {

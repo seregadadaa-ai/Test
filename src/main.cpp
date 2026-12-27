@@ -41,7 +41,7 @@ RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMaximized = false;
 constexpr int kMiniDefaultW = 340;
 constexpr int kMiniDefaultH = 470;
-constexpr int kMiniResizeBorder = 6;
+constexpr int kMiniResizeBorder = 5;
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;

@@ -599,6 +599,11 @@ bool TeWriteTagsViaTagLib(
     bool coverModified,
     bool coverRemoved,
     const std::vector<unsigned char>& coverBytes) {
+    const DWORD attrs = GetFileAttributesW(wpath.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY)) {
+        SetFileAttributesW(wpath.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+    }
+
     const std::string ext = TeToLowerAscii(TextUtil::WideToUtf8(fs::path(wpath).extension().wstring()));
     TagLib::FileName fn(wpath.c_str());
 
@@ -614,133 +619,130 @@ bool TeWriteTagsViaTagLib(
 
     if (ext == ".mp3") {
         TagLib::MPEG::File file(fn, false);
-        if (!file.isValid()) return false;
-        auto* id3v2 = file.ID3v2Tag(true);
-        if (!id3v2) return false;
+        if (file.isValid()) {
+            if (auto* id3v2 = file.ID3v2Tag(true)) {
+                setCommon(id3v2);
+                id3v2->removeFrames("TPE2");
+                if (!albumArtist.empty()) {
+                    auto* frame = new TagLib::ID3v2::TextIdentificationFrame("TPE2", TagLib::String::UTF8);
+                    frame->setText(TagLib::String(albumArtist, TagLib::String::UTF8));
+                    id3v2->addFrame(frame);
+                }
 
-        setCommon(id3v2);
-        id3v2->removeFrames("TPE2");
-        if (!albumArtist.empty()) {
-            auto* frame = new TagLib::ID3v2::TextIdentificationFrame("TPE2", TagLib::String::UTF8);
-            frame->setText(TagLib::String(albumArtist, TagLib::String::UTF8));
-            id3v2->addFrame(frame);
-        }
-
-        if (coverModified) {
-            id3v2->removeFrames("APIC");
-            if (!coverRemoved && !coverBytes.empty()) {
-                std::string mime;
-                bool isPng = false;
-                if (TeDetectImageFormat(coverBytes, mime, isPng)) {
-                    auto* apic = new TagLib::ID3v2::AttachedPictureFrame();
-                    apic->setMimeType(TagLib::String(mime, TagLib::String::UTF8));
-                    apic->setType(TagLib::ID3v2::AttachedPictureFrame::FrontCover);
-                    apic->setDescription(TagLib::String("Cover", TagLib::String::UTF8));
-                    apic->setTextEncoding(TagLib::String::UTF8);
-                    apic->setPicture(TagLib::ByteVector(
-                        reinterpret_cast<const char*>(coverBytes.data()),
-                        static_cast<unsigned int>(coverBytes.size())));
-                    id3v2->addFrame(apic);
+                if (coverModified) {
+                    id3v2->removeFrames("APIC");
+                    if (!coverRemoved && !coverBytes.empty()) {
+                        std::string mime;
+                        bool isPng = false;
+                        if (TeDetectImageFormat(coverBytes, mime, isPng)) {
+                            auto* apic = new TagLib::ID3v2::AttachedPictureFrame();
+                            apic->setMimeType(TagLib::String(mime, TagLib::String::UTF8));
+                            apic->setType(TagLib::ID3v2::AttachedPictureFrame::FrontCover);
+                            apic->setDescription(TagLib::String("Cover", TagLib::String::UTF8));
+                            apic->setTextEncoding(TagLib::String::UTF8);
+                            apic->setPicture(TagLib::ByteVector(
+                                reinterpret_cast<const char*>(coverBytes.data()),
+                                static_cast<unsigned int>(coverBytes.size())));
+                            id3v2->addFrame(apic);
+                        }
+                    }
+                }
+                if (file.save(TagLib::MPEG::File::ID3v2 | TagLib::MPEG::File::ID3v1, TagLib::File::StripNone, TagLib::ID3v2::v3)) {
+                    return true;
                 }
             }
         }
-        return file.save(TagLib::MPEG::File::ID3v2 | TagLib::MPEG::File::ID3v1, TagLib::File::StripNone, TagLib::ID3v2::v3);
-    }
-
-    if (ext == ".flac") {
+    } else if (ext == ".flac") {
         TagLib::FLAC::File file(fn, false);
-        if (!file.isValid()) return false;
-        auto* xiph = file.xiphComment(true);
-        if (!xiph) return false;
-
-        setCommon(xiph);
-        xiph->removeFields("ALBUMARTIST");
-        if (!albumArtist.empty()) {
-            xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
-        }
-        if (coverModified) {
-            file.removePictures();
-            if (!coverRemoved && !coverBytes.empty()) {
-                if (auto* pic = TeBuildFlacPicture(coverBytes)) {
-                    file.addPicture(pic);
+        if (file.isValid()) {
+            if (auto* xiph = file.xiphComment(true)) {
+                setCommon(xiph);
+                xiph->removeFields("ALBUMARTIST");
+                if (!albumArtist.empty()) {
+                    xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
                 }
+                if (coverModified) {
+                    file.removePictures();
+                    if (!coverRemoved && !coverBytes.empty()) {
+                        if (auto* pic = TeBuildFlacPicture(coverBytes)) {
+                            file.addPicture(pic);
+                        }
+                    }
+                }
+                if (file.save()) return true;
             }
         }
-        return file.save();
-    }
-
-    if (ext == ".m4a" || ext == ".mp4" || ext == ".aac") {
+    } else if (ext == ".m4a" || ext == ".mp4" || ext == ".aac") {
         TagLib::MP4::File file(fn, false);
-        if (!file.isValid()) return false;
-        auto* mp4Tag = file.tag();
-        if (!mp4Tag) return false;
-
-        setCommon(mp4Tag);
-        if (!albumArtist.empty()) {
-            mp4Tag->setItem("aART", TagLib::MP4::Item(TagLib::StringList(TagLib::String(albumArtist, TagLib::String::UTF8))));
-        } else {
-            mp4Tag->removeItem("aART");
-        }
-        if (coverModified) {
-            mp4Tag->removeItem("covr");
-            if (!coverRemoved && !coverBytes.empty()) {
-                std::string mime;
-                bool isPng = false;
-                if (TeDetectImageFormat(coverBytes, mime, isPng)) {
-                    TagLib::MP4::CoverArt::Format fmt = isPng ? TagLib::MP4::CoverArt::PNG : TagLib::MP4::CoverArt::JPEG;
-                    TagLib::MP4::CoverArtList list;
-                    list.append(TagLib::MP4::CoverArt(fmt, TagLib::ByteVector(
-                        reinterpret_cast<const char*>(coverBytes.data()),
-                        static_cast<unsigned int>(coverBytes.size()))));
-                    mp4Tag->setItem("covr", TagLib::MP4::Item(list));
+        if (file.isValid()) {
+            if (auto* mp4Tag = file.tag()) {
+                setCommon(mp4Tag);
+                if (!albumArtist.empty()) {
+                    mp4Tag->setItem("aART", TagLib::MP4::Item(TagLib::StringList(TagLib::String(albumArtist, TagLib::String::UTF8))));
+                } else {
+                    mp4Tag->removeItem("aART");
                 }
+                if (coverModified) {
+                    mp4Tag->removeItem("covr");
+                    if (!coverRemoved && !coverBytes.empty()) {
+                        std::string mime;
+                        bool isPng = false;
+                        if (TeDetectImageFormat(coverBytes, mime, isPng)) {
+                            TagLib::MP4::CoverArt::Format fmt = isPng ? TagLib::MP4::CoverArt::PNG : TagLib::MP4::CoverArt::JPEG;
+                            TagLib::MP4::CoverArtList list;
+                            list.append(TagLib::MP4::CoverArt(fmt, TagLib::ByteVector(
+                                reinterpret_cast<const char*>(coverBytes.data()),
+                                static_cast<unsigned int>(coverBytes.size()))));
+                            mp4Tag->setItem("covr", TagLib::MP4::Item(list));
+                        }
+                    }
+                }
+                if (file.save()) return true;
             }
         }
-        return file.save();
-    }
-
-    if (ext == ".ogg") {
+    } else if (ext == ".ogg") {
         TagLib::Ogg::Vorbis::File file(fn, false);
-        if (!file.isValid()) return false;
-        auto* xiph = file.tag();
-        if (!xiph) return false;
-        setCommon(xiph);
-        xiph->removeFields("ALBUMARTIST");
-        if (!albumArtist.empty()) {
-            xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
-        }
-        if (coverModified) {
-            xiph->removeAllPictures();
-            if (!coverRemoved && !coverBytes.empty()) {
-                if (auto* pic = TeBuildFlacPicture(coverBytes)) {
-                    xiph->addPicture(pic);
+        if (file.isValid()) {
+            if (auto* xiph = file.tag()) {
+                setCommon(xiph);
+                xiph->removeFields("ALBUMARTIST");
+                if (!albumArtist.empty()) {
+                    xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
                 }
+                if (coverModified) {
+                    xiph->removeAllPictures();
+                    if (!coverRemoved && !coverBytes.empty()) {
+                        if (auto* pic = TeBuildFlacPicture(coverBytes)) {
+                            xiph->addPicture(pic);
+                        }
+                    }
+                }
+                if (file.save()) return true;
             }
         }
-        return file.save();
-    }
-
-    if (ext == ".opus") {
+    } else if (ext == ".opus") {
         TagLib::Ogg::Opus::File file(fn, false);
-        if (!file.isValid()) return false;
-        auto* xiph = file.tag();
-        if (!xiph) return false;
-        setCommon(xiph);
-        xiph->removeFields("ALBUMARTIST");
-        if (!albumArtist.empty()) {
-            xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
-        }
-        if (coverModified) {
-            xiph->removeAllPictures();
-            if (!coverRemoved && !coverBytes.empty()) {
-                if (auto* pic = TeBuildFlacPicture(coverBytes)) {
-                    xiph->addPicture(pic);
+        if (file.isValid()) {
+            if (auto* xiph = file.tag()) {
+                setCommon(xiph);
+                xiph->removeFields("ALBUMARTIST");
+                if (!albumArtist.empty()) {
+                    xiph->addField("ALBUMARTIST", TagLib::String(albumArtist, TagLib::String::UTF8), true);
                 }
+                if (coverModified) {
+                    xiph->removeAllPictures();
+                    if (!coverRemoved && !coverBytes.empty()) {
+                        if (auto* pic = TeBuildFlacPicture(coverBytes)) {
+                            xiph->addPicture(pic);
+                        }
+                    }
+                }
+                if (file.save()) return true;
             }
         }
-        return file.save();
     }
 
+    // Fallback to generic TagLib::FileRef if format-specific open/save failed
     TagLib::FileRef ref(fn, false);
     if (ref.isNull() || !ref.tag()) return false;
     setCommon(ref.tag());
@@ -1142,13 +1144,13 @@ void TagEditor::SaveChangesToFileAndLibrary(
     const unsigned int year = static_cast<unsigned int>(TeParseYear(yearStr_));
     const unsigned int trackNum = TeParsePositiveInt(trackNumStr_);
 
-    // Release file handle if miniaudio currently has this exact track open
-    const bool isCurrentAudio = (audio.GetCurrentFilePath() == targetFilePath_ && audio.HasActiveSound());
+    // Synchronously release any OS file handle held by miniaudio before TagLib writes.
+    const bool isCurrentAudio = (audio.HasActiveSound() &&
+        TextUtil::NormalizePathForCompare(audio.GetCurrentFilePath()) ==
+        TextUtil::NormalizePathForCompare(targetFilePath_));
     const bool wasPlaying = isCurrentAudio && audio.IsPlaying();
     const double savedPosSec = isCurrentAudio ? audio.GetCurrentSeconds() : 0.0;
-    if (isCurrentAudio) {
-        audio.Stop();
-    }
+    audio.ReleaseFileLock(targetFilePath_);
 
     const bool fileSaved = TeWriteTagsViaTagLib(
         TextUtil::Utf8ToWide(targetFilePath_),

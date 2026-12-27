@@ -79,7 +79,8 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     }
 
     int fadeOutRem = seekFadeOutRemaining_.load(std::memory_order_acquire);
-    const bool applyFadeOut = (fadeOutRem > 0);
+    int silenceRem = seekSilenceRemaining_.load(std::memory_order_acquire);
+    const bool applyFadeOut = (fadeOutRem > 0 || silenceRem > 0);
     int rem = declickFadeInSamples_.load(std::memory_order_relaxed);
     const bool applyDeclick = (rem > 0);
 
@@ -91,13 +92,14 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     constexpr float kReleaseCoeff = 0.00005f;  // ~450 ms gentle gain rise on quiet tracks
 
     uint32_t wp = fftWritePos_.load(std::memory_order_relaxed);
+    bool completedSeekSilenceThisBlock = false;
 
     for (uint32_t i = 0; i < frameCount; ++i) {
         currentGain_ += (targetVol - currentGain_) * kVolumeRampCoeff;
         float declickGain = 1.0f;
         if (rem > 0) {
             const float t = 1.0f - (static_cast<float>(rem) / static_cast<float>(kDeclickSampleCount));
-            // Smooth 0.0 -> 1.0 raised-cosine fade-in curve (~15 ms at 44.1 kHz)
+            // Smooth 0.0 -> 1.0 raised-cosine fade-in curve (~20 ms at 44.1 kHz)
             declickGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
             --rem;
         }
@@ -106,12 +108,33 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
         if (applyFadeOut) {
             if (fadeOutRem > 0) {
                 const float t = static_cast<float>(fadeOutRem) / static_cast<float>(kSeekFadeOutSamples);
-                // Smooth 1.0 -> 0.0 raised-cosine fade-out curve (~15 ms at 44.1 kHz)
+                // Smooth 1.0 -> 0.0 raised-cosine fade-out curve (~20 ms at 44.1 kHz)
                 seekFadeOutGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
                 --fadeOutRem;
+                if (fadeOutRem == 0 && silenceRem <= 0) {
+                    silenceRem = kSeekSilenceSamples;
+                }
+            } else if (silenceRem > 0) {
+                // Explicit 2-4 ms pure zero-silence bridge before seeking/stopping decoder
+                seekFadeOutGain = 0.0f;
+                --silenceRem;
+                if (silenceRem == 0) {
+                    completedSeekSilenceThisBlock = true;
+                }
             } else {
                 seekFadeOutGain = 0.0f;
             }
+        }
+
+        if (seekFadeOutGain <= 0.0f) {
+            for (uint32_t c = 0; c < chCount; ++c) {
+                pOutput[i * chCount + c] = 0.0f;
+            }
+            prevOut_[0] = 0.0f;
+            prevOut_[1] = 0.0f;
+            fftRing_[wp & (kFftRingSize - 1)] = 0.0f;
+            ++wp;
+            continue;
         }
 
         float rawL = pOutput[i * chCount + 0];
@@ -129,9 +152,13 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
             const float coeff = (desiredGain < normGain_) ? kAttackCoeff : kReleaseCoeff;
             normGain_ += (desiredGain - normGain_) * coeff;
             agcGain = normGain_;
+        } else {
+            // Smoothly glide back toward unity if normalization was turned off mid-playback
+            normGain_ += (1.0f - normGain_) * 0.002f;
+            agcGain = normGain_;
         }
 
-        // Write post-AGC mono sample (volume-independent) into lock-free ring buffer for live FFT
+        // Write post-AGC mono sample (volume-independent) into lock-free ring buffer for FFT
         fftRing_[wp & (kFftRingSize - 1)] = std::clamp(0.5f * (rawL + rawR) * agcGain * declickGain * seekFadeOutGain, -1.0f, 1.0f);
         ++wp;
 
@@ -170,7 +197,8 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     }
     if (applyFadeOut) {
         seekFadeOutRemaining_.store(fadeOutRem, std::memory_order_release);
-        if (fadeOutRem == 0) {
+        seekSilenceRemaining_.store(silenceRem, std::memory_order_release);
+        if (completedSeekSilenceThisBlock) {
             prevOut_[0] = 0.0f;
             prevOut_[1] = 0.0f;
             mutedForSeek_.store(true, std::memory_order_release);
@@ -224,10 +252,11 @@ bool AudioEngine::Init() {
     prevOut_[1] = 0.0f;
     declickFadeInSamples_.store(0, std::memory_order_relaxed);
     seekFadeOutRemaining_.store(0, std::memory_order_relaxed);
+    seekSilenceRemaining_.store(0, std::memory_order_relaxed);
     seekFadeOutComplete_.store(false, std::memory_order_relaxed);
     hasPendingSeek_.store(false, std::memory_order_relaxed);
-    pendingSeekEndFade_.store(false, std::memory_order_relaxed);
-    pendingPauseFade_.store(false, std::memory_order_relaxed);
+    pendingSeekEndFade_.store(false, std::memory_order_release);
+    pendingPauseFade_.store(false, std::memory_order_release);
     mutedForSeek_.store(false, std::memory_order_release);
 
     if (ma_device_start(device_) != MA_SUCCESS) {
@@ -252,6 +281,7 @@ void AudioEngine::CancelPendingSeek() {
     pendingSeekEndFade_.store(false, std::memory_order_release);
     pendingPauseFade_.store(false, std::memory_order_release);
     seekFadeOutRemaining_.store(0, std::memory_order_release);
+    seekSilenceRemaining_.store(0, std::memory_order_release);
     seekFadeOutComplete_.store(false, std::memory_order_release);
 }
 
@@ -326,6 +356,8 @@ void AudioEngine::SeekWorkerLoop() {
                                 ma_sound_stop(cur);
                                 prevOut_[0] = 0.0f;
                                 prevOut_[1] = 0.0f;
+                                normRmsSq_ = 0.025f;
+                                normGain_ = 1.0f;
                                 declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
                                 ma_sound_seek_to_pcm_frame(cur, targetFrame);
                                 if (wasPlaying) {
@@ -343,6 +375,7 @@ void AudioEngine::SeekWorkerLoop() {
 
                 seekFadeOutComplete_.store(false, std::memory_order_release);
                 seekFadeOutRemaining_.store(0, std::memory_order_release);
+                seekSilenceRemaining_.store(0, std::memory_order_release);
                 mutedForSeek_.store(false, std::memory_order_release);
             }
         }

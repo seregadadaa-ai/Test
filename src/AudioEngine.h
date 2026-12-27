@@ -68,8 +68,9 @@ public:
     bool IsOutputActive() const;
 
 private:
-    static constexpr int kDeclickSampleCount = 662;    // ~15 ms raised-cosine fade-in at 44.1 kHz
-    static constexpr int kSeekFadeOutSamples = 662;    // ~15 ms raised-cosine fade-out before seek/pause/end
+    static constexpr int kDeclickSampleCount = 882;    // ~20 ms raised-cosine fade-in at 44.1 kHz
+    static constexpr int kSeekFadeOutSamples = 882;    // ~20 ms raised-cosine fade-out before seek/pause/end
+    static constexpr int kSeekSilenceSamples = 132;    // ~3 ms pure zero-silence bridge during decoder seek
     static constexpr size_t kFftRingSize = 4096;       // Power of two lock-free PCM ring buffer
 
     void DestroySlotLocked(int slot);
@@ -91,6 +92,7 @@ private:
 
     std::atomic<int> declickFadeInSamples_{ 0 };
     std::atomic<int> seekFadeOutRemaining_{ 0 };
+    std::atomic<int> seekSilenceRemaining_{ 0 };
     std::atomic<bool> seekFadeOutComplete_{ false };
     std::atomic<bool> mutedForSeek_{ false };
     std::atomic<bool> hasPendingSeek_{ false };

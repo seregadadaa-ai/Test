@@ -1525,7 +1525,7 @@ void StatsPage::Render(
     // =========================================================================
     if (subView_ != SubView::Overview) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float backW = 192.0f;
+        const float backW = 100.0f;
         ImGui::SetCursorPos(ImVec2(padX, curY));
         const ImVec2 backMin = ImGui::GetCursorScreenPos();
         ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
@@ -1534,7 +1534,7 @@ void StatsPage::Render(
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         ImGui::PushFont(fSmall);
-        if (ImGui::Button(u8"    Назад к статистике", ImVec2(backW, 30.0f))) {
+        if (ImGui::Button(u8"    Назад", ImVec2(backW, 30.0f))) {
             subView_ = SubView::Overview;
             scrollResetPending_ = true;
         }

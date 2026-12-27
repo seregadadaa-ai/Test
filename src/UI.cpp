@@ -1120,7 +1120,10 @@ void MusicPlayerUI::NavigateToArtist(const std::string& artistName) {
     activeArtistDisplayName_ = artistName;
     activeArtistLower_ = TextUtil::ToLowerUtf8(artistName);
     artistPage_.Open(artistName, allTracks_);
-    activeTab_ = ActiveTab::ArtistDetail;
+    NavEntry e;
+    e.tab = ActiveTab::ArtistDetail;
+    e.artistLower = activeArtistLower_;
+    NavigateTo(e);
 }
 
 void MusicPlayerUI::NavigateBack() {
@@ -1141,37 +1144,7 @@ void MusicPlayerUI::NavigateBack() {
 }
 
 std::string MusicPlayerUI::GetAlbumBackButtonLabel() const {
-    if (backStack_.empty()) {
-        return u8"← Назад к трекам";
-    }
-    const NavEntry& prev = backStack_.back();
-    switch (prev.tab) {
-    case ActiveTab::Albums:
-        return u8"← Назад к альбомам";
-    case ActiveTab::Tracks:
-        return u8"← Назад к трекам";
-    case ActiveTab::Discography:
-        return u8"← Назад к дискографиям";
-    case ActiveTab::Artists:
-        return u8"← Назад к исполнителям";
-    case ActiveTab::ArtistDetail:
-        return u8"← Назад к исполнителю";
-    case ActiveTab::Stats:
-        return u8"← Назад к статистике";
-    case ActiveTab::Ratings:
-        return u8"← Назад к оценкам";
-    case ActiveTab::ListenLater:
-        return u8"← Назад к „Слушать позже“";
-    case ActiveTab::CustomTab:
-        for (const auto& t : tabs_) {
-            if (t.id == prev.customTabId && !t.title.empty()) {
-                return std::string(u8"← Назад: ") + t.title;
-            }
-        }
-        return u8"← Назад к разделу";
-    default:
-        return u8"← Назад к трекам";
-    }
+    return u8"<- Назад";
 }
 
 bool MusicPlayerUI::DoesTrackQualifyForStats(const TrackItem& tr, double realSec, bool atNaturalEnd) const {
@@ -1502,19 +1475,15 @@ void MusicPlayerUI::PlayNext() {
             }
             ++nextIdx;
         }
-        // Reached end of queue: obey ONLY independent queueLoopEnabled_ flag
-        if (queueLoopEnabled_) {
-            for (int i = 0; i < n; ++i) {
-                const std::string path = queueItems_[static_cast<size_t>(i)].filePath;
-                if (!IsTrackSkipped(path) && FindTrackByPath(path) != nullptr) {
-                    PlayQueueItem(i);
-                    return;
-                }
+        // Reached end of right-panel Playlist: always loop cleanly back to the first playable track
+        for (int i = 0; i < n; ++i) {
+            const std::string path = queueItems_[static_cast<size_t>(i)].filePath;
+            if (!IsTrackSkipped(path) && FindTrackByPath(path) != nullptr) {
+                PlayQueueItem(i);
+                return;
             }
-            PlayQueueItem(0);
-        } else {
-            audio_.Pause();
         }
+        PlayQueueItem(0);
         return;
     }
 
@@ -1668,22 +1637,11 @@ void MusicPlayerUI::EnqueueArtist(const std::string& artistLower) {
 
 void MusicPlayerUI::HandleDroppedPaths(const std::vector<std::wstring>& pathsWide, POINT clientPt) {
     if (pathsWide.empty()) return;
-    const std::vector<std::string> imported = library_.AddPathsImmediate(pathsWide);
-    if (imported.empty()) return;
-
-    SyncLibraryIfNeeded();
-
     const bool droppedOnQueue =
         showQueue_ && (PtInRect(&queuePanelClientRect_, clientPt) != FALSE);
 
-    if (droppedOnQueue) {
-        for (const auto& p : imported) {
-            EnqueueTrack(p);
-        }
-    } else {
-        playbackContextPaths_ = imported;
-        StartPlaybackFile(imported.front(), PlaySource::MainList, -1);
-    }
+    // Non-blocking background TagLib import so Explorer Drag & Drop never freezes 144 FPS
+    library_.QueueImportPaths(pathsWide, droppedOnQueue, !droppedOnQueue);
 }
 
 void MusicPlayerUI::OpenStartupFile(const std::wstring& filePathWide) {
@@ -1769,6 +1727,62 @@ std::string MusicPlayerUI::PickSavePlaylistDialog() {
         return TextUtil::WideToUtf8(fileBuf);
     }
     return {};
+}
+
+std::wstring MusicPlayerUI::PickImageFileDialogWide() {
+    wchar_t fileBuf[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Изображения (*.jpg;*.jpeg;*.png;*.bmp;*.webp)\0*.jpg;*.jpeg;*.png;*.bmp;*.webp\0Все файлы (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (GetOpenFileNameW(&ofn)) {
+        return std::wstring(fileBuf);
+    }
+    return {};
+}
+
+void MusicPlayerUI::DeleteSelectedQueueItems() {
+    if (selectedQueueIndices_.empty() || queueItems_.empty()) return;
+
+    std::string activeQueuePath;
+    if (playSource_ == PlaySource::Queue && currentQueueIndex_ >= 0 &&
+        static_cast<size_t>(currentQueueIndex_) < queueItems_.size()) {
+        activeQueuePath = queueItems_[static_cast<size_t>(currentQueueIndex_)].filePath;
+    }
+
+    std::vector<int> sorted(selectedQueueIndices_.begin(), selectedQueueIndices_.end());
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    bool activeRemoved = false;
+    for (int idx : sorted) {
+        if (idx >= 0 && static_cast<size_t>(idx) < queueItems_.size()) {
+            if (playSource_ == PlaySource::Queue && idx == currentQueueIndex_) {
+                activeRemoved = true;
+            }
+            queueItems_.erase(queueItems_.begin() + idx);
+        }
+    }
+    selectedQueueIndices_.clear();
+    queueSelectionAnchor_ = -1;
+
+    if (playSource_ == PlaySource::Queue) {
+        if (queueItems_.empty()) {
+            currentQueueIndex_ = -1;
+            playSource_ = PlaySource::MainList;
+        } else if (activeRemoved) {
+            currentQueueIndex_ = -1;
+            playSource_ = PlaySource::MainList;
+        } else if (!activeQueuePath.empty()) {
+            for (int k = 0; k < static_cast<int>(queueItems_.size()); ++k) {
+                if (queueItems_[static_cast<size_t>(k)].filePath == activeQueuePath) {
+                    currentQueueIndex_ = k;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 void MusicPlayerUI::SaveQueuePlaylistDialog() {
@@ -1890,6 +1904,21 @@ void MusicPlayerUI::RenderCoverBoxFit(const std::string& coverPath, float w, flo
 void MusicPlayerUI::Render() {
     SyncLibraryIfNeeded();
     SyncSearchScopeIfNeeded();
+
+    // Consume completed background Explorer Drag & Drop import batches without blocking UI thread
+    Library::ImportBatchResult dropBatch;
+    while (library_.ConsumeImportedBatch(dropBatch)) {
+        SyncLibraryIfNeeded();
+        if (dropBatch.enqueueToPlaylist) {
+            for (const auto& p : dropBatch.importedPaths) {
+                EnqueueTrack(p);
+            }
+            queueDropFlashAnim_ = 1.0f;
+        } else if (dropBatch.playFirstImmediately && !dropBatch.importedPaths.empty()) {
+            playbackContextPaths_ = dropBatch.importedPaths;
+            StartPlaybackFile(dropBatch.importedPaths.front(), PlaySource::MainList, -1);
+        }
+    }
 
     ImGuiIO& io = ImGui::GetIO();
     if (volumeSaveDirty_) {
@@ -2757,7 +2786,7 @@ void MusicPlayerUI::RenderTrackTable(const char* tableId, const std::vector<size
 
             const float coverY = std::floor(cellStart.y + (rowH - coverSz) * 0.5f);
             ImGui::SetCursorScreenPos(ImVec2(std::floor(cellStart.x + 4.0f), coverY));
-            RenderCoverBox(track.coverPath, coverSz, 5.0f, "##cov", track.filePath);
+            RenderCoverBox(track.coverPath, coverSz, 5.0f, "##cov");
 
             const float textX = std::floor(cellStart.x + coverSz + 14.0f);
             const float textY = std::floor(cellStart.y + (rowH - ImGui::GetFontSize()) * 0.5f);
@@ -2945,9 +2974,9 @@ void MusicPlayerUI::RenderAlbumCardGrid(const char* id, const std::vector<AlbumI
                     std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", album.titleLower.c_str());
                     std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", album.artistLower.c_str());
                     ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
-                    // Visual drag preview card (cover + album title + artist + track count)
+                    // Floating visual drag preview card (mini cover + title + track count)
                     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
-                    RenderCoverBox(album.coverPath, 42.0f, 5.0f, "##AlbDragCov");
+                    RenderCoverBox(album.coverPath, 44.0f, 6.0f, "##AlbDragCov");
                     ImGui::SameLine(0.0f, 10.0f);
                     ImGui::BeginGroup();
                     ImGui::PushFont(fontBold_);
@@ -2955,7 +2984,8 @@ void MusicPlayerUI::RenderAlbumCardGrid(const char* id, const std::vector<AlbumI
                     ImGui::PopFont();
                     ImGui::PushFont(fontSmall_);
                     ImGui::TextColored(ColTextSecond, "%s", album.artist.c_str());
-                    ImGui::TextColored(ColAccentHover, u8"В плейлист (%d)", album.trackCount);
+                    const std::string trackCntLabel = TextUtil::FormatTrackCountRu(static_cast<size_t>(album.trackCount));
+                    ImGui::TextColored(ColAccentHover, u8"%s — в плейлист", trackCntLabel.c_str());
                     ImGui::PopFont();
                     ImGui::EndGroup();
                     ImGui::PopStyleVar();
@@ -3003,15 +3033,8 @@ void MusicPlayerUI::RenderAlbumCardGrid(const char* id, const std::vector<AlbumI
                 dl->AddRectFilled(cardMin, cardMax, ToCol32(hovered ? ColBgCardHover : ColBgCard), 10.0f);
                 dl->AddRect(cardMin, cardMax, ToCol32(hovered ? ColAccent : ColBorder), 10.0f, 0, hovered ? 1.5f : 1.0f);
 
-                std::string sampleAudioPath;
-                for (const auto& tr : allTracks_) {
-                    if (tr.albumLower == album.titleLower && tr.artistLower == album.artistLower && !tr.filePath.empty()) {
-                        sampleAudioPath = tr.filePath;
-                        break;
-                    }
-                }
                 ImGui::SetCursorScreenPos(ImVec2(std::floor(cardMin.x + 8.0f), std::floor(cardMin.y + 8.0f)));
-                RenderCoverBox(album.coverPath, coverSz, 8.0f, "##acov", sampleAudioPath);
+                RenderCoverBox(album.coverPath, coverSz, 8.0f, "##acov");
 
                 ImGui::SetCursorScreenPos(ImVec2(std::floor(cardMin.x + 10.0f), std::floor(cardMin.y + coverSz + 15.0f)));
                 DrawTruncatedText(album.title.c_str(), actualCardW - 20.0f, ToCol32(ColTextPrimary), fontBold_, 16.0f);
@@ -3206,16 +3229,12 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     bdl->AddRectFilled(bPos, bMax, IM_COL32(20, 27, 36, 255), 12.0f);
     bdl->AddRect(bPos, bMax, IM_COL32(36, 46, 61, 255), 12.0f, 0, 1.0f);
 
-    std::string detailSampleAudioPath;
-    if (!detailTrackIndices_.empty() && detailTrackIndices_.front() < allTracks_.size()) {
-        detailSampleAudioPath = allTracks_[detailTrackIndices_.front()].filePath;
-    }
     const float coverSz = 156.0f;
     const ImVec2 covPos(bPos.x + 20.0f, bPos.y + 20.0f);
     // Soft drop shadow behind 156x156 album cover
     bdl->AddRectFilled(ImVec2(covPos.x + 2.0f, covPos.y + 6.0f), ImVec2(covPos.x + coverSz + 2.0f, covPos.y + coverSz + 6.0f), IM_COL32(0, 0, 0, 110), 10.0f);
     ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
-    RenderCoverBox(cover, coverSz, 10.0f, "##DetailAlbumCover", detailSampleAudioPath);
+    RenderCoverBox(cover, coverSz, 10.0f, "##DetailAlbumCover");
     bdl->AddRect(covPos, ImVec2(covPos.x + coverSz, covPos.y + coverSz), IM_COL32(255, 255, 255, 35), 10.0f, 0, 1.0f);
 
     const float infoX = 20.0f + coverSz + 24.0f;
@@ -3525,7 +3544,7 @@ void MusicPlayerUI::RenderArtistDetailTab() {
 
     ArtistPageCallbacks callbacks;
     callbacks.onBack = [this]() {
-        activeTab_ = ActiveTab::Tracks;
+        NavigateBack();
     };
     callbacks.onPlayTrack = [this](const std::string& filePath, const std::vector<std::string>& contextPaths) {
         playbackContextPaths_ = contextPaths;
@@ -3556,6 +3575,21 @@ void MusicPlayerUI::RenderArtistDetailTab() {
     callbacks.onEditTags = [this](const std::string& filePath) {
         if (const TrackItem* tr = FindTrackByPath(filePath)) {
             tagEditor_.Open(*tr);
+        }
+    };
+    callbacks.onRefreshPhoto = [this](const std::string& artistName) {
+        const std::string oldPath = artistPhotos_.RefreshArtistPhoto(artistName);
+        if (!oldPath.empty()) textures_.Invalidate(oldPath);
+    };
+    callbacks.onResetPhoto = [this](const std::string& artistName) {
+        const std::string oldPath = artistPhotos_.ResetArtistPhoto(artistName);
+        if (!oldPath.empty()) textures_.Invalidate(oldPath);
+    };
+    callbacks.onPickCustomPhoto = [this](const std::string& artistName) {
+        const std::wstring picked = PickImageFileDialogWide();
+        if (!picked.empty()) {
+            const std::string savedPath = artistPhotos_.SetCustomArtistPhoto(artistName, picked);
+            if (!savedPath.empty()) textures_.Invalidate(savedPath);
         }
     };
 
@@ -4115,46 +4149,11 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
     queuePanelClientRect_.right = static_cast<LONG>(wp.x + width);
     queuePanelClientRect_.bottom = static_cast<LONG>(wp.y + height);
 
-    // Header + independent queue repeat/loop toggle
+    // Header (playlist loops back to track 1 automatically — no Repeat button in header)
     ImGui::SetCursorPos(ImVec2(14.0f, 12.0f));
     ImGui::PushFont(fontSubHeader_ ? fontSubHeader_ : fontBold_);
     ImGui::TextColored(ColTextPrimary, u8"Плейлист");
     ImGui::PopFont();
-
-    // Independent Playlist Repeat button (isolated from main-bar Repeat)
-    {
-        const float repBtnW = 84.0f;
-        const float repBtnH = 26.0f;
-        const float repBtnX = width - repBtnW - 12.0f;
-        const float repBtnY = 14.0f;
-        ImGui::SetCursorPos(ImVec2(repBtnX, repBtnY));
-        ImGui::PushStyleColor(ImGuiCol_Button, queueLoopEnabled_ ? ColAccentDim : ColBgCard);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, queueLoopEnabled_ ? ImVec4(0.16f, 0.28f, 0.48f, 1.0f) : ColBgCardHover);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
-        ImGui::PushStyleColor(ImGuiCol_Border, queueLoopEnabled_ ? ColAccent : ColBorderSoft);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-        if (ImGui::Button("##QueueLoopToggle", ImVec2(repBtnW, repBtnH))) {
-            queueLoopEnabled_ = !queueLoopEnabled_;
-        }
-        const bool repHov = ImGui::IsItemHovered();
-        if (repHov) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip(queueLoopEnabled_
-                ? u8"Повтор плейлиста включён (независимо от нижнего плеера)"
-                : u8"Повторять плейлист по кругу (независимо от нижнего плеера)");
-        }
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(4);
-
-        const ImU32 repCol = ToCol32(queueLoopEnabled_ ? ColAccentHover : (repHov ? ColTextPrimary : ColTextSecond));
-        DrawIconRepeat(dl, ImVec2(wp.x + repBtnX + 14.0f, wp.y + repBtnY + repBtnH * 0.5f), 5.6f, repCol, false);
-        const char* repLbl = u8"Повтор";
-        const ImVec2 rlSz = fontSmall_->CalcTextSizeA(12.0f, 80.0f, 0.0f, repLbl);
-        dl->AddText(fontSmall_, 12.0f,
-            ImVec2(wp.x + repBtnX + 26.0f, wp.y + repBtnY + (repBtnH - rlSz.y) * 0.5f - 0.5f),
-            repCol, repLbl);
-    }
 
     size_t totalPlays = 0;
     for (const auto& q : queueItems_) totalPlays += static_cast<size_t>(std::max(1, q.repeatCount));
@@ -4163,6 +4162,9 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
     std::string qMeta = TextUtil::FormatTrackCountRu(queueItems_.size());
     if (totalPlays > queueItems_.size()) {
         qMeta += u8"  •  " + std::to_string(totalPlays) + u8" воспр.";
+    }
+    if (selectedQueueIndices_.size() > 1) {
+        qMeta += u8"  •  выбр. " + std::to_string(selectedQueueIndices_.size());
     }
     ImGui::TextColored(ColTextMuted, "%s", qMeta.c_str());
     ImGui::PopFont();
@@ -4248,6 +4250,7 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
             if (!tr) continue;
 
             const bool isActiveQ = (playSource_ == PlaySource::Queue && currentQueueIndex_ == i);
+            const bool isSelectedQ = (selectedQueueIndices_.count(i) > 0);
 
             ImGui::PushID(i);
             const ImVec2 rowStart = ImGui::GetCursorScreenPos();
@@ -4255,20 +4258,77 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
             const float rowH = 50.0f;
 
             ImGui::SetNextItemAllowOverlap();
-            ImGui::Selectable("##QRow", isActiveQ,
+            const bool rowClicked = ImGui::Selectable("##QRow", isActiveQ || isSelectedQ,
                 ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick,
                 ImVec2(rowW, rowH - 2.0f));
             const ImVec2 rMin = ImGui::GetItemRectMin();
             const ImVec2 rMax = ImGui::GetItemRectMax();
 
             const bool rowHovered = ImGui::IsItemHovered();
+            if (rowClicked) {
+                const ImGuiIO& mio = ImGui::GetIO();
+                if (mio.KeyShift && queueSelectionAnchor_ >= 0 &&
+                    static_cast<size_t>(queueSelectionAnchor_) < queueItems_.size()) {
+                    if (!mio.KeyCtrl) selectedQueueIndices_.clear();
+                    const int lo = std::min(queueSelectionAnchor_, i);
+                    const int hi = std::max(queueSelectionAnchor_, i);
+                    for (int k = lo; k <= hi; ++k) {
+                        selectedQueueIndices_.insert(k);
+                    }
+                } else if (mio.KeyCtrl) {
+                    if (selectedQueueIndices_.count(i) > 0) {
+                        selectedQueueIndices_.erase(i);
+                    } else {
+                        selectedQueueIndices_.insert(i);
+                    }
+                    queueSelectionAnchor_ = i;
+                } else {
+                    selectedQueueIndices_.clear();
+                    selectedQueueIndices_.insert(i);
+                    queueSelectionAnchor_ = i;
+                }
+            }
             if (rowHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 playIdx = i;
             }
 
-            // Drag to reorder inside queue (no preview tooltip)
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+            if (ImGui::BeginPopupContextItem("##QRowCtx")) {
+                if (!isSelectedQ) {
+                    selectedQueueIndices_.clear();
+                    selectedQueueIndices_.insert(i);
+                    queueSelectionAnchor_ = i;
+                }
+                if (ImGui::MenuItem(u8"Воспроизвести")) {
+                    playIdx = i;
+                }
+                if (selectedQueueIndices_.size() > 1) {
+                    std::string delLbl = u8"Удалить выбранные (" + std::to_string(selectedQueueIndices_.size()) + ")";
+                    if (ImGui::MenuItem(delLbl.c_str())) {
+                        DeleteSelectedQueueItems();
+                    }
+                } else {
+                    if (ImGui::MenuItem(u8"Удалить из плейлиста")) {
+                        removeIdx = i;
+                    }
+                }
+                ImGui::EndPopup();
+            }
+
+            // Drag single or multi-selected group to reorder inside queue
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+                if (!isSelectedQ) {
+                    selectedQueueIndices_.clear();
+                    selectedQueueIndices_.insert(i);
+                    queueSelectionAnchor_ = i;
+                }
                 ImGui::SetDragDropPayload("QUEUE_ROW_IDX", &i, sizeof(int));
+                ImGui::PushFont(fontSmall_);
+                if (selectedQueueIndices_.size() > 1) {
+                    ImGui::TextColored(ColAccentHover, u8"Переместить треков: %zu", selectedQueueIndices_.size());
+                } else {
+                    ImGui::TextColored(ColTextPrimary, "%s", tr->title.c_str());
+                }
+                ImGui::PopFont();
                 ImGui::EndDragDropSource();
             }
             if (ImGui::BeginDragDropTarget()) {
@@ -4298,7 +4358,10 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
             }
 
             if (isActiveQ) {
-                ImGui::GetWindowDrawList()->AddRect(rMin, rMax, ToCol32(ColAccent), 6.0f, 0, 1.0f);
+                qChildDl->AddRect(rMin, rMax, ToCol32(ColAccent), 6.0f, 0, 1.4f);
+            } else if (isSelectedQ) {
+                qChildDl->AddRectFilled(rMin, rMax, IM_COL32(59, 130, 246, 46), 6.0f);
+                qChildDl->AddRect(rMin, rMax, IM_COL32(96, 165, 250, 165), 6.0f, 0, 1.0f);
             }
 
             ImGui::SetCursorScreenPos(ImVec2(rowStart.x + 6.0f, rowStart.y + 7.0f));
@@ -4467,31 +4530,71 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
         }
     }
 
+    // Delete key bulk removes selected items inside the right playlist panel
+    if (!selectedQueueIndices_.empty() &&
+        !ImGui::GetIO().WantTextInput &&
+        ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+        DeleteSelectedQueueItems();
+    }
+
     if (playIdx >= 0 && static_cast<size_t>(playIdx) < queueItems_.size()) {
         PlayQueueItem(playIdx);
     }
 
-    if (moveSrcIdx >= 0 && moveDstIdx >= 0 && moveSrcIdx != moveDstIdx &&
+    if (moveSrcIdx >= 0 && moveDstIdx >= 0 &&
         static_cast<size_t>(moveSrcIdx) < queueItems_.size() &&
         static_cast<size_t>(moveDstIdx) < queueItems_.size()) {
-        QueueItem moved = queueItems_[static_cast<size_t>(moveSrcIdx)];
         std::string curQueuePath = (playSource_ == PlaySource::Queue && currentQueueIndex_ >= 0 &&
             static_cast<size_t>(currentQueueIndex_) < queueItems_.size())
             ? queueItems_[static_cast<size_t>(currentQueueIndex_)].filePath
             : std::string{};
 
-        queueItems_.erase(queueItems_.begin() + moveSrcIdx);
-        int insertPos = moveDstIdx;
-        if (moveSrcIdx < moveDstIdx) --insertPos;
-        if (moveAfter) ++insertPos;
-        insertPos = std::clamp(insertPos, 0, static_cast<int>(queueItems_.size()));
-        queueItems_.insert(queueItems_.begin() + insertPos, std::move(moved));
-
-        if (!curQueuePath.empty()) {
+        std::vector<int> movingIndices;
+        if (selectedQueueIndices_.count(moveSrcIdx) > 0 && selectedQueueIndices_.size() > 1) {
             for (int k = 0; k < static_cast<int>(queueItems_.size()); ++k) {
-                if (queueItems_[static_cast<size_t>(k)].filePath == curQueuePath) {
-                    currentQueueIndex_ = k;
-                    break;
+                if (selectedQueueIndices_.count(k) > 0) movingIndices.push_back(k);
+            }
+        } else if (moveSrcIdx != moveDstIdx) {
+            movingIndices.push_back(moveSrcIdx);
+        }
+
+        if (!movingIndices.empty() &&
+            std::find(movingIndices.begin(), movingIndices.end(), moveDstIdx) == movingIndices.end()) {
+            std::unordered_set<int> movingSet(movingIndices.begin(), movingIndices.end());
+            std::vector<QueueItem> movedItems;
+            std::vector<QueueItem> remaining;
+            movedItems.reserve(movingIndices.size());
+            remaining.reserve(queueItems_.size());
+
+            int insertPos = moveDstIdx + (moveAfter ? 1 : 0);
+            int beforeCount = 0;
+            for (int k = 0; k < static_cast<int>(queueItems_.size()); ++k) {
+                if (movingSet.count(k) > 0) {
+                    movedItems.push_back(std::move(queueItems_[static_cast<size_t>(k)]));
+                    if (k < insertPos) ++beforeCount;
+                } else {
+                    remaining.push_back(std::move(queueItems_[static_cast<size_t>(k)]));
+                }
+            }
+            insertPos = std::clamp(insertPos - beforeCount, 0, static_cast<int>(remaining.size()));
+            remaining.insert(
+                remaining.begin() + insertPos,
+                std::make_move_iterator(movedItems.begin()),
+                std::make_move_iterator(movedItems.end()));
+            queueItems_ = std::move(remaining);
+
+            selectedQueueIndices_.clear();
+            for (int k = 0; k < static_cast<int>(movedItems.size()); ++k) {
+                selectedQueueIndices_.insert(insertPos + k);
+            }
+            queueSelectionAnchor_ = insertPos;
+
+            if (!curQueuePath.empty()) {
+                for (int k = 0; k < static_cast<int>(queueItems_.size()); ++k) {
+                    if (queueItems_[static_cast<size_t>(k)].filePath == curQueuePath) {
+                        currentQueueIndex_ = k;
+                        break;
+                    }
                 }
             }
         }
@@ -4499,6 +4602,12 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
 
     if (removeIdx >= 0 && static_cast<size_t>(removeIdx) < queueItems_.size()) {
         queueItems_.erase(queueItems_.begin() + removeIdx);
+        selectedQueueIndices_.erase(removeIdx);
+        std::unordered_set<int> remapped;
+        for (int s : selectedQueueIndices_) {
+            remapped.insert(s > removeIdx ? s - 1 : s);
+        }
+        selectedQueueIndices_ = std::move(remapped);
         if (playSource_ == PlaySource::Queue) {
             if (currentQueueIndex_ == removeIdx) {
                 currentQueueIndex_ = -1;
@@ -4580,7 +4689,7 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
     // LEFT: Cover + Title + Artist (vertically centered)
     constexpr float kCoverSz = 54.0f;
     ImGui::SetCursorPos(ImVec2(14.0f, std::floor((height - kCoverSz) * 0.5f)));
-    RenderCoverBox(current ? current->coverPath : std::string{}, kCoverSz, 6.0f, "##NowCov", current ? current->filePath : std::string{});
+    RenderCoverBox(current ? current->coverPath : std::string{}, kCoverSz, 6.0f, "##NowCov");
 
     const float infoX = 78.0f;
     const float infoMaxW = std::max(40.0f, sideW - infoX - 8.0f);
@@ -4613,7 +4722,7 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
     }
 
     // CENTER: STRICTLY MIRROR-SYMMETRIC TRANSPORT
-    const bool playing = audio_.IsPlaying();
+    const bool playing = audio_.HasActiveSound() && audio_.IsPlaying();
     const bool inQueueMode = (playSource_ == PlaySource::Queue);
     const ImVec4 subtleHover(1.0f, 1.0f, 1.0f, 0.07f);
     const ImVec4 subtleActive(1.0f, 1.0f, 1.0f, 0.11f);
@@ -4707,8 +4816,14 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
     // CENTER: Circular white Play/Pause button
     ImGui::SetCursorPos(ImVec2(centerMidX - kPlayHalf, rowCY - kPlayHalf));
     if (ImGui::InvisibleButton("##PlayPauseBtn", ImVec2(kPlaySize, kPlaySize))) {
-        if (!audio_.HasActiveSound() && !filteredTrackIndices_.empty()) {
-            PlayTrackByIndex(filteredTrackIndices_.front(), &filteredTrackIndices_);
+        if (!audio_.HasActiveSound()) {
+            if (playSource_ == PlaySource::Queue && !queueItems_.empty()) {
+                PlayQueueItem(0);
+            } else if (!filteredTrackIndices_.empty()) {
+                PlayTrackByIndex(filteredTrackIndices_.front(), &filteredTrackIndices_);
+            } else if (!queueItems_.empty()) {
+                PlayQueueItem(0);
+            }
         } else {
             if (audio_.IsPlaying() && !currentPlayingPath_.empty()) {
                 discographyPage_.RecordTrackProgress(currentPlayingPath_, audio_.GetCurrentSeconds(), audio_.GetTotalSeconds(), true);
@@ -5081,18 +5196,14 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
         cx += btnSz + gap;
     }
 
-    // 2. Repeat (increments count on left-click, resets on right-click, shows count badge)
+    // 2. Repeat (MainList only — strictly isolated from right-panel Playlist auto-loop)
     {
-        const bool repActive = inQueueMode ? queueLoopEnabled_ : (!repeatOffActive_ && repeatRemaining_ > 0);
+        const bool repActive = !inQueueMode && (!repeatOffActive_ && repeatRemaining_ > 0);
         auto [clk, hov] = miniIconBtn("##MiniRepeat", cx, btnSz,
-            inQueueMode ? u8"Повтор плейлиста" : u8"ЛКМ: +1 повтор • ПКМ: сброс");
-        if (clk) {
-            if (inQueueMode) {
-                queueLoopEnabled_ = !queueLoopEnabled_;
-            } else {
-                repeatOffActive_ = false;
-                repeatRemaining_ = std::min(999, repeatRemaining_ + 1);
-            }
+            inQueueMode ? u8"Повтор основного списка (плейлист всегда идёт по кругу)" : u8"ЛКМ: +1 повтор • ПКМ: сброс");
+        if (clk && !inQueueMode) {
+            repeatOffActive_ = false;
+            repeatRemaining_ = std::min(999, repeatRemaining_ + 1);
         }
         if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !inQueueMode) {
             repeatOffActive_ = true;
@@ -5849,7 +5960,7 @@ void MusicPlayerUI::RenderListenLaterTab() {
             dl->AddRect(rMin, rMax, ToCol32(isPlaying ? ColAccent : ColBorder), 8.0f, 0, 1.0f);
 
             ImGui::SetCursorScreenPos(ImVec2(rMin.x + 8.0f, rMin.y + 7.0f));
-            RenderCoverBox(tr.coverPath, 38.0f, 6.0f, "##lltc", tr.filePath);
+            RenderCoverBox(tr.coverPath, 38.0f, 6.0f, "##lltc");
 
             const std::string trNorm = TextUtil::NormalizePathForCompare(tr.filePath);
             const bool isTrListened = (listenLaterListenedTracks_.find(trNorm) != listenLaterListenedTracks_.end());
@@ -6147,47 +6258,8 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::PopFont();
     ImGui::EndChild();
 
-    // Unified global scale card
-    ImGui::SetCursorPos(ImVec2(padX, 632.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
-    ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-    ImGui::BeginChild("##SettingsCardScales", ImVec2(cardW, 104.0f), ImGuiChildFlags_Border);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-
-    ImGui::SetCursorPos(ImVec2(18.0f, 16.0f));
-    ImGui::PushFont(fontBold_);
-    ImGui::TextColored(ColTextPrimary, u8"Единый масштаб интерфейса");
-    ImGui::PopFont();
-
-    ImGui::PushFont(fontSmall_);
-    static const char* kScaleNames[4] = { u8"Мелкий", u8"Маленький", u8"Средний", u8"Большой" };
-    ImGui::SetCursorPos(ImVec2(18.0f, 52.0f));
-    ImGui::TextColored(ColTextSecond, u8"Размер строк и карточек:");
-    ImGui::SetCursorPos(ImVec2(204.0f, 48.0f));
-    ImGui::SetNextItemWidth(180.0f);
-    pendingSettings_.uiScale = std::clamp(pendingSettings_.uiScale, 0, 3);
-    if (ImGui::BeginCombo("##SetUnifiedScale", kScaleNames[pendingSettings_.uiScale])) {
-        for (int i = 0; i < 4; ++i) {
-            const bool sel = (pendingSettings_.uiScale == i);
-            if (ImGui::Selectable(kScaleNames[i], sel)) {
-                pendingSettings_.uiScale = i;
-                pendingSettings_.tracksRowScale = i;
-                pendingSettings_.ratingsScale = i;
-                pendingSettings_.statsCardSize = std::clamp(i == 0 ? 0 : (i - 1), 0, 2);
-            }
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetCursorPos(ImVec2(18.0f, 80.0f));
-    ImGui::TextColored(ColTextMuted, u8"Синхронно применяется к разделам Треки, Оценки, Статистика и пользовательским вкладкам.");
-    ImGui::PopFont();
-    ImGui::EndChild();
-
     // Audio & Quality Analyzer (Volume Normalization + SPEK toggle)
-    ImGui::SetCursorPos(ImVec2(padX, 752.0f));
+    ImGui::SetCursorPos(ImVec2(padX, 632.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
@@ -6220,11 +6292,10 @@ void MusicPlayerUI::RenderSettingsTab() {
         (pendingSettings_.listenCountMode != appSettings_.listenCountMode) ||
         (pendingSettings_.minListenPercent != appSettings_.minListenPercent) ||
         (pendingSettings_.minListenSeconds != appSettings_.minListenSeconds) ||
-        (pendingSettings_.uiScale != appSettings_.uiScale) ||
         (pendingSettings_.enableVolumeNormalization != appSettings_.enableVolumeNormalization) ||
         (pendingSettings_.enableSpekTab != appSettings_.enableSpekTab);
 
-    ImGui::SetCursorPos(ImVec2(padX, 918.0f));
+    ImGui::SetCursorPos(ImVec2(padX, 798.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ColAccent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColAccentHover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
@@ -6233,12 +6304,7 @@ void MusicPlayerUI::RenderSettingsTab() {
     if (ImGui::Button(u8"Применить##ApplySettingsBtn", ImVec2(150.0f, 36.0f))) {
         pendingSettings_.minListenPercent = std::clamp(pendingSettings_.minListenPercent, 10, 100);
         pendingSettings_.minListenSeconds = std::clamp(pendingSettings_.minListenSeconds, 5, 180);
-        pendingSettings_.uiScale = std::clamp(pendingSettings_.uiScale, 0, 3);
-        pendingSettings_.tracksRowScale = pendingSettings_.uiScale;
-        pendingSettings_.ratingsScale = pendingSettings_.uiScale;
-        pendingSettings_.statsCardSize = std::clamp(pendingSettings_.uiScale == 0 ? 0 : (pendingSettings_.uiScale - 1), 0, 2);
         appSettings_ = pendingSettings_;
-        rowScale_ = static_cast<RowScale>(appSettings_.uiScale);
         audio_.SetNormalizationEnabled(appSettings_.enableVolumeNormalization);
         if (!appSettings_.enableSpekTab) {
             spekPage_.ReleaseResources();
@@ -6272,19 +6338,19 @@ void MusicPlayerUI::RenderSettingsTab() {
 
     if (settingsSavedFeedbackTimer_ > 0.0f) {
         ImGui::SameLine(0.0f, 14.0f);
-        ImGui::SetCursorPosY(927.0f);
+        ImGui::SetCursorPosY(807.0f);
         ImGui::PushFont(fontSmall_);
         ImGui::TextColored(ImVec4(0.30f, 0.85f, 0.48f, std::min(1.0f, settingsSavedFeedbackTimer_)), u8"Настройки применены");
         ImGui::PopFont();
     } else if (hasUnsaved) {
         ImGui::SameLine(0.0f, 14.0f);
-        ImGui::SetCursorPosY(927.0f);
+        ImGui::SetCursorPosY(807.0f);
         ImGui::PushFont(fontSmall_);
         ImGui::TextColored(ColAccentHover, u8"Есть несохранённые изменения");
         ImGui::PopFont();
     }
 
-    ImGui::SetCursorPos(ImVec2(padX, 974.0f));
+    ImGui::SetCursorPos(ImVec2(padX, 854.0f));
     ImGui::Dummy(ImVec2(1.0f, 16.0f));
 
     ImGui::EndChild();
@@ -6682,6 +6748,8 @@ void MusicPlayerUI::RenderClearPlaylistConfirmModal() {
         ImGui::PushFont(fontBold_);
         if (ImGui::Button(u8"Очистить##ClearPlConfirm", ImVec2(clearW, 34.0f))) {
             queueItems_.clear();
+            selectedQueueIndices_.clear();
+            queueSelectionAnchor_ = -1;
             if (playSource_ == PlaySource::Queue) {
                 currentQueueIndex_ = -1;
                 playSource_ = PlaySource::MainList;

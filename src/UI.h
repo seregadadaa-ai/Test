@@ -127,6 +127,8 @@ private:
 
     std::string PickFolderDialog();
     std::string PickSavePlaylistDialog();
+    std::wstring PickImageFileDialogWide();
+    void DeleteSelectedQueueItems();
     void RevealInExplorer(const std::string& utf8FilePath);
     const TrackItem* FindTrackByPath(const std::string& utf8Path) const;
     const TrackItem* GetCurrentTrackItem() const;
@@ -274,13 +276,15 @@ private:
     // Main-list repeat & order modes (NEVER touched by queue playback)
     bool repeatOffActive_ = true;
     int repeatRemaining_ = 0;
-    // Right-panel Playlist independent repeat/loop toggle (NEVER touched by main-bar repeat)
-    bool queueLoopEnabled_ = false;
     int repeatEditValue_ = 0;
     bool openRepeatModalRequested_ = false;
     bool focusRepeatInput_ = false;
     bool shuffleEnabled_ = false;
     std::mt19937 rng_;
+
+    // Multi-selection state for right "Плейлист" panel (Shift range / Ctrl toggle / Delete / bulk drag-reorder)
+    std::unordered_set<int> selectedQueueIndices_;
+    int queueSelectionAnchor_ = -1;
 
     // Track / album rating popup
     std::string ratingPopupTrackPath_;

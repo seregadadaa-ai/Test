@@ -1,12 +1,15 @@
 #include "ArtistPhotoService.h"
 
 #include "Models.h"
+#include "TextureCache.h"
 
 #include <Windows.h>
 #include <ShlObj.h>
 #include <winhttp.h>
 #include <nlohmann/json.hpp>
+#include <stb_image.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cwctype>
@@ -18,7 +21,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr size_t kMaxJsonBytes = 2 * 1024 * 1024;
-constexpr size_t kMaxImageBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxImageBytes = 6 * 1024 * 1024;
 
 uint64_t Fnv1a64Str(const std::string& s) {
     uint64_t hash = 14695981039346656037ULL;
@@ -38,6 +41,108 @@ bool IsPlaceholderArtist(const std::string& lowerUtf8) {
            lowerUtf8 == u8"неизвестен";
 }
 
+// Normalizes artist name for strict equality matching (lowercases, collapses spaces, strips common punctuation).
+std::wstring NormalizeNameForMatch(const std::string& utf8) {
+    const std::string lower = TextUtil::ToLowerUtf8(TextUtil::Trim(utf8));
+    const std::wstring wide = TextUtil::Utf8ToWide(lower);
+    std::wstring out;
+    out.reserve(wide.size());
+    bool lastSpace = true;
+    for (wchar_t ch : wide) {
+        if (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n' ||
+            ch == L'.' || ch == L',' || ch == L':' || ch == L';' ||
+            ch == L'!' || ch == L'?' || ch == L'"' || ch == L'\'' ||
+            ch == L'`' || ch == L'-' || ch == L'_' || ch == L'\u2013' ||
+            ch == L'\u2014' || ch == L'\u00AB' || ch == L'\u00BB') {
+            if (!lastSpace) {
+                out.push_back(L' ');
+                lastSpace = true;
+            }
+            continue;
+        }
+        out.push_back(ch);
+        lastSpace = false;
+    }
+    while (!out.empty() && out.back() == L' ') {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool ContainsForbiddenPromoWord(const std::string& candidateLower) {
+    static const char* kForbidden[] = {
+        "tribute",
+        "anniversary",
+        "years of",
+        "30th",
+        "25th",
+        "20th",
+        "10th",
+        "soundtrack",
+        "original game",
+        "game ost",
+        "video game",
+        "ost",
+        "karaoke",
+        "cover band",
+        "covers",
+        "remaster",
+        "deluxe",
+        "instrumental version",
+        "lullaby",
+        "music box",
+        "8-bit",
+        "piano version",
+        "made famous",
+        "in the style of",
+        "feat.",
+        "feat ",
+        "compilation",
+        "collection",
+        "hits of",
+        "best of",
+        u8"трибьют",
+        u8"юбилей",
+        u8"саундтрек",
+        u8"караоке",
+        u8"кавер",
+        u8"лет "
+    };
+    for (const char* word : kForbidden) {
+        if (candidateLower.find(word) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsDeezerDefaultPlaceholderUrl(const std::string& url) {
+    if (url.empty()) return true;
+    // Deezer serves an empty hash or generic silhouette URL when an artist has no real portrait
+    if (url.find("/images/artist//") != std::string::npos) return true;
+    if (url.find("/artist/0/") != std::string::npos) return true;
+    if (url.find("d41d8cd98f00b204e9800998ecf8427e") != std::string::npos) return true;
+    return false;
+}
+
+bool ValidateArtistPortraitBytes(const std::string& bytes) {
+    if (bytes.size() < 2048) return false;
+    int w = 0;
+    int h = 0;
+    int comp = 0;
+    if (!stbi_info_from_memory(
+            reinterpret_cast<const stbi_uc*>(bytes.data()),
+            static_cast<int>(bytes.size()),
+            &w, &h, &comp)) {
+        return false;
+    }
+    if (w < 120 || h < 120) return false;
+    // Reject ultra-wide promo banners and extreme vertical strips
+    const float aspect = static_cast<float>(w) / static_cast<float>(h);
+    if (aspect > 1.75f || aspect < 0.58f) return false;
+    return true;
+}
+
 bool WriteBytesAtomicWide(const std::wstring& targetWide, const std::string& bytes) {
     if (bytes.size() < 256) return false;
     const std::wstring tmpWide = targetWide + L".tmp";
@@ -51,6 +156,28 @@ bool WriteBytesAtomicWide(const std::wstring& targetWide, const std::string& byt
     }
     if (!MoveFileExW(tmpWide.c_str(), targetWide.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(tmpWide.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool ReadWholeFileBytesWide(const std::wstring& pathWide, std::vector<unsigned char>& outBytes) {
+    outBytes.clear();
+    if (pathWide.empty()) return false;
+    FILE* f = _wfopen(pathWide.c_str(), L"rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    const long fsz = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (fsz <= 0 || fsz > static_cast<long>(kMaxImageBytes * 3)) {
+        std::fclose(f);
+        return false;
+    }
+    outBytes.resize(static_cast<size_t>(fsz));
+    const size_t got = std::fread(outBytes.data(), 1, outBytes.size(), f);
+    std::fclose(f);
+    if (got != outBytes.size()) {
+        outBytes.clear();
         return false;
     }
     return true;
@@ -111,7 +238,6 @@ std::wstring ArtistPhotoService::SanitizeArtistFileName(const std::string& artis
             if (!out.empty() && out.back() != L'_') out.push_back(L'_');
             continue;
         }
-        // Strip Windows forbidden filename characters & control characters
         if (ch < 32 || ch == L'<' || ch == L'>' || ch == L':' || ch == L'"' ||
             ch == L'/' || ch == L'\\' || ch == L'|' || ch == L'?' || ch == L'*') {
             continue;
@@ -136,6 +262,11 @@ std::wstring ArtistPhotoService::SanitizeArtistFileName(const std::string& artis
 
 std::wstring ArtistPhotoService::BuildCachePathWide(const std::string& artistName) const {
     return artistsDirWide_ + L"\\" + SanitizeArtistFileName(artistName);
+}
+
+std::string ArtistPhotoService::GetCachePathUtf8(const std::string& artistName) const {
+    if (artistName.empty() || artistsDirWide_.empty()) return {};
+    return TextUtil::WideToUtf8(BuildCachePathWide(artistName));
 }
 
 std::string ArtistPhotoService::UrlEncodeUtf8(const std::string& value) {
@@ -163,8 +294,7 @@ std::string ArtistPhotoService::GetOrRequestPhotoPath(const std::string& artistN
     if (!initialized_.load()) return {};
     if (artistName.empty()) return {};
 
-    // Fast non-blocking lookup: never touch the filesystem or block the 144 FPS UI thread.
-    // All fs::exists checks and WinHTTP downloads run strictly in WorkerLoop().
+    // Strictly non-blocking lookup: never touch the filesystem or block the 144 FPS UI thread.
     const std::string key = TextUtil::ToLowerUtf8(TextUtil::Trim(artistName));
     if (IsPlaceholderArtist(key)) return {};
 
@@ -188,6 +318,78 @@ std::string ArtistPhotoService::GetOrRequestPhotoPath(const std::string& artistN
         cv_.notify_one();
     }
     return {};
+}
+
+std::string ArtistPhotoService::RefreshArtistPhoto(const std::string& artistName) {
+    if (!initialized_.load() || artistName.empty()) return {};
+    const std::string trimmed = TextUtil::Trim(artistName);
+    const std::string key = TextUtil::ToLowerUtf8(trimmed);
+    if (IsPlaceholderArtist(key)) return {};
+
+    const std::wstring cacheWide = BuildCachePathWide(trimmed);
+    const std::string cacheUtf8 = TextUtil::WideToUtf8(cacheWide);
+
+    std::error_code ec;
+    fs::remove(fs::path(cacheWide), ec);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        resolvedPaths_.erase(key);
+        requestedKeys_.insert(key);
+        pendingQueue_.push_front(trimmed);
+    }
+    cv_.notify_one();
+    version_.fetch_add(1, std::memory_order_release);
+    return cacheUtf8;
+}
+
+std::string ArtistPhotoService::ResetArtistPhoto(const std::string& artistName) {
+    if (!initialized_.load() || artistName.empty()) return {};
+    const std::string trimmed = TextUtil::Trim(artistName);
+    const std::string key = TextUtil::ToLowerUtf8(trimmed);
+    if (IsPlaceholderArtist(key)) return {};
+
+    const std::wstring cacheWide = BuildCachePathWide(trimmed);
+    const std::string cacheUtf8 = TextUtil::WideToUtf8(cacheWide);
+
+    std::error_code ec;
+    fs::remove(fs::path(cacheWide), ec);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        resolvedPaths_[key] = std::string{};
+        requestedKeys_.insert(key);
+    }
+    version_.fetch_add(1, std::memory_order_release);
+    return cacheUtf8;
+}
+
+std::string ArtistPhotoService::SetCustomArtistPhoto(const std::string& artistName, const std::wstring& sourceFileWide) {
+    if (!initialized_.load() || artistName.empty() || sourceFileWide.empty()) return {};
+    const std::string trimmed = TextUtil::Trim(artistName);
+    const std::string key = TextUtil::ToLowerUtf8(trimmed);
+    if (IsPlaceholderArtist(key)) return {};
+
+    std::vector<unsigned char> rawBytes;
+    if (!ReadWholeFileBytesWide(sourceFileWide, rawBytes) || rawBytes.empty()) {
+        return {};
+    }
+
+    const std::wstring cacheWide = BuildCachePathWide(trimmed);
+    const std::string cacheUtf8 = TextUtil::WideToUtf8(cacheWide);
+
+    // Normalize and save as clean high-res JPEG (up to 1000 px) atomically
+    if (!TextureCache::SaveThumbnailJpeg(rawBytes.data(), rawBytes.size(), cacheWide, 1000)) {
+        return {};
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        resolvedPaths_[key] = cacheUtf8;
+        requestedKeys_.insert(key);
+    }
+    version_.fetch_add(1, std::memory_order_release);
+    return cacheUtf8;
 }
 
 bool ArtistPhotoService::HttpGetBytes(const std::wstring& urlWide, std::string& outBytes, size_t maxBytes) {
@@ -296,8 +498,14 @@ bool ArtistPhotoService::HttpGetBytes(const std::wstring& urlWide, std::string& 
 }
 
 bool ArtistPhotoService::DownloadArtistPhoto(const std::string& artistName, const std::wstring& outPathWide) {
+    const std::string primaryName = TextUtil::Trim(TextUtil::ExtractPrimaryArtist(artistName));
+    if (primaryName.empty()) return false;
+
+    const std::wstring targetNorm = NormalizeNameForMatch(primaryName);
+    if (targetNorm.empty()) return false;
+
     const std::string queryUrl =
-        "https://api.deezer.com/search/artist?q=" + UrlEncodeUtf8(artistName);
+        "https://api.deezer.com/search/artist?q=" + UrlEncodeUtf8(primaryName) + "&limit=20";
 
     std::string jsonBytes;
     if (!HttpGetBytes(TextUtil::Utf8ToWide(queryUrl), jsonBytes, kMaxJsonBytes)) {
@@ -309,20 +517,76 @@ bool ArtistPhotoService::DownloadArtistPhoto(const std::string& artistName, cons
         return false;
     }
 
-    const auto& first = doc["data"][0];
-    if (!first.is_object()) return false;
+    // Strict official artist profile selection:
+    //  - exact normalized name match only (never grabs tribute/anniversary/OST/game character hits)
+    //  - reject promo/soundtrack/tribute keywords
+    //  - reject Deezer placeholder silhouette URLs
+    //  - prefer highest nb_fan among exact matches
+    //  - prefer picture_xl / picture_big
+    struct Candidate {
+        std::string picUrl;
+        std::string fallbackUrl;
+        int64_t fans = -1;
+    };
+    std::vector<Candidate> exactCandidates;
 
-    std::string picUrl = first.value("picture_medium", "");
-    if (picUrl.empty()) picUrl = first.value("picture_big", "");
-    if (picUrl.empty()) picUrl = first.value("picture", "");
-    if (picUrl.empty()) return false;
+    for (const auto& item : doc["data"]) {
+        if (!item.is_object()) continue;
+        const std::string type = item.value("type", "");
+        if (!type.empty() && type != "artist") continue;
 
-    std::string imageBytes;
-    if (!HttpGetBytes(TextUtil::Utf8ToWide(picUrl), imageBytes, kMaxImageBytes)) {
+        const std::string rawName = TextUtil::Trim(item.value("name", ""));
+        if (rawName.empty()) continue;
+
+        const std::string rawNameLower = TextUtil::ToLowerUtf8(rawName);
+        if (ContainsForbiddenPromoWord(rawNameLower)) continue;
+
+        const std::wstring candNorm = NormalizeNameForMatch(rawName);
+        if (candNorm != targetNorm) continue;
+
+        std::string picXl = item.value("picture_xl", "");
+        std::string picBig = item.value("picture_big", "");
+        std::string picMed = item.value("picture_medium", "");
+        if (IsDeezerDefaultPlaceholderUrl(picXl)) picXl.clear();
+        if (IsDeezerDefaultPlaceholderUrl(picBig)) picBig.clear();
+        if (IsDeezerDefaultPlaceholderUrl(picMed)) picMed.clear();
+
+        std::string chosen = !picXl.empty() ? picXl : (!picBig.empty() ? picBig : picMed);
+        if (chosen.empty()) continue;
+
+        std::string fb = (!picBig.empty() && chosen != picBig) ? picBig : (!picMed.empty() && chosen != picMed ? picMed : std::string{});
+        const int64_t fans = item.value("nb_fan", static_cast<int64_t>(0));
+        exactCandidates.push_back({ std::move(chosen), std::move(fb), fans });
+    }
+
+    if (exactCandidates.empty()) {
         return false;
     }
 
-    return WriteBytesAtomicWide(outPathWide, imageBytes);
+    std::sort(exactCandidates.begin(), exactCandidates.end(), [](const Candidate& a, const Candidate& b) {
+        return a.fans > b.fans;
+    });
+
+    for (const auto& cand : exactCandidates) {
+        std::string imageBytes;
+        if (HttpGetBytes(TextUtil::Utf8ToWide(cand.picUrl), imageBytes, kMaxImageBytes) &&
+            ValidateArtistPortraitBytes(imageBytes)) {
+            if (WriteBytesAtomicWide(outPathWide, imageBytes)) {
+                return true;
+            }
+        }
+        if (!cand.fallbackUrl.empty()) {
+            imageBytes.clear();
+            if (HttpGetBytes(TextUtil::Utf8ToWide(cand.fallbackUrl), imageBytes, kMaxImageBytes) &&
+                ValidateArtistPortraitBytes(imageBytes)) {
+                if (WriteBytesAtomicWide(outPathWide, imageBytes)) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
 }
 
 void ArtistPhotoService::WorkerLoop() {
@@ -336,20 +600,23 @@ void ArtistPhotoService::WorkerLoop() {
             pendingQueue_.pop_front();
         }
 
-        const std::string key = TextUtil::ToLowerUtf8(artistName);
+        const std::string key = TextUtil::ToLowerUtf8(TextUtil::Trim(artistName));
         const std::wstring cacheWide = BuildCachePathWide(artistName);
         const std::string cacheUtf8 = TextUtil::WideToUtf8(cacheWide);
 
         std::error_code ec;
         bool ready = (fs::exists(fs::path(cacheWide), ec) &&
                       fs::is_regular_file(fs::path(cacheWide), ec) &&
-                      fs::file_size(fs::path(cacheWide), ec) >= 256);
+                      fs::file_size(fs::path(cacheWide), ec) >= 2048);
 
         if (!ready && !stopRequested_.load()) {
             ready = DownloadArtistPhoto(artistName, cacheWide);
         }
 
-        std::lock_guard<std::mutex> lock(mutex_);
-        resolvedPaths_[key] = ready ? cacheUtf8 : std::string{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            resolvedPaths_[key] = ready ? cacheUtf8 : std::string{};
+        }
+        version_.fetch_add(1, std::memory_order_release);
     }
 }

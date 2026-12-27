@@ -17,6 +17,7 @@
 #include <tchar.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,9 @@ TextureCache* g_Textures = nullptr;
 bool g_ImGuiReady = false;
 bool g_InRenderFrame = false;
 constexpr UINT_PTR kResizeTimerId = 1001;
+constexpr ULONG_PTR kCopyDataOpenAudioMagic = 0x4D504C59ULL; // "MPLY"
+constexpr const wchar_t* kWindowClassName = L"MusicPlayerDX11Class";
+constexpr const wchar_t* kSingleInstanceMutexName = L"Local\\MusicPlayerDX11_SingleInstanceMutex";
 constexpr float kClearColorFull[4] = { 0.059f, 0.090f, 0.141f, 1.00f }; // #0F1724
 bool g_IsMiniMode = false;
 bool g_MiniAlwaysOnTop = true;
@@ -370,6 +374,23 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         break;
     }
+    case WM_COPYDATA: {
+        const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (cds && cds->dwData == kCopyDataOpenAudioMagic && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
+            const size_t wcharCount = cds->cbData / sizeof(wchar_t);
+            const auto* raw = static_cast<const wchar_t*>(cds->lpData);
+            std::wstring path(raw, wcsnlen(raw, wcharCount));
+            if (IsIconic(hWnd)) {
+                ShowWindow(hWnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hWnd);
+            if (g_UI && !path.empty()) {
+                g_UI->OpenStartupFile(path);
+            }
+            return TRUE;
+        }
+        break;
+    }
     case WM_DROPFILES: {
         HDROP hDrop = reinterpret_cast<HDROP>(wParam);
         POINT dropPt{};
@@ -443,6 +464,42 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     EnablePerMonitorDpiAwareness();
+
+    const std::wstring startupFile = ParseStartupAudioArg();
+
+    // Single-Instance guard: if already running, forward Unicode path via WM_COPYDATA and activate existing window.
+    HANDLE hSingleMutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
+    if (hSingleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND existingHwnd = nullptr;
+        for (int attempt = 0; attempt < 20 && !existingHwnd; ++attempt) {
+            existingHwnd = FindWindowW(kWindowClassName, nullptr);
+            if (!existingHwnd) Sleep(50);
+        }
+        if (existingHwnd) {
+            if (IsIconic(existingHwnd)) {
+                ShowWindow(existingHwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(existingHwnd);
+            if (!startupFile.empty()) {
+                COPYDATASTRUCT cds{};
+                cds.dwData = kCopyDataOpenAudioMagic;
+                cds.cbData = static_cast<DWORD>((startupFile.size() + 1) * sizeof(wchar_t));
+                cds.lpData = const_cast<wchar_t*>(startupFile.c_str());
+                DWORD_PTR res = 0;
+                SendMessageTimeoutW(
+                    existingHwnd,
+                    WM_COPYDATA,
+                    reinterpret_cast<WPARAM>(nullptr),
+                    reinterpret_cast<LPARAM>(&cds),
+                    SMTO_ABORTIFHUNG,
+                    3000,
+                    &res);
+            }
+        }
+        CloseHandle(hSingleMutex);
+        return 0;
+    }
+
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     HBRUSH darkBrush = CreateSolidBrush(RGB(15, 23, 36));
@@ -454,7 +511,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = darkBrush;
-    wc.lpszClassName = L"MusicPlayerDX11Class";
+    wc.lpszClassName = kWindowClassName;
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowW(
@@ -468,6 +525,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         if (darkBrush) DeleteObject(darkBrush);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         if (SUCCEEDED(comHr)) CoUninitialize();
+        if (hSingleMutex) CloseHandle(hSingleMutex);
         return 1;
     }
 
@@ -481,6 +539,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         if (darkBrush) DeleteObject(darkBrush);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         if (SUCCEEDED(comHr)) CoUninitialize();
+        if (hSingleMutex) CloseHandle(hSingleMutex);
         return 1;
     }
 
@@ -531,7 +590,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         });
 
     // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.
-    const std::wstring startupFile = ParseStartupAudioArg();
     if (!startupFile.empty()) {
         ui.OpenStartupFile(startupFile);
     }
@@ -570,5 +628,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (darkBrush) DeleteObject(darkBrush);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     if (SUCCEEDED(comHr)) CoUninitialize();
+    if (hSingleMutex) CloseHandle(hSingleMutex);
     return 0;
 }

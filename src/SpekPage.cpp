@@ -645,33 +645,35 @@ SpekPage::AnalysisResult SpekPage::ComputeAnalysis(
     const bool lossless = IsLosslessCodec(out.codecLabel);
 
     char specBuf[256]{};
+    const float srKhz = static_cast<float>(out.sampleRate) / 1000.0f;
     if (out.bitrateKbps > 0) {
-        std::snprintf(specBuf, sizeof(specBuf), "%s %d kbps | %d Hz", out.codecLabel.c_str(), out.bitrateKbps, out.sampleRate);
+        std::snprintf(specBuf, sizeof(specBuf), u8"срез спектра на %.1f кГц • %s %.1f kHz • %d kbps", cutKhz, out.codecLabel.c_str(), srKhz, out.bitrateKbps);
     } else {
-        std::snprintf(specBuf, sizeof(specBuf), "%s | %d Hz", out.codecLabel.c_str(), out.sampleRate);
+        std::snprintf(specBuf, sizeof(specBuf), u8"срез спектра на %.1f кГц • %s %.1f kHz", cutKhz, out.codecLabel.c_str(), srKhz);
     }
 
     char detailsBuf[384]{};
     if (lossless && cutKhz >= 20.4f) {
         out.verdictLevel = VerdictLevel::TrueQuality;
-        out.verdictHeadline = "TRUE QUALITY";
-        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Настоящий Lossless (замер до ~%.1f kHz | %s)", cutKhz, specBuf);
+        out.verdictHeadline = u8"ТОЧНО LOSSLESS";
+        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Честный Lossless (%s)", specBuf);
     } else if (cutKhz >= 18.8f) {
         out.verdictLevel = VerdictLevel::TrueQuality;
-        out.verdictHeadline = "TRUE QUALITY";
         if (lossless) {
-            std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Высокое качество / Lossless (замер до ~%.1f kHz | %s)", cutKhz, specBuf);
+            out.verdictHeadline = u8"ТОЧНО LOSSLESS";
+            std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Высокое качество (%s)", specBuf);
         } else {
-            std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Честные 320 kbps / Lossless (замер до ~%.1f kHz | %s)", cutKhz, specBuf);
+            out.verdictHeadline = u8"ТОЧНО 320 kbps";
+            std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Честный 320 kbps (%s)", specBuf);
         }
     } else if (cutKhz >= 16.8f) {
         out.verdictLevel = VerdictLevel::PossibleTranscode;
         out.verdictHeadline = u8"ВОЗМОЖНЫЙ ТРАНСКОД";
-        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Срез ~192-256 kbps (замер до ~%.1f kHz | %s)", cutKhz, specBuf);
+        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Срез ~192-256 kbps (%s)", specBuf);
     } else {
         out.verdictLevel = VerdictLevel::Transcode;
         out.verdictHeadline = u8"ТРАНСКОД / АПКОНВЕРТ";
-        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Качество <=128 kbps (замер до ~%.1f kHz | %s)", cutKhz, specBuf);
+        std::snprintf(detailsBuf, sizeof(detailsBuf), u8"Качество <=128 kbps (%s)", specBuf);
     }
     out.verdictDetails = detailsBuf;
     out.ok = true;
@@ -806,11 +808,9 @@ void SpekPage::Render(
     const SpekPageFonts& fonts,
     AudioEngine* audio) {
     UploadPendingTextureIfReady(textures.GetDevice());
-    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.05f);
-    const bool liveActive = (audio && audio->IsOutputActive());
-    if (viewMode_ == ViewMode::Spectrum) {
-        UpdateLiveSpectrum(audio, dt);
-    }
+    (void)audio;
+    // Zero background CPU load: NEVER run automatic live FFT while listening.
+    // Analysis runs strictly on a background std::thread when user clicks "Проверить текущий трек" or "Выбрать аудио...".
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 120.0f || avail.y < 120.0f) return;
@@ -859,7 +859,7 @@ void SpekPage::Render(
     };
 
     float curX = origin.x + leftPad;
-    curX = drawSubTab("SPECTRUM", ViewMode::Spectrum, curX);
+    curX = drawSubTab(u8"СПЕКТРУМ", ViewMode::Spectrum, curX);
     curX = drawSubTab("REAL SPECTRUM", ViewMode::RealSpectrum, curX);
 
     if (subTabIndicatorInit_) {
@@ -916,7 +916,7 @@ void SpekPage::Render(
     const float pillSpaceRight = currBtnX - 12.0f;
     const float pillMaxW = pillSpaceRight - pillSpaceLeft;
     if (hasData_ && activeResult_.ok && pillMaxW > 140.0f) {
-        std::string pillText = activeResult_.verdictHeadline + " | " + activeResult_.verdictDetails;
+        std::string pillText = activeResult_.verdictHeadline + ": " + activeResult_.verdictDetails;
         ImVec4 pBg = ColVerdictGoodBg;
         ImVec4 pBorder = ColVerdictGoodBorder;
         if (activeResult_.verdictLevel == VerdictLevel::PossibleTranscode) {
@@ -950,9 +950,7 @@ void SpekPage::Render(
     const float plotOuterW = std::max(80.0f, avail.x - 24.0f);
     const float plotOuterH = std::max(80.0f, avail.y - headerH - 22.0f);
 
-    const bool showLiveCurveInEmpty = (viewMode_ == ViewMode::Spectrum && (liveActive || liveHasSignal_));
-
-    if (analyzing_.load() && viewMode_ == ViewMode::RealSpectrum) {
+    if (analyzing_.load()) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
@@ -974,25 +972,7 @@ void SpekPage::Render(
         return;
     }
 
-    if (!hasData_ && !showLiveCurveInEmpty) {
-        dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
-        dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
-        const float cx = plotOuterX + plotOuterW * 0.5f;
-        const float cy = plotOuterY + plotOuterH * 0.5f;
-        const char* emptyTitle = (viewMode_ == ViewMode::Spectrum)
-            ? u8"SPECTRUM — живой анализатор спектра"
-            : u8"REAL SPECTRUM — полная спектрограмма файла";
-        const char* emptySub = (viewMode_ == ViewMode::Spectrum)
-            ? u8"Включите любой трек для живого графика или нажмите «Проверить текущий трек»."
-            : u8"Анализ запускается вручную: нажмите «Проверить текущий трек» или «Выбрать аудио...».";
-        const ImVec2 etSz = fHeader->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, emptyTitle);
-        const ImVec2 esSz = fBody->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, emptySub);
-        dl->AddText(fHeader, 18.0f, ImVec2(cx - etSz.x * 0.5f, cy - 22.0f), ToU32(ColTextPrimary), emptyTitle);
-        dl->AddText(fBody, 14.0f, ImVec2(cx - esSz.x * 0.5f, cy + 8.0f), ToU32(ColTextSecond), emptySub);
-        return;
-    }
-
-    if (viewMode_ == ViewMode::RealSpectrum && hasData_ && !activeResult_.ok) {
+    if (hasData_ && !activeResult_.ok) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColVerdictBadBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
@@ -1002,17 +982,59 @@ void SpekPage::Render(
         return;
     }
 
-    if (viewMode_ == ViewMode::RealSpectrum && !hasData_) {
+    if (!hasData_) {
+        // Clean idle grid with zero background CPU load until user starts an analysis
+        const float axisLeftIdle = 42.0f;
+        const float axisRightIdle = 14.0f;
+        const float axisTopIdle = 10.0f;
+        const float axisBottomIdle = 28.0f;
+        const float ix0 = plotOuterX + axisLeftIdle;
+        const float iy0 = plotOuterY + axisTopIdle;
+        const float ix1 = plotOuterX + plotOuterW - axisRightIdle;
+        const float iy1 = plotOuterY + plotOuterH - axisBottomIdle;
+        const float ipw = std::max(40.0f, ix1 - ix0);
+        const float iph = std::max(40.0f, iy1 - iy0);
+
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
-        const float cx = plotOuterX + plotOuterW * 0.5f;
-        const float cy = plotOuterY + plotOuterH * 0.5f;
-        const char* emptyTitle = u8"REAL SPECTRUM — полная спектрограмма файла";
-        const char* emptySub = u8"Нажмите «Проверить текущий трек» или «Выбрать аудио...» для построения спектрограммы.";
-        const ImVec2 etSz = fHeader->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, emptyTitle);
-        const ImVec2 esSz = fBody->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, emptySub);
-        dl->AddText(fHeader, 18.0f, ImVec2(cx - etSz.x * 0.5f, cy - 22.0f), ToU32(ColTextPrimary), emptyTitle);
-        dl->AddText(fBody, 14.0f, ImVec2(cx - esSz.x * 0.5f, cy + 8.0f), ToU32(ColTextSecond), emptySub);
+
+        static constexpr std::array<float, 7> kIdleDbTicks = { -10.0f, -15.0f, -30.0f, -45.0f, -60.0f, -75.0f, -90.0f };
+        for (float db : kIdleDbTicks) {
+            const float normY = (kMaxPlotDb - db) / (kMaxPlotDb - kMinPlotDb);
+            const float y = iy0 + normY * iph;
+            dl->AddLine(ImVec2(ix0, y), ImVec2(ix1, y), ToU32Alpha(ColBorderSoft, 0.30f), 1.0f);
+            char dbLbl[16]{};
+            std::snprintf(dbLbl, sizeof(dbLbl), "%.0f", db);
+            const ImVec2 lSz = fSmall->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, dbLbl);
+            dl->AddText(fSmall, 12.0f, ImVec2(ix0 - lSz.x - 8.0f, y - lSz.y * 0.5f), ToU32(ColTextMuted), dbLbl);
+        }
+        struct IdleFreqTick { float hz; const char* lbl; };
+        static constexpr std::array<IdleFreqTick, 10> kIdleFreqTicks = {{
+            { 20.0f,    "20" }, { 50.0f,    "50" }, { 100.0f,   "100" }, { 200.0f,   "200" }, { 500.0f,   "500" },
+            { 1000.0f,  "1k" }, { 2000.0f,  "2k" }, { 5000.0f,  "5k" },  { 10000.0f, "10k" }, { 20000.0f, "20k" }
+        }};
+        const float logMinI = std::log10(kMinLogFreq);
+        const float logSpanI = std::log10(kMaxLogFreq) - logMinI;
+        for (const auto& ft : kIdleFreqTicks) {
+            const float u = (std::log10(ft.hz) - logMinI) / logSpanI;
+            const float x = ix0 + u * ipw;
+            dl->AddLine(ImVec2(x, iy0), ImVec2(x, iy1), ToU32Alpha(ColBorderSoft, 0.28f), 1.0f);
+            const ImVec2 lSz = fSmall->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, ft.lbl);
+            const float lx = std::clamp(x - lSz.x * 0.5f, ix0, ix1 - lSz.x);
+            dl->AddText(fSmall, 12.0f, ImVec2(lx, iy1 + 6.0f), ToU32(ColTextMuted), ft.lbl);
+        }
+        dl->AddRect(ImVec2(ix0, iy0), ImVec2(ix1, iy1), ToU32(ColBorderSoft), 0.0f, 0, 1.0f);
+
+        const float cx = ix0 + ipw * 0.5f;
+        const float cy = iy0 + iph * 0.5f;
+        const char* emptyTitle = (viewMode_ == ViewMode::Spectrum)
+            ? u8"СПЕКТРУМ — анализ АЧХ аудиофайла"
+            : u8"REAL SPECTRUM — полная спектрограмма файла";
+        const char* emptySub = u8"Фоновый анализ отключён. Нажмите «Проверить текущий трек» или «Выбрать аудио...».";
+        const ImVec2 etSz = fHeader->CalcTextSizeA(17.5f, FLT_MAX, 0.0f, emptyTitle);
+        const ImVec2 esSz = fBody->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, emptySub);
+        dl->AddText(fHeader, 17.5f, ImVec2(cx - etSz.x * 0.5f, cy - 20.0f), ToU32(ColTextPrimary), emptyTitle);
+        dl->AddText(fBody, 13.5f, ImVec2(cx - esSz.x * 0.5f, cy + 8.0f), ToU32(ColTextSecond), emptySub);
         return;
     }
 
@@ -1032,8 +1054,8 @@ void SpekPage::Render(
     dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
 
     if (viewMode_ == ViewMode::Spectrum) {
-        // Horizontal dB grid lines (-10, -25, -40, -55, -70, -85 dB)
-        static constexpr std::array<float, 6> kDbTicks = { -10.0f, -25.0f, -40.0f, -55.0f, -70.0f, -85.0f };
+        // Horizontal dB grid lines (-10, -15, -30, -45, -60, -75, -90 dB)
+        static constexpr std::array<float, 7> kDbTicks = { -10.0f, -15.0f, -30.0f, -45.0f, -60.0f, -75.0f, -90.0f };
         for (float db : kDbTicks) {
             const float normY = (kMaxPlotDb - db) / (kMaxPlotDb - kMinPlotDb);
             const float y = py0 + normY * ph;
@@ -1069,9 +1091,8 @@ void SpekPage::Render(
             dl->AddText(fSmall, 12.0f, ImVec2(lx, py1 + 6.0f), ToU32(ColTextMuted), ft.lbl);
         }
 
-        // Real-time live FFT curve while playing, or analyzed static curve when paused/stopped
-        const bool useLiveCurve = (liveActive || liveHasSignal_ || !hasData_ || !activeResult_.ok) && liveCurveDb_.size() >= 2;
-        const auto& curve = useLiveCurve ? liveCurveDb_ : activeResult_.logCurveDb;
+        // Static analyzed FFT curve (no automatic live wave / zero background CPU load)
+        const auto& curve = activeResult_.logCurveDb;
         if (curve.size() >= 2) {
             const size_t n = curve.size();
             std::vector<ImVec2> pts(n);

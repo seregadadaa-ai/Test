@@ -28,6 +28,9 @@ struct ArtistPageCallbacks {
     std::function<void(const std::string& filePath)> onAddTrackListenLater;
     std::function<void(const SavedAlbumRef& albumRef)> onAddAlbumListenLater;
     std::function<void(const std::string& filePath)> onEditTags;
+    std::function<void(const std::string& artistName)> onRefreshPhoto;
+    std::function<void(const std::string& artistName)> onResetPhoto;
+    std::function<void(const std::string& artistName)> onPickCustomPhoto;
 };
 
 class ArtistPage {

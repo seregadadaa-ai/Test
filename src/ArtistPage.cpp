@@ -522,7 +522,7 @@ void ArtistPage::Render(
         IM_COL32_WHITE, ToU32(ColBorderSoft), 1.5f);
 
     const float nameX = avatarX + avatarSize + 18.0f;
-    const float maxNameW = std::max(120.0f, innerW - (avatarSize + 210.0f));
+    const float maxNameW = std::max(120.0f, innerW - (avatarSize + 340.0f));
     AddClippedText(bdl, fHeader, 24.0f, ImVec2(nameX, bPos.y + 18.0f), maxNameW, ToU32(ColTextPrimary), artistName_.c_str());
 
     const float btnY = 52.0f;
@@ -560,7 +560,7 @@ void ArtistPage::Render(
         ImGui::SetTooltip(u8"Добавить все треки в плейлист");
     }
 
-    const float backBtnW = 152.0f;
+    const float backBtnW = 98.0f;
     const float backBtnX = innerW - backBtnW - 18.0f;
     ImGui::SetCursorPos(ImVec2(backBtnX, 16.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
@@ -569,13 +569,61 @@ void ArtistPage::Render(
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushFont(fSmall);
-    if (ImGui::Button(u8"    Назад к трекам", ImVec2(backBtnW, 28.0f))) {
+    if (ImGui::Button(u8"    Назад", ImVec2(backBtnW, 28.0f))) {
         if (callbacks.onBack) callbacks.onBack();
     }
     ImGui::PopFont();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(3);
     DrawVectorBackArrow(bdl, ImVec2(bPos.x + backBtnX + 16.0f, bPos.y + 30.0f), 5.2f, ToU32(ColTextSecond));
+
+    // Manual artist photo management buttons (right side below Back button)
+    {
+        const float photoBtnH = 26.0f;
+        const float photoBtnY = 54.0f;
+        const float resetW = 64.0f;
+        const float pickW = 86.0f;
+        const float refreshW = 108.0f;
+        const float pGap = 6.0f;
+        const float resetX = innerW - resetW - 18.0f;
+        const float pickX = resetX - pGap - pickW;
+        const float refreshX = pickX - pGap - refreshW;
+
+        ImGui::PushFont(fSmall);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.12f, 0.19f, 0.86f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
+        ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+
+        ImGui::SetCursorPos(ImVec2(refreshX, photoBtnY));
+        if (ImGui::Button(u8"Обновить фото##RefArtPhoto", ImVec2(refreshW, photoBtnH))) {
+            if (callbacks.onRefreshPhoto) callbacks.onRefreshPhoto(artistName_);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(u8"Очистить кэш и повторно загрузить фото артиста");
+        }
+
+        ImGui::SetCursorPos(ImVec2(pickX, photoBtnY));
+        if (ImGui::Button(u8"Свое фото##PickArtPhoto", ImVec2(pickW, photoBtnH))) {
+            if (callbacks.onPickCustomPhoto) callbacks.onPickCustomPhoto(artistName_);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(u8"Выбрать своё фото исполнителя с диска");
+        }
+
+        ImGui::SetCursorPos(ImVec2(resetX, photoBtnY));
+        if (ImGui::Button(u8"Сброс##ClrArtPhoto", ImVec2(resetW, photoBtnH))) {
+            if (callbacks.onResetPhoto) callbacks.onResetPhoto(artistName_);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(u8"Удалить кэшированное фото этого исполнителя");
+        }
+
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(3);
+        ImGui::PopFont();
+    }
 
     ImGui::EndChild();
 

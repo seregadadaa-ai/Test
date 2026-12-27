@@ -36,9 +36,18 @@ public:
     void StartScanFolder(const std::string& utf8Folder);
     void CancelScan();
 
-    // Synchronously imports audio files/folders (used by Explorer Drag & Drop and CLI file launch).
+    // Synchronously imports audio files/folders (used when immediate playback path is needed at startup).
     // Returns ordered UTF-8 file paths of valid imported/existing audio files.
     std::vector<std::string> AddPathsImmediate(const std::vector<std::wstring>& pathsWide);
+
+    // Non-blocking background import for Explorer Drag & Drop (reads TagLib on worker thread, never blocks 144 FPS).
+    struct ImportBatchResult {
+        std::vector<std::string> importedPaths;
+        bool enqueueToPlaylist = false;
+        bool playFirstImmediately = false;
+    };
+    void QueueImportPaths(const std::vector<std::wstring>& pathsWide, bool enqueueToPlaylist, bool playFirstImmediately);
+    bool ConsumeImportedBatch(ImportBatchResult& outBatch);
 
     bool IsScanning() const { return scanning_.load(); }
     uint64_t GetVersion() const { return version_.load(); }
@@ -130,6 +139,10 @@ private:
 
     mutable std::mutex statusMutex_;
     std::string statusText_;
+
+    mutable std::mutex importMutex_;
+    std::vector<ImportBatchResult> pendingImportBatches_;
+    std::vector<std::thread> importThreads_;
 
     std::atomic<uint64_t> version_{ 1 };
     std::atomic<bool> scanning_{ false };

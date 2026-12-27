@@ -1091,7 +1091,39 @@ void Library::CancelScan() {
     if (scanThread_.joinable()) {
         scanThread_.join();
     }
+    std::vector<std::thread> threads;
+    {
+        std::lock_guard<std::mutex> lock(importMutex_);
+        threads.swap(importThreads_);
+    }
+    for (auto& th : threads) {
+        if (th.joinable()) th.join();
+    }
     scanning_.store(false);
+}
+
+void Library::QueueImportPaths(const std::vector<std::wstring>& pathsWide, bool enqueueToPlaylist, bool playFirstImmediately) {
+    if (pathsWide.empty()) return;
+    // Prune finished detached-style import threads cleanly
+    std::lock_guard<std::mutex> lock(importMutex_);
+    importThreads_.emplace_back([this, pathsWide, enqueueToPlaylist, playFirstImmediately]() {
+        std::vector<std::string> imported = AddPathsImmediate(pathsWide);
+        if (imported.empty()) return;
+        ImportBatchResult batch;
+        batch.importedPaths = std::move(imported);
+        batch.enqueueToPlaylist = enqueueToPlaylist;
+        batch.playFirstImmediately = playFirstImmediately;
+        std::lock_guard<std::mutex> ql(importMutex_);
+        pendingImportBatches_.push_back(std::move(batch));
+    });
+}
+
+bool Library::ConsumeImportedBatch(ImportBatchResult& outBatch) {
+    std::lock_guard<std::mutex> lock(importMutex_);
+    if (pendingImportBatches_.empty()) return false;
+    outBatch = std::move(pendingImportBatches_.front());
+    pendingImportBatches_.erase(pendingImportBatches_.begin());
+    return true;
 }
 
 std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstring>& pathsWide) {
@@ -1171,17 +1203,7 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
         }
 
         TrackItem parsed = ParseTrackFile(entry.first, entry.second);
-        if (parsed.coverPath.empty()) {
-            const std::wstring dir = fs::path(entry.first).parent_path().wstring();
-            auto cit = folderCoverCache.find(dir);
-            if (cit == folderCoverCache.end()) {
-                std::string found = FindFolderCover(dir);
-                folderCoverCache[dir] = found;
-                parsed.coverPath = std::move(found);
-            } else {
-                parsed.coverPath = cit->second;
-            }
-        }
+        // Never substitute foreign folder images onto tracks without their own embedded cover art.
         parsed.customOrderIndex = ++maxOrder;
         parsed.addedTimestamp = CurrentUnixSeconds();
         newTracks.push_back(std::move(parsed));
@@ -1689,18 +1711,7 @@ void Library::ScanWorker(std::wstring folderWide) {
         }
 
         TrackItem parsed = ParseTrackFile(entry.path, entry.size);
-
-        if (parsed.coverPath.empty()) {
-            const std::wstring dir = fs::path(entry.path).parent_path().wstring();
-            auto cit = folderCoverCache.find(dir);
-            if (cit == folderCoverCache.end()) {
-                std::string found = FindFolderCover(dir);
-                folderCoverCache[dir] = found;
-                parsed.coverPath = std::move(found);
-            } else {
-                parsed.coverPath = cit->second;
-            }
-        }
+        // Never substitute foreign folder images onto tracks without their own embedded cover art.
 
         if (it != existingMap.end()) {
             parsed.isSkipped = it->second.isSkipped;

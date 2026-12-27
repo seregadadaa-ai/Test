@@ -2129,3 +2129,4 @@ bool Library::RemoveRatingHistoryEntry(const std::string& trackPath, int64_t tim
     }
     return removed;
 }
+

@@ -40,8 +40,8 @@ bool g_PendingResetMiniSize = false;
 RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMaximized = false;
 constexpr int kMiniDefaultW = 340;
-constexpr int kMiniDefaultH = 460;
-constexpr int kMiniResizeBorder = 5;
+constexpr int kMiniDefaultH = 470;
+constexpr int kMiniResizeBorder = 6;
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -239,14 +239,18 @@ void ApplyMiniModeWindow(HWND hwnd, bool enableMini) {
 
 void ResetMiniWindowSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+    const int cx = (rc.left + rc.right) / 2;
+    const int cy = (rc.top + rc.bottom) / 2;
     SetWindowPos(
         hwnd,
         nullptr,
-        0,
-        0,
+        cx - kMiniDefaultW / 2,
+        cy - kMiniDefaultH / 2,
         kMiniDefaultW,
         kMiniDefaultH,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        SWP_NOZORDER | SWP_FRAMECHANGED);
     SyncSwapChainSizeFromClient(hwnd);
 }
 
@@ -347,8 +351,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
         if (g_IsMiniMode) {
-            mmi->ptMinTrackSize.x = 240;
-            mmi->ptMinTrackSize.y = 320;
+            mmi->ptMinTrackSize.x = 280;
+            mmi->ptMinTrackSize.y = 390;
         } else {
             mmi->ptMinTrackSize.x = 760;
             mmi->ptMinTrackSize.y = 480;
@@ -538,3 +542,4 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (SUCCEEDED(comHr)) CoUninitialize();
     return 0;
 }
+

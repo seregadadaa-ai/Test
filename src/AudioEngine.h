@@ -69,3 +69,4 @@ private:
     double cachedDurationSeconds_ = 0.0;
     std::string currentFilePath_;
 };
+

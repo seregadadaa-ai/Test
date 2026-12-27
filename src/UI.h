@@ -281,3 +281,4 @@ private:
     std::string listenLaterConfirmAlbumTitleLower_;
     std::string listenLaterConfirmAlbumArtistLower_;
 };
+

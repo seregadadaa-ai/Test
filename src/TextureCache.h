@@ -126,3 +126,4 @@ private:
     std::mutex doneMutex_;
     std::queue<DecodedImage> decoded_;
 };
+

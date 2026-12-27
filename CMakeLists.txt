@@ -151,3 +151,4 @@ target_link_libraries(MusicPlayer PRIVATE
     uuid
     winhttp
 )
+

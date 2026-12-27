@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+class ArtistPhotoService;
 class Library;
 class TextureCache;
 struct ImFont;
@@ -31,6 +32,15 @@ public:
         AllTime
     };
 
+    enum class ChartPeriod {
+        Last7Days,
+        Last30Days,
+        Last90Days,
+        Last180Days,
+        Last365Days,
+        AllTime
+    };
+
     enum class ActivityFilter {
         All,
         Tracks,
@@ -48,12 +58,14 @@ public:
         HWND hwnd,
         Library& library,
         TextureCache& textures,
+        ArtistPhotoService& artistPhotos,
         const std::vector<TrackItem>& allTracks,
         const std::vector<AlbumItem>& allAlbums,
         const std::unordered_map<std::string, size_t>& pathToIndex,
         const StatsPageFonts& fonts,
         const std::function<void(const std::string& filePath)>& onPlayTrack,
         const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum,
+        const std::function<void(const std::string& artistName)>& onOpenArtist = nullptr,
         const std::function<void(const std::string& filePath, bool openPopup)>& onTrackContextMenu = nullptr);
 
 private:
@@ -97,6 +109,13 @@ private:
     bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
 
     Period period_ = Period::AllTime;
+    ChartPeriod artistsPeriod_ = ChartPeriod::AllTime;
+    ChartPeriod albumsPeriod_ = ChartPeriod::AllTime;
+    ChartPeriod tracksPeriod_ = ChartPeriod::Last30Days;
+    bool artistsExpanded_ = false;
+    bool albumsExpanded_ = false;
+    bool tracksExpanded_ = false;
+
     ActivityFilter activityFilter_ = ActivityFilter::All;
     CollageMode collageMode_ = CollageMode::Albums;
     bool collageShowLabels_ = true;
@@ -111,3 +130,4 @@ private:
     int collageClickSwapIdx_ = -1;
     std::unordered_map<unsigned int, float> hoverAnim_;
 };
+

@@ -145,3 +145,4 @@ private:
     std::string pendingDeleteArtistId_;
     std::string pendingRefreshArtistId_;
 };
+

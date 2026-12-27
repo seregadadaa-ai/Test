@@ -19,7 +19,7 @@ struct ArtistAlbumDragPayload {
     char artistLower[256];
 };
 
-constexpr ImVec4 ColBgMain      = ImVec4(0.051f, 0.071f, 0.094f, 1.00f); // #0D1218
+constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.078f, 0.102f, 1.00f); // #0F141A
 constexpr ImVec4 ColBgBanner    = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
 constexpr ImVec4 ColBgCard      = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
 constexpr ImVec4 ColBgCardHover = ImVec4(0.118f, 0.157f, 0.208f, 1.00f); // #1E2835
@@ -557,26 +557,25 @@ void ArtistPage::Render(
         }
         ID3D11ShaderResourceView* leftBlurSrv = leftCoverPath.empty() ? nullptr : textures.GetBlurredTexture(leftCoverPath);
         if (leftBlurSrv && leftW > 1.0f && bodyH > 1.0f) {
-            const float boxAspect = leftW / bodyH;
+            const float ratio = leftW / bodyH;
             ImVec2 uv0(0.0f, 0.0f);
             ImVec2 uv1(1.0f, 1.0f);
-            if (boxAspect > 1.0f) {
-                const float padV = (1.0f - (1.0f / boxAspect)) * 0.5f;
-                uv0.y = padV;
-                uv1.y = 1.0f - padV;
+            if (ratio < 1.0f) {
+                uv0.x = 0.5f - ratio * 0.5f;
+                uv1.x = 0.5f + ratio * 0.5f;
             } else {
-                const float padU = (1.0f - boxAspect) * 0.5f;
-                uv0.x = padU;
-                uv1.x = 1.0f - padU;
+                const float inv = 1.0f / ratio;
+                uv0.y = 0.5f - inv * 0.5f;
+                uv1.y = 0.5f + inv * 0.5f;
             }
             if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                 leftBgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 130), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 165), 10.0f);
                 leftBgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
             } else {
-                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 130), 10.0f);
+                leftBgDl->AddImageRounded(ToImTex(leftBlurSrv), leftMin, leftMax, uv0, uv1, IM_COL32(255, 255, 255, 165), 10.0f);
             }
-            leftBgDl->AddRectFilled(leftMin, leftMax, IM_COL32(12, 16, 22, 135), 10.0f);
+            leftBgDl->AddRectFilled(leftMin, leftMax, IM_COL32(12, 16, 22, 130), 10.0f);
         }
     }
 
@@ -637,7 +636,7 @@ void ArtistPage::Render(
         anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
         const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
-        const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(24, 31, 42, 165));
+        const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 27, 36, 155));
         const ImVec4 cardHov(32.0f / 255.0f, 43.0f / 255.0f, 58.0f / 255.0f, 195.0f / 255.0f);
         const ImVec4 cardSel(27.0f / 255.0f, 42.0f / 255.0f, 62.0f / 255.0f, 200.0f / 255.0f);
         const ImVec4 fillCol = isSelected
@@ -1102,3 +1101,4 @@ void ArtistPage::Render(
 
     ImGui::EndChild();
 }
+

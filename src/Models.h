@@ -397,3 +397,4 @@ inline std::string FormatSummaryRu(size_t count, uint64_t totalBytes, double tot
 }
 
 } // namespace TextUtil
+

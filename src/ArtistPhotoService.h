@@ -47,3 +47,4 @@ private:
     std::atomic<bool> stopRequested_{ false };
     std::thread workerThread_;
 };
+

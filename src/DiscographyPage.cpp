@@ -1638,3 +1638,4 @@ void DiscographyPage::Render(
 
     ImGui::EndChild();
 }
+

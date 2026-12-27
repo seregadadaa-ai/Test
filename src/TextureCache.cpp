@@ -163,11 +163,11 @@ void ResizeExactRgbaBilinear(
     }
 }
 
-void BoxBlur4Passes(std::vector<unsigned char>& rgba, int w, int h) {
+void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, int h, float satBoost = 1.15f) {
     if (w <= 1 || h <= 1 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
     std::vector<unsigned char> tmp(rgba.size());
 
-    for (int pass = 0; pass < 4; ++pass) {
+    for (int pass = 0; pass < 3; ++pass) {
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
                 const int xm = std::max(0, x - 1);
@@ -196,6 +196,20 @@ void BoxBlur4Passes(std::vector<unsigned char>& rgba, int w, int h) {
                 rgba[ic + 3] = 255;
             }
         }
+    }
+
+    // +15% saturation boost so blurred covers remain vivid under dark UI overlays
+    const size_t pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    for (size_t i = 0; i < pxCount; ++i) {
+        const size_t idx = i * 4;
+        const float r = static_cast<float>(rgba[idx + 0]);
+        const float g = static_cast<float>(rgba[idx + 1]);
+        const float b = static_cast<float>(rgba[idx + 2]);
+        const float gray = 0.299f * r + 0.587f * g + 0.114f * b;
+        rgba[idx + 0] = static_cast<unsigned char>(std::clamp(gray + (r - gray) * satBoost + 0.5f, 0.0f, 255.0f));
+        rgba[idx + 1] = static_cast<unsigned char>(std::clamp(gray + (g - gray) * satBoost + 0.5f, 0.0f, 255.0f));
+        rgba[idx + 2] = static_cast<unsigned char>(std::clamp(gray + (b - gray) * satBoost + 0.5f, 0.0f, 255.0f));
+        rgba[idx + 3] = 255;
     }
 }
 
@@ -592,7 +606,7 @@ void TextureCache::WorkerLoop() {
                 if (req.variant == Variant::Blurred) {
                     constexpr int kBlurDim = 48;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur4Passes(result.rgba, kBlurDim, kBlurDim);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.15f);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;
@@ -886,3 +900,4 @@ bool TextureCache::ExtractOriginalCoverBytes(const std::wstring& audioPathWide, 
 
     return TryReadFolderCoverBytes(p, outBytes);
 }
+

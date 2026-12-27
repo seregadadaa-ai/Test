@@ -3,6 +3,7 @@
 #include "ArtistPage.h"
 #include "DiscographyPage.h"
 #include "Models.h"
+#include "SpekPage.h"
 #include "StatsPage.h"
 #include "TagEditor.h"
 
@@ -83,12 +84,14 @@ private:
     void RenderArtistsTab();
     void RenderAlbumsTab();
     void RenderStatsTab();
+    void RenderSpekTab();
     void RenderRatingsTab();
     void RenderListenLaterTab();
     void RenderSettingsTab();
     void RenderCustomTab();
     void RenderAlbumDetailTab();
     void RenderArtistDetailTab();
+    void ApplyUnifiedScale(int scaleVal);
 
     void RenderTrackTable(const char* tableId, const std::vector<size_t>& indices, bool showArtist, bool showAlbum, bool allowCustomReorder);
     void RenderTrackContextMenu(const TrackItem& track, const std::vector<size_t>& contextList, size_t trackIndex);
@@ -217,6 +220,7 @@ private:
     std::string activeArtistDisplayName_;
     ArtistPage artistPage_;
     DiscographyPage discographyPage_;
+    SpekPage spekPage_;
     StatsPage statsPage_;
     TagEditor tagEditor_;
     std::unordered_map<std::string, int> lastSelectedAlbumTrackByKey_;

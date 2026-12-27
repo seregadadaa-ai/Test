@@ -83,6 +83,13 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     int rem = declickFadeInSamples_.load(std::memory_order_relaxed);
     const bool applyDeclick = (rem > 0);
 
+    const bool normEnabled = normalizationEnabled_.load(std::memory_order_relaxed);
+    // AGC parameters (~44.1 kHz): target RMS ~ -16 dBFS (0.158), smooth attack/release, soft limiter
+    constexpr float kTargetRms = 0.158f;
+    constexpr float kRmsEnvCoeff = 0.00045f;   // ~50 ms RMS window
+    constexpr float kAttackCoeff = 0.00065f;   // ~35 ms fast gain drop on loud passages
+    constexpr float kReleaseCoeff = 0.00005f;  // ~450 ms gentle gain rise on quiet tracks
+
     for (uint32_t i = 0; i < frameCount; ++i) {
         currentGain_ += (targetVol - currentGain_) * kVolumeRampCoeff;
         float declickGain = 1.0f;
@@ -105,16 +112,45 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
             }
         }
 
-        const float g = currentGain_ * declickGain * seekFadeOutGain;
-        float sampleL = pOutput[i * chCount + 0] * g;
-        float sampleR = (chCount > 1 ? pOutput[i * chCount + 1] : pOutput[i * chCount + 0]) * g;
+        float rawL = pOutput[i * chCount + 0];
+        float rawR = (chCount > 1) ? pOutput[i * chCount + 1] : rawL;
 
-        pOutput[i * chCount + 0] = std::clamp(sampleL, -1.0f, 1.0f);
+        float agcGain = 1.0f;
+        if (normEnabled) {
+            const float power = 0.5f * (rawL * rawL + rawR * rawR);
+            // Ignore deep silence so noise floor isn't boosted aggressively
+            if (power > 1e-6f) {
+                normRmsSq_ += (power - normRmsSq_) * kRmsEnvCoeff;
+            }
+            const float rms = std::sqrt(std::max(normRmsSq_, 1e-6f));
+            const float desiredGain = std::clamp(kTargetRms / rms, 0.35f, 3.2f);
+            const float coeff = (desiredGain < normGain_) ? kAttackCoeff : kReleaseCoeff;
+            normGain_ += (desiredGain - normGain_) * coeff;
+            agcGain = normGain_;
+        }
+
+        const float g = currentGain_ * declickGain * seekFadeOutGain * agcGain;
+        float sampleL = rawL * g;
+        float sampleR = rawR * g;
+
+        if (normEnabled) {
+            // Soft limiter knee above 0.88 prevents harsh clipping on boosted transients
+            auto softLimit = [](float x) -> float {
+                const float ax = std::fabs(x);
+                if (ax <= 0.88f) return x;
+                const float sgn = (x < 0.0f) ? -1.0f : 1.0f;
+                return sgn * (0.88f + 0.11f * std::tanh((ax - 0.88f) / 0.11f));
+            };
+            sampleL = softLimit(sampleL);
+            sampleR = softLimit(sampleR);
+        }
+
+        pOutput[i * chCount + 0] = std::clamp(sampleL, -0.999f, 0.999f);
         if (chCount > 1) {
-            pOutput[i * chCount + 1] = std::clamp(sampleR, -1.0f, 1.0f);
+            pOutput[i * chCount + 1] = std::clamp(sampleR, -0.999f, 0.999f);
         }
         for (uint32_t c = 2; c < chCount; ++c) {
-            pOutput[i * chCount + c] = std::clamp(pOutput[i * chCount + c] * g, -1.0f, 1.0f);
+            pOutput[i * chCount + c] = std::clamp(pOutput[i * chCount + c] * g, -0.999f, 0.999f);
         }
 
         prevOut_[0] = pOutput[i * chCount + 0];
@@ -245,6 +281,9 @@ void AudioEngine::SeekWorkerLoop() {
                             ma_sound_seek_to_pcm_frame(cur, targetFrame);
                             if (wasPlaying) {
                                 ma_sound_start(cur);
+                                if (ma_sound_at_end(cur) || (cachedDurationSeconds_ > 0.5 && targetSec >= cachedDurationSeconds_ - 0.15)) {
+                                    seekRequestedEnd_.store(true, std::memory_order_release);
+                                }
                             }
                         }
                         suppressEndedCheck_ = false;
@@ -451,6 +490,9 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
         hasSound_ = true;
         isPlaying_ = true;
         suppressEndedCheck_ = false;
+        seekRequestedEnd_.store(false, std::memory_order_release);
+        normRmsSq_ = 0.025f;
+        normGain_ = 1.0f;
         currentFilePath_ = utf8Path;
     }
 
@@ -568,6 +610,14 @@ void AudioEngine::SeekSeconds(double seconds) {
     if (!hasSound_ || !cur || slotFadingOut_[activeSlot_]) return;
 
     const double clamped = std::clamp(seconds, 0.0, std::max(0.0, cachedDurationSeconds_));
+    // If user scrubs right to the end of the track, trigger normal track-end advancement instead of stalling on pause.
+    if (cachedDurationSeconds_ > 0.5 && clamped >= cachedDurationSeconds_ - 0.15) {
+        CancelPendingSeek();
+        seekRequestedEnd_.store(true, std::memory_order_release);
+        return;
+    }
+    seekRequestedEnd_.store(false, std::memory_order_release);
+
     if (!isPlaying_) {
         // Paused: seek immediately without audible click, arm fade-in for next Resume()
         CancelPendingSeek();
@@ -606,6 +656,18 @@ float AudioEngine::GetVolume() const {
     return volume_;
 }
 
+void AudioEngine::SetNormalizationEnabled(bool enabled) {
+    const bool prev = normalizationEnabled_.exchange(enabled, std::memory_order_relaxed);
+    if (prev != enabled && enabled) {
+        normRmsSq_ = 0.025f;
+        normGain_ = 1.0f;
+    }
+}
+
+bool AudioEngine::IsNormalizationEnabled() const {
+    return normalizationEnabled_.load(std::memory_order_relaxed);
+}
+
 bool AudioEngine::IsPlaying() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return isPlaying_;
@@ -642,6 +704,15 @@ std::string AudioEngine::GetCurrentFilePath() const {
 }
 
 bool AudioEngine::ConsumeTrackEnded() {
+    if (seekRequestedEnd_.exchange(false, std::memory_order_acq_rel)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (hasSound_) {
+            isPlaying_ = false;
+            return true;
+        }
+        return false;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     ReapExpiredFadeSlotsLocked();
 

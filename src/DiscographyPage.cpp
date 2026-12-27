@@ -31,23 +31,23 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr ImVec4 ColBgMain       = ImVec4(0.051f, 0.071f, 0.094f, 1.00f); // #0D1218
-constexpr ImVec4 ColBgPanel      = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
-constexpr ImVec4 ColBgCard       = ImVec4(0.067f, 0.094f, 0.129f, 1.00f); // #111821
-constexpr ImVec4 ColBgCardHover  = ImVec4(0.118f, 0.157f, 0.208f, 1.00f); // #1E2835
-constexpr ImVec4 ColBorder       = ImVec4(0.122f, 0.161f, 0.216f, 1.00f); // #1F2937
-constexpr ImVec4 ColBorderSoft   = ImVec4(0.180f, 0.235f, 0.306f, 1.00f); // #2E3C4E
+constexpr ImVec4 ColBgMain       = ImVec4(0.059f, 0.090f, 0.141f, 1.00f); // #0F1724
+constexpr ImVec4 ColBgPanel      = ImVec4(0.082f, 0.125f, 0.188f, 1.00f); // #152030
+constexpr ImVec4 ColBgCard       = ImVec4(0.102f, 0.153f, 0.231f, 1.00f); // #1A273B
+constexpr ImVec4 ColBgCardHover  = ImVec4(0.137f, 0.204f, 0.302f, 1.00f); // #23344D
+constexpr ImVec4 ColBorder       = ImVec4(0.141f, 0.204f, 0.294f, 1.00f); // #24344B
+constexpr ImVec4 ColBorderSoft   = ImVec4(0.188f, 0.271f, 0.384f, 1.00f); // #304562
 constexpr ImVec4 ColAccent       = ImVec4(0.231f, 0.510f, 0.965f, 1.00f); // #3B82F6
 constexpr ImVec4 ColAccentHover  = ImVec4(0.376f, 0.647f, 0.980f, 1.00f); // #60A5FA
-constexpr ImVec4 ColTextPrimary  = ImVec4(0.957f, 0.957f, 0.961f, 1.00f); // #F4F4F5
-constexpr ImVec4 ColTextSecond   = ImVec4(0.557f, 0.608f, 0.682f, 1.00f); // #8E9BAE
-constexpr ImVec4 ColTextMuted    = ImVec4(0.392f, 0.455f, 0.545f, 1.00f); // #64748B
+constexpr ImVec4 ColTextPrimary  = ImVec4(0.957f, 0.965f, 0.976f, 1.00f); // #F4F6F9
+constexpr ImVec4 ColTextSecond   = ImVec4(0.580f, 0.651f, 0.745f, 1.00f); // #94A6BE
+constexpr ImVec4 ColTextMuted    = ImVec4(0.392f, 0.471f, 0.573f, 1.00f); // #647892
 constexpr ImVec4 ColGreen        = ImVec4(0.133f, 0.773f, 0.369f, 1.00f); // #22C55E
 constexpr ImVec4 ColDanger       = ImVec4(0.937f, 0.325f, 0.314f, 1.00f); // #EF5350
 constexpr ImVec4 ColBonusBg      = ImVec4(0.220f, 0.165f, 0.051f, 0.85f);
 constexpr ImVec4 ColBonusBorder  = ImVec4(0.680f, 0.510f, 0.120f, 0.85f);
 constexpr ImVec4 ColBonusText    = ImVec4(0.980f, 0.800f, 0.250f, 1.00f);
-constexpr ImVec4 ColInputBg      = ImVec4(0.055f, 0.075f, 0.102f, 1.00f);
+constexpr ImVec4 ColInputBg      = ImVec4(0.086f, 0.129f, 0.200f, 1.00f); // #162133
 
 inline ImU32 ToU32(const ImVec4& c) {
     return ImGui::ColorConvertFloat4ToU32(c);

@@ -19,23 +19,23 @@ struct ArtistAlbumDragPayload {
     char artistLower[256];
 };
 
-constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.078f, 0.102f, 1.00f); // #0F141A
-constexpr ImVec4 ColBgBanner    = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
-constexpr ImVec4 ColBgCard      = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
-constexpr ImVec4 ColBgCardHover = ImVec4(0.118f, 0.157f, 0.208f, 1.00f); // #1E2835
-constexpr ImVec4 ColBgCardSel   = ImVec4(0.106f, 0.165f, 0.243f, 1.00f); // #1B2A3E
-constexpr ImVec4 ColBorder      = ImVec4(0.122f, 0.161f, 0.216f, 1.00f); // #1F2937
-constexpr ImVec4 ColBorderSoft  = ImVec4(0.180f, 0.235f, 0.306f, 1.00f); // #2E3C4E
+constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.090f, 0.141f, 1.00f); // #0F1724
+constexpr ImVec4 ColBgBanner    = ImVec4(0.082f, 0.125f, 0.188f, 1.00f); // #152030
+constexpr ImVec4 ColBgCard      = ImVec4(0.102f, 0.153f, 0.231f, 1.00f); // #1A273B
+constexpr ImVec4 ColBgCardHover = ImVec4(0.137f, 0.204f, 0.302f, 1.00f); // #23344D
+constexpr ImVec4 ColBgCardSel   = ImVec4(0.098f, 0.176f, 0.290f, 1.00f); // #192D4A
+constexpr ImVec4 ColBorder      = ImVec4(0.141f, 0.204f, 0.294f, 1.00f); // #24344B
+constexpr ImVec4 ColBorderSoft  = ImVec4(0.188f, 0.271f, 0.384f, 1.00f); // #304562
 constexpr ImVec4 ColAccent      = ImVec4(0.231f, 0.510f, 0.965f, 1.00f); // #3B82F6
 constexpr ImVec4 ColAccentHover = ImVec4(0.376f, 0.647f, 0.980f, 1.00f); // #60A5FA
-constexpr ImVec4 ColSkipOffBg   = ImVec4(0.118f, 0.149f, 0.192f, 1.00f); // #1E2631
-constexpr ImVec4 ColSkipOffHov  = ImVec4(0.165f, 0.208f, 0.267f, 1.00f); // #2A3544
-constexpr ImVec4 ColSkipOffTxt  = ImVec4(0.710f, 0.749f, 0.808f, 1.00f); // #B5BFCE
+constexpr ImVec4 ColSkipOffBg   = ImVec4(0.118f, 0.165f, 0.235f, 1.00f); // #1E2A3C
+constexpr ImVec4 ColSkipOffHov  = ImVec4(0.165f, 0.227f, 0.314f, 1.00f); // #2A3A50
+constexpr ImVec4 ColSkipOffTxt  = ImVec4(0.729f, 0.776f, 0.843f, 1.00f); // #BAC6D7
 constexpr ImVec4 ColSkipOnBg    = ImVec4(0.863f, 0.149f, 0.149f, 1.00f); // #DC2626
 constexpr ImVec4 ColSkipOnHov   = ImVec4(0.937f, 0.267f, 0.267f, 1.00f); // #EF4444
-constexpr ImVec4 ColTextPrimary = ImVec4(0.957f, 0.957f, 0.961f, 1.00f); // #F4F4F5
-constexpr ImVec4 ColTextSecond  = ImVec4(0.557f, 0.608f, 0.682f, 1.00f); // #8E9BAE
-constexpr ImVec4 ColTextMuted   = ImVec4(0.420f, 0.494f, 0.592f, 1.00f); // #6B7E97
+constexpr ImVec4 ColTextPrimary = ImVec4(0.957f, 0.965f, 0.976f, 1.00f); // #F4F6F9
+constexpr ImVec4 ColTextSecond  = ImVec4(0.580f, 0.651f, 0.745f, 1.00f); // #94A6BE
+constexpr ImVec4 ColTextMuted   = ImVec4(0.392f, 0.471f, 0.573f, 1.00f); // #647892
 
 inline ImU32 ToU32(const ImVec4& c) {
     return ImGui::ColorConvertFloat4ToU32(c);
@@ -679,7 +679,7 @@ void ArtistPage::Render(
                 }
                 AddClippedText(fdl, fBold, 13.5f, ImVec2(pMin.x + 58.0f, pMin.y + 11.0f), pw - 68.0f, ToU32(ColTextPrimary), grp.title.c_str());
                 const std::string subTxt = artistName_ + u8" • " + grp.countLabel;
-                AddClippedText(fdl, fSmall, 11.8f, ImVec2(pMin.x + 58.0f, pMin.y + 31.0f), pw - 68.0f, IM_COL32(148, 178, 218, 255), subTxt.c_str());
+                AddClippedText(fdl, fSmall, 12.2f, ImVec2(pMin.x + 58.0f, pMin.y + 30.0f), pw - 68.0f, IM_COL32(158, 184, 218, 255), subTxt.c_str());
                 ImGui::EndDragDropSource();
             }
 
@@ -977,7 +977,7 @@ void ArtistPage::Render(
                 fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 210), 8.0f, 0, 1.4f);
                 DrawVectorNote(fdl, ImVec2(pMin.x + 20.0f, pMin.y + ph * 0.5f), 18.0f, ToU32(ColAccentHover));
                 AddClippedText(fdl, fBold, 13.0f, ImVec2(pMin.x + 36.0f, pMin.y + 8.0f), pw - 46.0f, ToU32(ColTextPrimary), tr.title.c_str());
-                AddClippedText(fdl, fSmall, 11.2f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
+                AddClippedText(fdl, fSmall, 12.0f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
                 ImGui::EndDragDropSource();
             }
 
@@ -1114,23 +1114,23 @@ void ArtistPage::Render(
     const float lastCardW = std::max(40.0f, gRight - genreX);
 
     auto drawMetricCard = [&](float mx, float w, const char* value, const char* label) {
-        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + w, mY + mH), IM_COL32(20, 27, 36, 255), 8.0f);
-        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + w, mY + mH), IM_COL32(36, 46, 61, 255), 8.0f, 0, 1.0f);
+        rdl->AddRectFilled(ImVec2(mx, mY), ImVec2(mx + w, mY + mH), ToU32(ColBgCard), 8.0f);
+        rdl->AddRect(ImVec2(mx, mY), ImVec2(mx + w, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
 
         const ImVec2 vSz = fBold->CalcTextSizeA(15.5f, w - 8.0f, 0.0f, value);
         rdl->AddText(fBold, 15.5f, ImVec2(mx + (w - vSz.x) * 0.5f, mY + 18.0f), ToU32(ColTextPrimary), value);
 
-        const ImVec2 lSz = fSmall->CalcTextSizeA(10.5f, w - 6.0f, 0.0f, label);
-        rdl->AddText(fSmall, 10.5f, ImVec2(mx + (w - lSz.x) * 0.5f, mY + 44.0f), ToU32(ColTextMuted), label);
+        const ImVec2 lSz = fSmall->CalcTextSizeA(12.0f, w - 6.0f, 0.0f, label);
+        rdl->AddText(fSmall, 12.0f, ImVec2(mx + (w - lSz.x) * 0.5f, mY + 43.0f), ToU32(ColTextMuted), label);
     };
 
     drawMetricCard(rwPos.x, cardW, trackCountText_.c_str(), u8"ТРЕКОВ");
     drawMetricCard(rwPos.x + cardW + mGap, cardW, totalDurationText_.c_str(), u8"ДЛИТ.");
 
     // ЖАНРЫ card: exact same width as first two cards, right edge aligned with rightW
-    rdl->AddRectFilled(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), IM_COL32(20, 27, 36, 255), 8.0f);
-    rdl->AddRect(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), IM_COL32(36, 46, 61, 255), 8.0f, 0, 1.0f);
-    AddClippedText(rdl, fSmall, 10.5f, ImVec2(genreX + 8.0f, mY + 10.0f), std::max(20.0f, lastCardW - 16.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
+    rdl->AddRectFilled(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), ToU32(ColBgCard), 8.0f);
+    rdl->AddRect(ImVec2(genreX, mY), ImVec2(gRight, mY + mH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+    AddClippedText(rdl, fSmall, 12.0f, ImVec2(genreX + 8.0f, mY + 9.0f), std::max(20.0f, lastCardW - 16.0f), ToU32(ColTextMuted), u8"ЖАНРЫ");
 
     const ImVec2 gClipMin(genreX + 8.0f, mY + 26.0f);
     const ImVec2 gClipMax(gRight - 8.0f, mY + mH - 6.0f);
@@ -1289,7 +1289,7 @@ void ArtistPage::Render(
             fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 210), 8.0f, 0, 1.4f);
             DrawVectorNote(fdl, ImVec2(pMin.x + 20.0f, pMin.y + ph * 0.5f), 18.0f, ToU32(ColAccentHover));
             AddClippedText(fdl, fBold, 13.0f, ImVec2(pMin.x + 36.0f, pMin.y + 8.0f), pw - 46.0f, ToU32(ColTextPrimary), tr.title.c_str());
-            AddClippedText(fdl, fSmall, 11.2f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
+            AddClippedText(fdl, fSmall, 12.0f, ImVec2(pMin.x + 36.0f, pMin.y + 25.0f), pw - 46.0f, ToU32(ColTextSecond), artistName_.c_str());
             ImGui::EndDragDropSource();
         }
         if (ImGui::BeginPopupContextItem("##ArtistTopTrackCtx")) {

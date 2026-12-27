@@ -636,6 +636,13 @@ void Library::EnsureDefaultTabsLocked() {
         tLater.isBuiltIn = true;
         tabs_.push_back(std::move(tLater));
 
+        CustomTabItem tSpek;
+        tSpek.id = "builtin_spek";
+        tSpek.title = u8"SPEK";
+        tSpek.kind = "spek";
+        tSpek.isBuiltIn = true;
+        tabs_.push_back(std::move(tSpek));
+
         CustomTabItem tSettings;
         tSettings.id = "builtin_settings";
         tSettings.title = u8"НАСТРОЙКИ";
@@ -709,6 +716,22 @@ void Library::EnsureDefaultTabsLocked() {
         tLater.kind = "listen_later";
         tLater.isBuiltIn = true;
         tabs_.push_back(std::move(tLater));
+    }
+    if (!hasKind("spek")) {
+        CustomTabItem tSpek;
+        tSpek.id = "builtin_spek";
+        tSpek.title = u8"SPEK";
+        tSpek.kind = "spek";
+        tSpek.isBuiltIn = true;
+        size_t insertAt = tabs_.size();
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "stats" || tabs_[i].kind == "ratings" ||
+                tabs_[i].kind == "listen_later" || tabs_[i].kind == "settings") {
+                insertAt = i;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tSpek));
     }
     if (!hasKind("settings")) {
         CustomTabItem tSettings;
@@ -888,9 +911,14 @@ void Library::LoadIndex() {
         loadedSettings.listenCountMode = std::clamp(js.value("listenCountMode", 0), 0, 1);
         loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
         loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
-        loadedSettings.statsCardSize = std::clamp(js.value("statsCardSize", 1), 0, 2);
-        loadedSettings.tracksRowScale = std::clamp(js.value("tracksRowScale", 2), 0, 3);
-        loadedSettings.ratingsScale = std::clamp(js.value("ratingsScale", 2), 0, 3);
+        const int fallbackScale = std::clamp(js.value("tracksRowScale", 2), 0, 3);
+        const int unifiedScale = std::clamp(js.value("uiScale", fallbackScale), 0, 3);
+        loadedSettings.uiScale = unifiedScale;
+        loadedSettings.tracksRowScale = unifiedScale;
+        loadedSettings.ratingsScale = unifiedScale;
+        loadedSettings.statsCardSize = std::clamp(unifiedScale == 0 ? 0 : (unifiedScale - 1), 0, 2);
+        loadedSettings.enableVolumeNormalization = js.value("enableVolumeNormalization", false);
+        loadedSettings.enableSpekTab = js.value("enableSpekTab", true);
     }
 
     {
@@ -1006,15 +1034,19 @@ void Library::SaveIndex() {
         }
     }
 
+    const int uScale = std::clamp(settingsCopy.uiScale, 0, 3);
     nlohmann::json settingsJson = {
         { "autoRemoveListenLaterOnComplete", settingsCopy.autoRemoveListenLaterOnComplete },
         { "enableStatsCounting", settingsCopy.enableStatsCounting },
         { "listenCountMode", std::clamp(settingsCopy.listenCountMode, 0, 1) },
         { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
         { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) },
-        { "statsCardSize", std::clamp(settingsCopy.statsCardSize, 0, 2) },
-        { "tracksRowScale", std::clamp(settingsCopy.tracksRowScale, 0, 3) },
-        { "ratingsScale", std::clamp(settingsCopy.ratingsScale, 0, 3) }
+        { "uiScale", uScale },
+        { "statsCardSize", std::clamp(uScale == 0 ? 0 : (uScale - 1), 0, 2) },
+        { "tracksRowScale", uScale },
+        { "ratingsScale", uScale },
+        { "enableVolumeNormalization", settingsCopy.enableVolumeNormalization },
+        { "enableSpekTab", settingsCopy.enableSpekTab }
     };
 
     nlohmann::json root = {
@@ -2109,9 +2141,10 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
     sanitized.listenCountMode = std::clamp(sanitized.listenCountMode, 0, 1);
     sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
     sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
-    sanitized.statsCardSize = std::clamp(sanitized.statsCardSize, 0, 2);
-    sanitized.tracksRowScale = std::clamp(sanitized.tracksRowScale, 0, 3);
-    sanitized.ratingsScale = std::clamp(sanitized.ratingsScale, 0, 3);
+    sanitized.uiScale = std::clamp(sanitized.uiScale, 0, 3);
+    sanitized.tracksRowScale = sanitized.uiScale;
+    sanitized.ratingsScale = sanitized.uiScale;
+    sanitized.statsCardSize = std::clamp(sanitized.uiScale == 0 ? 0 : (sanitized.uiScale - 1), 0, 2);
     bool changed = forceSave;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2120,9 +2153,12 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
             settings_.listenCountMode != sanitized.listenCountMode ||
             settings_.minListenPercent != sanitized.minListenPercent ||
             settings_.minListenSeconds != sanitized.minListenSeconds ||
+            settings_.uiScale != sanitized.uiScale ||
             settings_.statsCardSize != sanitized.statsCardSize ||
             settings_.tracksRowScale != sanitized.tracksRowScale ||
-            settings_.ratingsScale != sanitized.ratingsScale) {
+            settings_.ratingsScale != sanitized.ratingsScale ||
+            settings_.enableVolumeNormalization != sanitized.enableVolumeNormalization ||
+            settings_.enableSpekTab != sanitized.enableSpekTab) {
             changed = true;
         }
         settings_ = sanitized;

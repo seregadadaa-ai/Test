@@ -44,6 +44,8 @@ public:
 
     void SetVolume(float volume);
     float GetVolume() const;
+    void SetNormalizationEnabled(bool enabled);
+    bool IsNormalizationEnabled() const;
 
     bool IsPlaying() const;
     bool HasActiveSound() const;
@@ -92,6 +94,11 @@ private:
     std::mutex seekMutex_;
     std::condition_variable seekCv_;
     std::thread seekWorker_;
+
+    std::atomic<bool> seekRequestedEnd_{ false };
+    std::atomic<bool> normalizationEnabled_{ false };
+    float normRmsSq_ = 0.025f;
+    float normGain_ = 1.0f;
 
     std::atomic<float> targetVolume_{ 0.75f };
     float currentGain_ = 0.75f;

@@ -128,6 +128,10 @@ private:
     bool artistsExpanded_ = false;
     bool albumsExpanded_ = false;
     bool tracksExpanded_ = false;
+    int itemsPerPage_ = 20;   // 10 / 15 / 20 per page
+    int tracksPage_ = 0;
+    int artistsPage_ = 0;
+    int albumsPage_ = 0;
 
     ActivityFilter activityFilter_ = ActivityFilter::All;
     CollageMode collageMode_ = CollageMode::Albums;

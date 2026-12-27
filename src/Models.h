@@ -107,9 +107,12 @@ struct AppSettings {
     int listenCountMode = 0;     // 0 = percent of duration, 1 = minimum seconds
     int minListenPercent = 50;   // 10..100
     int minListenSeconds = 30;   // 5..180
-    int statsCardSize = 1;       // 0 = Small, 1 = Medium, 2 = Large (AllArtists/AllAlbums grids)
-    int tracksRowScale = 2;      // 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
-    int ratingsScale = 2;        // 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
+    int uiScale = 2;             // Unified global scale: 0 = Tiny, 1 = Small, 2 = Medium, 3 = Large
+    int statsCardSize = 1;       // Legacy mirror of uiScale for backwards compatibility
+    int tracksRowScale = 2;      // Legacy mirror of uiScale for backwards compatibility
+    int ratingsScale = 2;        // Legacy mirror of uiScale for backwards compatibility
+    bool enableVolumeNormalization = false; // Default OFF
+    bool enableSpekTab = true;              // Default ON
 };
 
 enum class PlaySource {
@@ -130,6 +133,7 @@ enum class ActiveTab {
     Discography,
     Artists,
     Albums,
+    Spek,
     Stats,
     Ratings,
     ListenLater,

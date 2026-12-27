@@ -23,17 +23,17 @@
 
 namespace {
 
-constexpr ImVec4 ColBgMain      = ImVec4(0.051f, 0.071f, 0.094f, 1.00f); // #0D1218
-constexpr ImVec4 ColBgCard      = ImVec4(0.078f, 0.106f, 0.141f, 1.00f); // #141B24
-constexpr ImVec4 ColBgCardHover = ImVec4(0.110f, 0.149f, 0.196f, 1.00f); // #1C2632
-constexpr ImVec4 ColBgInner     = ImVec4(0.094f, 0.125f, 0.165f, 1.00f); // #18202A
-constexpr ImVec4 ColBorder      = ImVec4(0.122f, 0.161f, 0.216f, 1.00f); // #1F2937
-constexpr ImVec4 ColBorderSoft  = ImVec4(0.180f, 0.235f, 0.306f, 1.00f); // #2E3C4E
+constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.090f, 0.141f, 1.00f); // #0F1724
+constexpr ImVec4 ColBgCard      = ImVec4(0.102f, 0.153f, 0.231f, 1.00f); // #1A273B
+constexpr ImVec4 ColBgCardHover = ImVec4(0.137f, 0.204f, 0.302f, 1.00f); // #23344D
+constexpr ImVec4 ColBgInner     = ImVec4(0.086f, 0.129f, 0.200f, 1.00f); // #162133
+constexpr ImVec4 ColBorder      = ImVec4(0.141f, 0.204f, 0.294f, 1.00f); // #24344B
+constexpr ImVec4 ColBorderSoft  = ImVec4(0.188f, 0.271f, 0.384f, 1.00f); // #304562
 constexpr ImVec4 ColAccent      = ImVec4(0.231f, 0.510f, 0.965f, 1.00f); // #3B82F6
 constexpr ImVec4 ColAccentHover = ImVec4(0.376f, 0.647f, 0.980f, 1.00f); // #60A5FA
-constexpr ImVec4 ColTextPrimary = ImVec4(0.957f, 0.957f, 0.961f, 1.00f); // #F4F4F5
-constexpr ImVec4 ColTextSecond  = ImVec4(0.557f, 0.608f, 0.682f, 1.00f); // #8E9BAE
-constexpr ImVec4 ColTextMuted   = ImVec4(0.388f, 0.451f, 0.533f, 1.00f); // #637388
+constexpr ImVec4 ColTextPrimary = ImVec4(0.957f, 0.965f, 0.976f, 1.00f); // #F4F6F9
+constexpr ImVec4 ColTextSecond  = ImVec4(0.580f, 0.651f, 0.745f, 1.00f); // #94A6BE
+constexpr ImVec4 ColTextMuted   = ImVec4(0.392f, 0.471f, 0.573f, 1.00f); // #647892
 constexpr ImVec4 ColGreen       = ImVec4(0.133f, 0.773f, 0.369f, 1.00f); // #22C55E
 constexpr ImVec4 ColAmber       = ImVec4(0.961f, 0.620f, 0.043f, 1.00f); // #F59E0B
 constexpr ImVec4 ColRed         = ImVec4(0.937f, 0.267f, 0.267f, 1.00f); // #EF4444
@@ -1259,26 +1259,32 @@ void StatsPage::Render(
     constexpr int kOverviewCols = 4;
     const float overviewTileSz = std::max(64.0f, std::floor((overviewColW - overviewTileGap * static_cast<float>(kOverviewCols - 1)) / static_cast<float>(kOverviewCols)));
 
-    // Dynamic card sizing for SubViews (Small / Medium / Large, persisted in AppSettings::statsCardSize)
+    // Unified 4-step global scale (0=Tiny, 1=Small, 2=Medium, 3=Large) synced across the whole app
     AppSettings appSettings = library.GetSettings();
-    const int cardSizeMode = std::clamp(appSettings.statsCardSize, 0, 2);
-    const float subTileGap = (cardSizeMode == 0) ? 10.0f : ((cardSizeMode == 1) ? 12.0f : 16.0f);
+    const int unifiedScale = std::clamp(appSettings.uiScale, 0, 3);
+    const float subTileGap = (unifiedScale == 0) ? 8.0f : ((unifiedScale == 1) ? 10.0f : ((unifiedScale == 2) ? 12.0f : 16.0f));
     int subTileCols = 5;
-    if (cardSizeMode == 0) {
-        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 128.0f)), 5, 12);
-    } else if (cardSizeMode == 1) {
+    if (unifiedScale == 0) {
+        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 108.0f)), 6, 14);
+    } else if (unifiedScale == 1) {
+        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 132.0f)), 5, 12);
+    } else if (unifiedScale == 2) {
         subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 172.0f)), 4, 9);
     } else {
         subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 236.0f)), 3, 6);
     }
-    const float subTileSz = std::max(84.0f, std::floor((pageW - subTileGap * static_cast<float>(subTileCols - 1)) / static_cast<float>(subTileCols)));
+    const float subTileSz = std::max(80.0f, std::floor((pageW - subTileGap * static_cast<float>(subTileCols - 1)) / static_cast<float>(subTileCols)));
 
-    auto renderTopTracksRows = [&](const std::vector<RankedEntry>& chartTracks, size_t maxShow, float& ioY) {
+    const float trackRowBaseH = (unifiedScale == 0) ? 54.0f : ((unifiedScale == 1) ? 62.0f : ((unifiedScale == 2) ? 68.0f : 78.0f));
+    const float trackCoverSz = (unifiedScale == 0) ? 34.0f : ((unifiedScale == 1) ? 40.0f : ((unifiedScale == 2) ? 44.0f : 54.0f));
+
+    auto renderTopTracksRows = [&](const std::vector<RankedEntry>& chartTracks, size_t startOffset, size_t maxShow, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const size_t showCount = std::min(chartTracks.size(), maxShow);
+        if (startOffset >= chartTracks.size()) return;
+        const size_t endIdx = std::min(chartTracks.size(), startOffset + maxShow);
         const int maxPlays = chartTracks.empty() ? 1 : std::max(1, chartTracks.front().playCount);
-        const float rowH = 68.0f;
-        for (size_t i = 0; i < showCount; ++i) {
+        const float rowH = trackRowBaseH;
+        for (size_t i = startOffset; i < endIdx; ++i) {
             const auto& item = chartTracks[i];
             ImGui::SetCursorPos(ImVec2(padX, ioY));
             ImGui::PushID(static_cast<int>(22000 + i));
@@ -1326,18 +1332,19 @@ void StatsPage::Render(
             // Rank number
             char rankBuf[16];
             std::snprintf(rankBuf, sizeof(rankBuf), "%zu", i + 1);
-            dl->AddText(fSmall, 13.5f, ImVec2(rMin.x + 10.0f, rMin.y + 24.0f), U32(ColTextSecond), rankBuf);
+            dl->AddText(fSmall, 13.5f, ImVec2(rMin.x + 10.0f, rMin.y + (rowH - 14.0f) * 0.5f), U32(ColTextSecond), rankBuf);
 
-            // 44x44 square cover (Task 7)
+            // Scaled square cover
+            const float covY = rMin.y + (rowH - trackCoverSz) * 0.5f;
             DrawCoverRounded(textures, dl, item.coverPath,
-                ImVec2(rMin.x + 38.0f, rMin.y + 12.0f),
-                ImVec2(rMin.x + 82.0f, rMin.y + 56.0f), 4.0f, item.trackPath);
+                ImVec2(rMin.x + 40.0f, covY),
+                ImVec2(rMin.x + 40.0f + trackCoverSz, covY + trackCoverSz), 4.0f, item.trackPath);
 
             // Title & Artist
-            const float textLeft = rMin.x + 96.0f;
-            const float availTextW = std::max(120.0f, pageW - 144.0f);
-            AddClippedText(dl, fBold, 14.5f, ImVec2(textLeft, rMin.y + 7.0f), availTextW, U32(ColTextPrimary), item.title.c_str());
-            AddClippedText(dl, fSmall, 12.5f, ImVec2(textLeft, rMin.y + 25.0f), availTextW, U32(ColTextSecond), item.artist.c_str());
+            const float textLeft = rMin.x + 40.0f + trackCoverSz + 14.0f;
+            const float availTextW = std::max(120.0f, pageW - (40.0f + trackCoverSz + 52.0f));
+            AddClippedText(dl, fBold, 14.5f, ImVec2(textLeft, rMin.y + 5.0f), availTextW, U32(ColTextPrimary), item.title.c_str());
+            AddClippedText(dl, fSmall, 12.5f, ImVec2(textLeft, rMin.y + 22.0f), availTextW, U32(ColTextSecond), item.artist.c_str());
 
             // Proportional horizontal play-count bar (N >)
             char cntBuf[32];
@@ -1347,14 +1354,14 @@ void StatsPage::Render(
             const float maxBarW = std::max(minBarW, availTextW - 12.0f);
             const float barRatio = static_cast<float>(item.playCount) / static_cast<float>(maxPlays);
             const float barW = std::clamp(minBarW + (maxBarW - minBarW) * barRatio, minBarW, maxBarW);
-            const ImVec2 bMin(textLeft, rMin.y + 44.0f);
-            const ImVec2 bMax(textLeft + barW, rMin.y + 62.0f);
+            const ImVec2 bMin(textLeft, rMax.y - 22.0f);
+            const ImVec2 bMax(textLeft + barW, rMax.y - 5.0f);
             const ImU32 gradL = hov ? IM_COL32(46, 114, 248, 238) : IM_COL32(37, 99, 235, 210);
             const ImU32 gradR = hov ? IM_COL32(78, 206, 255, 245) : IM_COL32(56, 189, 248, 220);
             dl->AddRectFilledMultiColor(bMin, bMax, gradL, gradR, gradR, gradL);
             dl->AddRect(bMin, bMax, hov ? IM_COL32(125, 211, 252, 110) : IM_COL32(56, 189, 248, 60), 2.0f, 0, 1.0f);
             dl->AddText(fSmall, 12.0f, ImVec2(bMin.x + 8.0f, bMin.y + 2.0f), IM_COL32(255, 255, 255, 255), cntBuf);
-            DrawChevronRight(dl, ImVec2(bMin.x + 16.0f + cSz.x, bMin.y + 9.0f), 3.2f, IM_COL32(255, 255, 255, 235));
+            DrawChevronRight(dl, ImVec2(bMin.x + 16.0f + cSz.x, bMin.y + 8.5f), 3.2f, IM_COL32(255, 255, 255, 235));
 
             // Right 3-dot affordance
             DrawDotsVertical(dl, ImVec2(rMax.x - 18.0f, rMin.y + rowH * 0.5f), U32(dotsHov ? ColTextPrimary : ColTextSecond));
@@ -1367,22 +1374,24 @@ void StatsPage::Render(
         }
     };
 
-    auto renderArtistTilesGrid = [&](const std::vector<RankedEntry>& chartArtists, size_t maxShow, float startX, int cols, float tileSz, float gap, float& ioY) {
+    auto renderArtistTilesGrid = [&](const std::vector<RankedEntry>& chartArtists, size_t startOffset, size_t maxShow, float startX, int cols, float tileSz, float gap, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (startOffset >= chartArtists.size()) return;
         const int effCols = std::max(1, cols);
-        const size_t showCount = std::min(chartArtists.size(), maxShow);
+        const size_t showCount = std::min(chartArtists.size() - startOffset, maxShow);
         const int rows = static_cast<int>((showCount + static_cast<size_t>(effCols) - 1) / static_cast<size_t>(effCols));
         const float rounding = (tileSz < 130.0f) ? 6.0f : 8.0f;
         const float textPadX = (tileSz < 130.0f) ? 7.0f : ((tileSz < 165.0f) ? 9.0f : 11.0f);
         const float textMaxW = std::max(30.0f, tileSz - textPadX * 2.0f);
-        const float titleFontSz = (tileSz < 125.0f) ? 11.0f : ((tileSz < 160.0f) ? 12.5f : 13.5f);
-        const float subFontSz = (tileSz < 125.0f) ? 9.8f : ((tileSz < 160.0f) ? 10.8f : 11.8f);
+        const float titleFontSz = (tileSz < 125.0f) ? 12.0f : ((tileSz < 160.0f) ? 12.8f : 13.5f);
+        const float subFontSz = (tileSz < 125.0f) ? 11.2f : ((tileSz < 160.0f) ? 11.8f : 12.2f);
         const float botPad = (tileSz < 130.0f) ? 6.0f : 8.0f;
 
-        for (size_t i = 0; i < showCount; ++i) {
+        for (size_t k = 0; k < showCount; ++k) {
+            const size_t i = startOffset + k;
             const auto& item = chartArtists[i];
-            const int r = static_cast<int>(i) / effCols;
-            const int c = static_cast<int>(i) % effCols;
+            const int r = static_cast<int>(k) / effCols;
+            const int c = static_cast<int>(k) % effCols;
             const float tx = startX + static_cast<float>(c) * (tileSz + gap);
             const float ty = ioY + static_cast<float>(r) * (tileSz + gap);
 
@@ -1420,24 +1429,26 @@ void StatsPage::Render(
         ioY += static_cast<float>(rows) * tileSz + static_cast<float>(std::max(0, rows - 1)) * gap + 8.0f;
     };
 
-    auto renderAlbumTilesGrid = [&](const std::vector<RankedEntry>& chartAlbums, size_t maxShow, float startX, int cols, float tileSz, float gap, float& ioY) {
+    auto renderAlbumTilesGrid = [&](const std::vector<RankedEntry>& chartAlbums, size_t startOffset, size_t maxShow, float startX, int cols, float tileSz, float gap, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (startOffset >= chartAlbums.size()) return;
         const int effCols = std::max(1, cols);
-        const size_t showCount = std::min(chartAlbums.size(), maxShow);
+        const size_t showCount = std::min(chartAlbums.size() - startOffset, maxShow);
         const int rows = static_cast<int>((showCount + static_cast<size_t>(effCols) - 1) / static_cast<size_t>(effCols));
         const float rounding = (tileSz < 130.0f) ? 6.0f : 8.0f;
         const float textPadX = (tileSz < 130.0f) ? 7.0f : ((tileSz < 165.0f) ? 9.0f : 11.0f);
         const float textMaxW = std::max(30.0f, tileSz - textPadX * 2.0f);
-        const float titleFontSz = (tileSz < 125.0f) ? 11.0f : ((tileSz < 160.0f) ? 12.2f : 13.2f);
-        const float artistFontSz = (tileSz < 125.0f) ? 9.8f : ((tileSz < 160.0f) ? 10.6f : 11.5f);
-        const float playsFontSz = (tileSz < 125.0f) ? 9.5f : ((tileSz < 160.0f) ? 10.2f : 11.0f);
+        const float titleFontSz = (tileSz < 125.0f) ? 12.0f : ((tileSz < 160.0f) ? 12.6f : 13.4f);
+        const float artistFontSz = (tileSz < 125.0f) ? 11.0f : ((tileSz < 160.0f) ? 11.5f : 12.0f);
+        const float playsFontSz = (tileSz < 125.0f) ? 10.6f : ((tileSz < 160.0f) ? 11.2f : 11.8f);
         const float botPad = (tileSz < 130.0f) ? 5.5f : 7.5f;
         const bool showArtistLine = (tileSz >= 112.0f);
 
-        for (size_t i = 0; i < showCount; ++i) {
+        for (size_t k = 0; k < showCount; ++k) {
+            const size_t i = startOffset + k;
             const auto& item = chartAlbums[i];
-            const int r = static_cast<int>(i) / effCols;
-            const int c = static_cast<int>(i) % effCols;
+            const int r = static_cast<int>(k) / effCols;
+            const int c = static_cast<int>(k) % effCols;
             const float tx = startX + static_cast<float>(c) * (tileSz + gap);
             const float ty = ioY + static_cast<float>(r) * (tileSz + gap);
 
@@ -1505,74 +1516,229 @@ void StatsPage::Render(
 
         curY += 44.0f;
 
+        auto applyGlobalScale = [&](int newScale) {
+            newScale = std::clamp(newScale, 0, 3);
+            appSettings.uiScale = newScale;
+            appSettings.tracksRowScale = newScale;
+            appSettings.ratingsScale = newScale;
+            appSettings.statsCardSize = std::clamp(newScale == 0 ? 0 : (newScale - 1), 0, 2);
+            library.SetSettings(appSettings);
+        };
+
         auto renderCardSizeSwitcher = [&](float rightEdgeX, float posY) -> float {
+            const float wTn = CalcPillButtonWidth(fSmall, u8"Мелкий##CardSzTn", 9.0f);
             const float wSm = CalcPillButtonWidth(fSmall, u8"Маленький##CardSzSm", 9.0f);
             const float wMd = CalcPillButtonWidth(fSmall, u8"Средний##CardSzMd", 9.0f);
             const float wLg = CalcPillButtonWidth(fSmall, u8"Большой##CardSzLg", 9.0f);
-            const float totalW = wSm + wMd + wLg + 8.0f;
+            const float totalW = wTn + wSm + wMd + wLg + 12.0f;
             const float startX = rightEdgeX - totalW;
 
             ImGui::SetCursorPos(ImVec2(startX, posY));
-            if (RenderSegmentedPillButton(u8"Маленький##CardSzSm", cardSizeMode == 0, fSmall, 26.0f, 9.0f)) {
-                appSettings.statsCardSize = 0;
-                library.SetSettings(appSettings);
+            if (RenderSegmentedPillButton(u8"Мелкий##CardSzTn", unifiedScale == 0, fSmall, 26.0f, 9.0f)) {
+                applyGlobalScale(0);
             }
             ImGui::SameLine(0.0f, 4.0f);
-            if (RenderSegmentedPillButton(u8"Средний##CardSzMd", cardSizeMode == 1, fSmall, 26.0f, 9.0f)) {
-                appSettings.statsCardSize = 1;
-                library.SetSettings(appSettings);
+            if (RenderSegmentedPillButton(u8"Маленький##CardSzSm", unifiedScale == 1, fSmall, 26.0f, 9.0f)) {
+                applyGlobalScale(1);
             }
             ImGui::SameLine(0.0f, 4.0f);
-            if (RenderSegmentedPillButton(u8"Большой##CardSzLg", cardSizeMode == 2, fSmall, 26.0f, 9.0f)) {
-                appSettings.statsCardSize = 2;
-                library.SetSettings(appSettings);
+            if (RenderSegmentedPillButton(u8"Средний##CardSzMd", unifiedScale == 2, fSmall, 26.0f, 9.0f)) {
+                applyGlobalScale(2);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (RenderSegmentedPillButton(u8"Большой##CardSzLg", unifiedScale == 3, fSmall, 26.0f, 9.0f)) {
+                applyGlobalScale(3);
             }
             return totalW;
         };
 
+        auto renderItemsPerPageSelector = [&](float rightEdgeX, float posY, int& pageRef) -> float {
+            const float w10 = CalcPillButtonWidth(fSmall, "10##PgCnt10", 8.0f);
+            const float w15 = CalcPillButtonWidth(fSmall, "15##PgCnt15", 8.0f);
+            const float w20 = CalcPillButtonWidth(fSmall, "20##PgCnt20", 8.0f);
+            const float lblW = fSmall->CalcTextSizeA(12.5f, 160.0f, 0.0f, u8"На стр.:").x + 8.0f;
+            const float totalW = lblW + w10 + w15 + w20 + 8.0f;
+            const float startX = rightEdgeX - totalW;
+
+            ImGui::SetCursorPos(ImVec2(startX, posY + 5.0f));
+            dl->AddText(fSmall, 12.5f, ImGui::GetCursorScreenPos(), U32(ColTextMuted), u8"На стр.:");
+            ImGui::SetCursorPos(ImVec2(startX + lblW, posY));
+            if (RenderSegmentedPillButton("10##PgCnt10", itemsPerPage_ == 10, fSmall, 26.0f, 8.0f)) {
+                itemsPerPage_ = 10;
+                pageRef = 0;
+                scrollResetPending_ = true;
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (RenderSegmentedPillButton("15##PgCnt15", itemsPerPage_ == 15, fSmall, 26.0f, 8.0f)) {
+                itemsPerPage_ = 15;
+                pageRef = 0;
+                scrollResetPending_ = true;
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (RenderSegmentedPillButton("20##PgCnt20", itemsPerPage_ == 20, fSmall, 26.0f, 8.0f)) {
+                itemsPerPage_ = 20;
+                pageRef = 0;
+                scrollResetPending_ = true;
+            }
+            return totalW;
+        };
+
+        auto renderPaginationBar = [&](int totalItems, int& pageRef, float& ioY) {
+            if (totalItems <= 0) return;
+            const int perPage = std::max(1, itemsPerPage_);
+            const int totalPages = std::max(1, (totalItems + perPage - 1) / perPage);
+            pageRef = std::clamp(pageRef, 0, totalPages - 1);
+            const int firstShown = pageRef * perPage + 1;
+            const int lastShown = std::min(totalItems, (pageRef + 1) * perPage);
+
+            ioY += 12.0f;
+            dl->AddLine(
+                ImVec2(ImGui::GetWindowPos().x + padX, ImGui::GetWindowPos().y + ioY - ImGui::GetScrollY()),
+                ImVec2(ImGui::GetWindowPos().x + padX + pageW, ImGui::GetWindowPos().y + ioY - ImGui::GetScrollY()),
+                U32(ColBorder), 1.0f);
+            ioY += 12.0f;
+
+            char summaryBuf[96]{};
+            std::snprintf(summaryBuf, sizeof(summaryBuf), u8"Показано %d-%d из %d", firstShown, lastShown, totalItems);
+            ImGui::SetCursorPos(ImVec2(padX, ioY + 6.0f));
+            dl->AddText(fSmall, 12.5f, ImGui::GetCursorScreenPos(), U32(ColTextSecond), summaryBuf);
+
+            // Build visible page number sequence with ellipsis when totalPages > 7
+            std::vector<int> tokens; // -1 represents "..."
+            if (totalPages <= 7) {
+                for (int p = 0; p < totalPages; ++p) tokens.push_back(p);
+            } else {
+                tokens.push_back(0);
+                int winL = std::max(1, pageRef - 1);
+                int winR = std::min(totalPages - 2, pageRef + 1);
+                if (pageRef <= 2) { winL = 1; winR = 3; }
+                if (pageRef >= totalPages - 3) { winL = totalPages - 4; winR = totalPages - 2; }
+                if (winL > 1) tokens.push_back(-1);
+                for (int p = winL; p <= winR; ++p) tokens.push_back(p);
+                if (winR < totalPages - 2) tokens.push_back(-1);
+                tokens.push_back(totalPages - 1);
+            }
+
+            const float wPrev = CalcPillButtonWidth(fSmall, u8"< Назад##PgPrev", 10.0f);
+            const float wNext = CalcPillButtonWidth(fSmall, u8"Вперёд >##PgNext", 10.0f);
+            float midW = 0.0f;
+            for (int t : tokens) {
+                if (t < 0) {
+                    midW += 22.0f;
+                } else {
+                    char pBuf[24]{};
+                    std::snprintf(pBuf, sizeof(pBuf), "%d##PgN%d", t + 1, t);
+                    midW += std::max(30.0f, CalcPillButtonWidth(fSmall, pBuf, 8.0f)) + 4.0f;
+                }
+            }
+            const float navTotalW = wPrev + 8.0f + midW + 4.0f + wNext;
+            const float navX = std::max(padX + 200.0f, padX + pageW - navTotalW);
+
+            ImGui::SetCursorPos(ImVec2(navX, ioY));
+            ImGui::BeginDisabled(pageRef <= 0);
+            if (RenderSegmentedPillButton(u8"< Назад##PgPrev", false, fSmall, 28.0f, 10.0f)) {
+                pageRef = std::max(0, pageRef - 1);
+                scrollResetPending_ = true;
+            }
+            ImGui::EndDisabled();
+
+            float bx = navX + wPrev + 8.0f;
+            for (size_t ti = 0; ti < tokens.size(); ++ti) {
+                const int t = tokens[ti];
+                if (t < 0) {
+                    ImGui::SetCursorPos(ImVec2(bx + 4.0f, ioY + 6.0f));
+                    dl->AddText(fSmall, 12.5f, ImGui::GetCursorScreenPos(), U32(ColTextMuted), "...");
+                    bx += 22.0f;
+                } else {
+                    char pBuf[24]{};
+                    std::snprintf(pBuf, sizeof(pBuf), "%d##PgN%d", t + 1, t);
+                    const float bw = std::max(30.0f, CalcPillButtonWidth(fSmall, pBuf, 8.0f));
+                    ImGui::SetCursorPos(ImVec2(bx, ioY));
+                    if (RenderSegmentedPillButton(pBuf, pageRef == t, fSmall, 28.0f, 8.0f)) {
+                        if (pageRef != t) {
+                            pageRef = t;
+                            scrollResetPending_ = true;
+                        }
+                    }
+                    bx += bw + 4.0f;
+                }
+            }
+
+            ImGui::SetCursorPos(ImVec2(bx + 4.0f, ioY));
+            ImGui::BeginDisabled(pageRef >= totalPages - 1);
+            if (RenderSegmentedPillButton(u8"Вперёд >##PgNext", false, fSmall, 28.0f, 10.0f)) {
+                pageRef = std::min(totalPages - 1, pageRef + 1);
+                scrollResetPending_ = true;
+            }
+            ImGui::EndDisabled();
+            ioY += 38.0f;
+        };
+
         if (subView_ == SubView::AllArtists) {
-            const auto allTopArtists = buildTopArtists(artistsPeriod_);
+            const ChartPeriod prevP = artistsPeriod_;
             const float comboW = RenderLastFmPeriodCombo("##SubArtistsPerBtn", "##SubArtistsPerPopup", artistsPeriod_, fSmall, padX + pageW, curY);
-            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 14.0f, curY);
+            if (artistsPeriod_ != prevP) { artistsPage_ = 0; scrollResetPending_ = true; }
+            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, artistsPage_);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
+            const auto allTopArtists = buildTopArtists(artistsPeriod_);
+            const int totalPages = std::max(1, (static_cast<int>(allTopArtists.size()) + itemsPerPage_ - 1) / itemsPerPage_);
+            artistsPage_ = std::clamp(artistsPage_, 0, totalPages - 1);
+
             ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 30.0f), U32(ColTextPrimary), u8"Все исполнители");
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все исполнители");
             curY += 38.0f;
             if (allTopArtists.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderArtistTilesGrid(allTopArtists, allTopArtists.size(), padX, subTileCols, subTileSz, subTileGap, curY);
+                renderArtistTilesGrid(allTopArtists, static_cast<size_t>(artistsPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
+                renderPaginationBar(static_cast<int>(allTopArtists.size()), artistsPage_, curY);
             }
         } else if (subView_ == SubView::AllAlbums) {
-            const auto allTopAlbums = buildTopAlbumsChart(albumsPeriod_);
+            const ChartPeriod prevP = albumsPeriod_;
             const float comboW = RenderLastFmPeriodCombo("##SubAlbumsPerBtn", "##SubAlbumsPerPopup", albumsPeriod_, fSmall, padX + pageW, curY);
-            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 14.0f, curY);
+            if (albumsPeriod_ != prevP) { albumsPage_ = 0; scrollResetPending_ = true; }
+            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, albumsPage_);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
+            const auto allTopAlbums = buildTopAlbumsChart(albumsPeriod_);
+            const int totalPages = std::max(1, (static_cast<int>(allTopAlbums.size()) + itemsPerPage_ - 1) / itemsPerPage_);
+            albumsPage_ = std::clamp(albumsPage_, 0, totalPages - 1);
+
             ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 30.0f), U32(ColTextPrimary), u8"Все альбомы");
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все альбомы");
             curY += 38.0f;
             if (allTopAlbums.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderAlbumTilesGrid(allTopAlbums, allTopAlbums.size(), padX, subTileCols, subTileSz, subTileGap, curY);
+                renderAlbumTilesGrid(allTopAlbums, static_cast<size_t>(albumsPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
+                renderPaginationBar(static_cast<int>(allTopAlbums.size()), albumsPage_, curY);
             }
         } else if (subView_ == SubView::AllTracks) {
+            const ChartPeriod prevP = tracksPeriod_;
+            const float comboW = RenderLastFmPeriodCombo("##SubTracksPerBtn", "##SubTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY);
+            if (tracksPeriod_ != prevP) { tracksPage_ = 0; scrollResetPending_ = true; }
+            const float perPgW = renderItemsPerPageSelector(padX + pageW - comboW - 12.0f, curY, tracksPage_);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - perPgW - 24.0f, curY);
             const auto allTopTracks = buildTopTracksChart(tracksPeriod_);
-            ImGui::SetCursorPos(ImVec2(padX, curY));
+            const int totalPages = std::max(1, (static_cast<int>(allTopTracks.size()) + itemsPerPage_ - 1) / itemsPerPage_);
+            tracksPage_ = std::clamp(tracksPage_, 0, totalPages - 1);
+
+            ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, pageW - 200.0f, U32(ColTextPrimary), u8"Все треки");
-            RenderLastFmPeriodCombo("##SubTracksPerBtn", "##SubTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY);
-            curY += 36.0f;
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - perPgW - sizeW - 44.0f), U32(ColTextPrimary), u8"Все треки");
+            curY += 38.0f;
             if (allTopTracks.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderTopTracksRows(allTopTracks, allTopTracks.size(), curY);
+                renderTopTracksRows(allTopTracks, static_cast<size_t>(tracksPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), curY);
+                renderPaginationBar(static_cast<int>(allTopTracks.size()), tracksPage_, curY);
             }
         }
 
@@ -1622,7 +1788,7 @@ void StatsPage::Render(
             ImGui::PopFont();
             leftY += 36.0f;
         } else {
-            renderArtistTilesGrid(chartArtists, kShowMax, leftColX, kOverviewCols, overviewTileSz, overviewTileGap, leftY);
+            renderArtistTilesGrid(chartArtists, 0, kShowMax, leftColX, kOverviewCols, overviewTileSz, overviewTileGap, leftY);
             if (chartArtists.size() > kShowMax) {
                 const char* moreLbl = u8"Ещё исполнители";
                 const ImVec2 mSz = fSmall->CalcTextSizeA(12.5f, 200.0f, 0.0f, moreLbl);
@@ -1652,7 +1818,7 @@ void StatsPage::Render(
             ImGui::PopFont();
             rightY += 36.0f;
         } else {
-            renderAlbumTilesGrid(chartAlbums, kShowMax, rightColX, kOverviewCols, overviewTileSz, overviewTileGap, rightY);
+            renderAlbumTilesGrid(chartAlbums, 0, kShowMax, rightColX, kOverviewCols, overviewTileSz, overviewTileGap, rightY);
             if (chartAlbums.size() > kShowMax) {
                 const char* moreLbl = u8"Ещё альбомы";
                 const ImVec2 mSz = fSmall->CalcTextSizeA(12.5f, 200.0f, 0.0f, moreLbl);
@@ -1698,7 +1864,7 @@ void StatsPage::Render(
             ImGui::PopFont();
             curY += 36.0f;
         } else {
-            renderTopTracksRows(chartTracks, 5, curY);
+            renderTopTracksRows(chartTracks, 0, 5, curY);
 
             curY += 8.0f;
             if (chartTracks.size() > 5) {

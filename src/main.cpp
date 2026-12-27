@@ -34,6 +34,12 @@ UINT g_SwapChainW = 0;
 UINT g_SwapChainH = 0;
 HWND g_MainHwnd = nullptr;
 MusicPlayerUI* g_UI = nullptr;
+AudioEngine* g_Audio = nullptr;
+TextureCache* g_Textures = nullptr;
+bool g_ImGuiReady = false;
+bool g_InRenderFrame = false;
+constexpr UINT_PTR kResizeTimerId = 1001;
+constexpr float kClearColorFull[4] = { 0.059f, 0.090f, 0.141f, 1.00f }; // #0F1724
 bool g_IsMiniMode = false;
 bool g_MiniAlwaysOnTop = true;
 RECT g_SavedMainRect{ 100, 100, 1380, 880 };
@@ -55,6 +61,48 @@ void CleanupRenderTarget() {
         g_mainRenderTargetView->Release();
         g_mainRenderTargetView = nullptr;
     }
+}
+
+void RenderSingleFrame() {
+    if (g_InRenderFrame || !g_ImGuiReady || !g_UI || !g_pSwapChain || !g_pd3dDeviceContext || !g_mainRenderTargetView) {
+        return;
+    }
+    g_InRenderFrame = true;
+
+    if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
+        CleanupRenderTarget();
+        if (SUCCEEDED(g_pSwapChain->ResizeBuffers(0, g_ResizeWidth, g_ResizeHeight, DXGI_FORMAT_UNKNOWN, 0))) {
+            g_SwapChainW = g_ResizeWidth;
+            g_SwapChainH = g_ResizeHeight;
+            g_ResizeWidth = 0;
+            g_ResizeHeight = 0;
+        }
+        CreateRenderTarget();
+    }
+
+    if (g_Textures) {
+        g_Textures->PumpUploads(6);
+    }
+
+    if (g_Audio && g_Audio->ConsumeTrackEnded()) {
+        g_UI->OnTrackEnded();
+    }
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    g_UI->Render();
+
+    ImGui::Render();
+    if (g_mainRenderTargetView) {
+        g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
+        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, kClearColorFull);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        g_pSwapChain->Present(1, 0);
+    }
+
+    g_InRenderFrame = false;
 }
 
 bool CreateDeviceD3D(HWND hWnd) {
@@ -280,6 +328,21 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_ENTERSIZEMOVE:
+        SetTimer(hWnd, kResizeTimerId, 8, nullptr);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        KillTimer(hWnd, kResizeTimerId);
+        RenderSingleFrame();
+        return 0;
+    case WM_TIMER:
+        if (wParam == kResizeTimerId) {
+            RenderSingleFrame();
+            return 0;
+        }
+        break;
     case WM_SIZE: {
         if (wParam == SIZE_MINIMIZED) return 0;
         RECT crc{};
@@ -288,6 +351,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
             if (cw > 0 && ch > 0) {
                 ResizeSwapChainImmediate(hWnd, cw, ch);
+                if (g_ImGuiReady && g_UI) {
+                    RenderSingleFrame();
+                }
                 return 0;
             }
         }
@@ -379,7 +445,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     EnablePerMonitorDpiAwareness();
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    HBRUSH darkBrush = CreateSolidBrush(RGB(15, 20, 26));
+    HBRUSH darkBrush = CreateSolidBrush(RGB(15, 23, 36));
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -432,6 +498,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     AudioEngine audio;
     audio.Init();
+    g_Audio = &audio;
 
     Library library;
     library.LoadIndex();
@@ -439,6 +506,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);
+    g_Textures = &textures;
 
     ArtistPhotoService artistPhotos;
     artistPhotos.Init();
@@ -446,6 +514,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     MusicPlayerUI ui(audio, library, textures, artistPhotos);
     g_UI = &ui;
     ui.Init(hwnd);
+    g_ImGuiReady = true;
     ui.SetWindowCallbacks(
         []() { if (g_MainHwnd) ShowWindow(g_MainHwnd, SW_MINIMIZE); },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
@@ -467,8 +536,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         ui.OpenStartupFile(startupFile);
     }
 
-    constexpr float clearColorFull[4] = { 0.051f, 0.071f, 0.094f, 1.00f }; // #0D1218
-
     bool done = false;
     while (!done) {
         MSG msg;
@@ -481,37 +548,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         }
         if (done) break;
 
-        if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
-            CleanupRenderTarget();
-            g_pSwapChain->ResizeBuffers(0, g_ResizeWidth, g_ResizeHeight, DXGI_FORMAT_UNKNOWN, 0);
-            g_SwapChainW = g_ResizeWidth;
-            g_SwapChainH = g_ResizeHeight;
-            g_ResizeWidth = 0;
-            g_ResizeHeight = 0;
-            CreateRenderTarget();
-        }
-
-        textures.PumpUploads(6);
-
-        if (audio.ConsumeTrackEnded()) {
-            ui.OnTrackEnded();
-        }
-
-        ImGui_ImplDX11_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-
-        ui.Render();
-
-        ImGui::Render();
-        g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
-        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColorFull);
-        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-
-        g_pSwapChain->Present(1, 0);
+        RenderSingleFrame();
     }
 
+    g_ImGuiReady = false;
     g_UI = nullptr;
+    g_Textures = nullptr;
+    g_Audio = nullptr;
     ui.Shutdown();
     artistPhotos.Shutdown();
     library.CancelScan();

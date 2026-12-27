@@ -2128,7 +2128,7 @@ void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec
                         }
                     }
                     if (updatedIndex) {
-                        dataVersion_.fetch_add(1);
+                        version_.fetch_add(1);
                         SaveIndex();
                     }
                 }

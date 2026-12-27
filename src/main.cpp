@@ -229,6 +229,11 @@ void EnterMiniPlayerMode(HWND hwnd) {
         g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
         mx, my, mw, mh,
         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    RECT actual{};
+    if (GetWindowRect(hwnd, &actual)) {
+        g_SavedMiniRect = actual;
+        g_HasSavedMiniRect = true;
+    }
 }
 
 void ExitMiniPlayerMode(HWND hwnd) {
@@ -362,8 +367,24 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_ENTERSIZEMOVE:
         SetTimer(hWnd, kResizeTimerId, 8, nullptr);
         return 0;
+    case WM_MOVE:
+        if (g_IsMiniMode) {
+            RECT wr{};
+            if (GetWindowRect(hWnd, &wr) && (wr.right - wr.left) >= 240 && (wr.bottom - wr.top) >= 260) {
+                g_SavedMiniRect = wr;
+                g_HasSavedMiniRect = true;
+            }
+        }
+        return 0;
     case WM_EXITSIZEMOVE:
         KillTimer(hWnd, kResizeTimerId);
+        if (g_IsMiniMode) {
+            RECT wr{};
+            if (GetWindowRect(hWnd, &wr) && (wr.right - wr.left) >= 240 && (wr.bottom - wr.top) >= 260) {
+                g_SavedMiniRect = wr;
+                g_HasSavedMiniRect = true;
+            }
+        }
         RenderSingleFrame();
         return 0;
     case WM_TIMER:
@@ -445,6 +466,26 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_NCCALCSIZE: {
         // In borderless mini-player mode, remove the OS non-client top caption strip so cover fills 100% edge-to-edge
         if (g_IsMiniMode && wParam == TRUE) {
+            return 0;
+        }
+        break;
+    }
+    case WM_LBUTTONDBLCLK:
+    case WM_NCLBUTTONDBLCLK: {
+        if (g_IsMiniMode) {
+            // Reset mini-player to default square size without maximizing
+            constexpr int kDefaultMiniW = 340;
+            constexpr int kDefaultMiniH = 340;
+            SetWindowPos(
+                hWnd,
+                g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+                0, 0, kDefaultMiniW, kDefaultMiniH,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT wr{};
+            if (GetWindowRect(hWnd, &wr)) {
+                g_SavedMiniRect = wr;
+                g_HasSavedMiniRect = true;
+            }
             return 0;
         }
         break;
@@ -535,7 +576,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_CLASSDC;
+    wc.style = CS_CLASSDC | CS_DBLCLKS;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);

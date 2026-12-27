@@ -96,6 +96,60 @@ struct AchievementRecord {
     int64_t unlockedAt = 0;
 };
 
+struct LibraryHistoryEvent {
+    std::string action;       // "added" or "removed"
+    std::string trackPath;
+    std::string canonicalKey; // artist + title + album (lowercase)
+    std::string title;
+    std::string artist;
+    std::string album;
+    int64_t timestamp = 0;
+};
+
+struct TrashItem {
+    std::string kind = "track"; // "track" or "album"
+    std::string filePath;
+    std::string canonicalKey;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string genre;
+    std::string coverPath;
+    std::string qualityText;
+    std::string sizeText;
+    std::string durationText;
+    uint64_t fileSizeBytes = 0;
+    double durationSeconds = 0.0;
+    int year = 0;
+    int rating = 0;
+    bool isSkipped = false;
+    std::string customTags;
+    int64_t addedTimestamp = 0;
+    int64_t lastPlayedTimestamp = 0;
+    int64_t deletedAt = 0;
+    std::vector<TrashItem> subTracks; // Used when kind == "album"
+};
+
+struct ArchivedTrackStats {
+    std::string canonicalKey;
+    std::string title;
+    std::string artist;
+    std::string album;
+    int rating = 0;
+    bool isSkipped = false;
+    int64_t lastPlayedTimestamp = 0;
+};
+
+struct CompletedDiscographyInfo {
+    std::string artist;
+    std::string coverPath;
+    size_t totalTracks = 0;
+    size_t listenedTracks = 0;
+    bool isSoundtrack = false;
+    bool completed = false;
+    int64_t completedYear = 0;
+};
+
 struct CustomTabItem {
     std::string id;
     std::string title;
@@ -131,7 +185,9 @@ struct AppSettings {
     bool enableVolumeNormalization = false; // Default OFF
     bool enableSpekTab = true;              // Default ON
     bool enableDirectCutTab = false;        // Default OFF
+    bool enableTrashTab = false;            // Default OFF ("Корзина")
     int directCutSaveAction = 0;            // 0 = ask, 1 = replace original, 2 = save copy
+    std::vector<int> completedYearReviews;  // Years where Spotify Wrapped presentation was finished
     float volume = 0.75f;                   // Persisted master volume [0.0 .. 1.0]
     bool showCurrentlyListening = true;
     bool currentlyListeningInListenLater = true;
@@ -162,6 +218,7 @@ enum class ActiveTab {
     Stats,
     Ratings,
     ListenLater,
+    Trash,
     Settings,
     CustomTab,
     AlbumDetail,
@@ -542,6 +599,34 @@ inline std::string FormatSummaryRu(size_t count, uint64_t totalBytes, double tot
     }
 
     return FormatTrackCountRu(count) + u8"  •  " + sizeBuf + u8"  •  " + durBuf;
+}
+
+
+inline std::string CleanDisplayTitleFromFilename(const std::string& rawName) {
+    std::string s = Trim(rawName);
+    if (s.empty()) return s;
+    // Strip leading track number patterns like "01 - ", "05. ", "5_", "02 "
+    size_t pos = 0;
+    while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) ++pos;
+    if (pos > 0 && pos <= 4 && pos < s.size()) {
+        size_t sep = pos;
+        while (sep < s.size() && (s[sep] == ' ' || s[sep] == '.' || s[sep] == '-' || s[sep] == '_' || s[sep] == ')')) ++sep;
+        if (sep > pos && sep < s.size()) {
+            s = Trim(s.substr(sep));
+        }
+    }
+    return s.empty() ? Trim(rawName) : s;
+}
+
+inline std::string MakeCanonicalTrackKey(const std::string& artist, const std::string& title, const std::string& album) {
+    std::string a = ToLowerUtf8(Trim(artist));
+    std::string t = ToLowerUtf8(Trim(title));
+    std::string al = ToLowerUtf8(Trim(album));
+    return a + "\n" + t + "\n" + al;
+}
+
+inline bool IsYearReviewCompleted(const AppSettings& s, int year) {
+    return std::find(s.completedYearReviews.begin(), s.completedYearReviews.end(), year) != s.completedYearReviews.end();
 }
 
 } // namespace TextUtil

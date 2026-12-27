@@ -67,6 +67,7 @@ private:
         double startSec = 0.0;
         double endSec = 0.0;
         float energy = 0.0f;    // Normalized 0..1 envelope energy
+        float rmsDb = -120.0f;  // True decoded per-frame RMS amplitude in dBFS
         bool isXingHeader = false;
         bool isSilent = false;
         bool markedCut = false;
@@ -88,6 +89,7 @@ private:
         int primaryChannels = 2;
         std::vector<Mp3FrameInfo> frames;
         std::vector<float> waveformPeaks; // Downsampled envelope (up to 4096 bins)
+        bool hasPcmAnalysis = false;      // True if real PCM RMS dBFS was computed
         bool validMp3 = false;
         std::string errorText;
     };
@@ -151,6 +153,7 @@ private:
     std::string lastAutoSyncedTrackPath_;
     std::vector<SilenceSpan> detectedSilence_;
     bool silenceTrimActive_ = false;
+    bool autoSilenceAfterLoad_ = false;
     int lastSilenceCount_ = 0;
     double lastSilenceRemovedSec_ = 0.0;
 

@@ -5,6 +5,7 @@
 
 #include <commdlg.h>
 #include <imgui.h>
+#include <miniaudio.h>
 
 #include <algorithm>
 #include <cmath>
@@ -440,6 +441,28 @@ void DirectCutPage::PollAsyncLoad() {
     zoomFactor_ = 1.0f;
     scrollFrac_ = 0.0f;
     saveModalOpen_ = false;
+
+    if (autoSilenceAfterLoad_) {
+        autoSilenceAfterLoad_ = false;
+        if (doc_.validMp3) {
+            ringtoneMode_ = false;
+            for (auto& f : doc_.frames) f.markedCut = false;
+            ApplySilenceDetection();
+            if (lastSilenceCount_ > 0) {
+                statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
+                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
+                statusIsError_ = false;
+            } else {
+                statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
+                statusIsError_ = false;
+            }
+            statusTimer_ = 5.0f;
+        } else if (!doc_.errorText.empty()) {
+            statusMessage_ = doc_.errorText;
+            statusIsError_ = true;
+            statusTimer_ = 4.5f;
+        }
+    }
 }
 
 DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& utf8Path, const std::string& displayName) {
@@ -582,6 +605,70 @@ DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& 
         return doc;
     }
 
+    // Real per-frame amplitude & RMS (dBFS) analysis on background thread via miniaudio decoder.
+    // Saving remains 100% lossless raw MP3 frame byte copying with zero re-encoding.
+    {
+        ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+        ma_decoder decoder{};
+        if (ma_decoder_init_file_w(widePath.c_str(), &cfg, &decoder) == MA_SUCCESS) {
+            const ma_uint32 ch = std::max<ma_uint32>(1u, decoder.outputChannels);
+            const ma_uint32 sr = std::max<ma_uint32>(8000u, decoder.outputSampleRate);
+            const size_t nFrames = doc.frames.size();
+            std::vector<double> sumSq(nFrames, 0.0);
+            std::vector<uint64_t> sampCount(nFrames, 0);
+            std::vector<float> peakAbs(nFrames, 0.0f);
+
+            constexpr ma_uint64 kChunkFrames = 4096;
+            std::vector<float> pcm(static_cast<size_t>(kChunkFrames) * ch, 0.0f);
+            size_t fIdx = 0;
+            uint64_t totalRead = 0;
+            ma_uint64 framesRead = 0;
+            while (ma_decoder_read_pcm_frames(&decoder, pcm.data(), kChunkFrames, &framesRead) == MA_SUCCESS && framesRead > 0) {
+                for (ma_uint64 s = 0; s < framesRead; ++s) {
+                    const double tSec = static_cast<double>(totalRead + s) / static_cast<double>(sr);
+                    while (fIdx + 1 < nFrames && (doc.frames[fIdx].isXingHeader || doc.frames[fIdx].endSec <= tSec)) {
+                        ++fIdx;
+                    }
+                    if (fIdx < nFrames && !doc.frames[fIdx].isXingHeader) {
+                        double frameSq = 0.0;
+                        float framePeak = 0.0f;
+                        const size_t base = static_cast<size_t>(s) * ch;
+                        for (ma_uint32 c = 0; c < ch; ++c) {
+                            const float v = pcm[base + c];
+                            frameSq += static_cast<double>(v) * static_cast<double>(v);
+                            const float av = std::fabs(v);
+                            if (av > framePeak) framePeak = av;
+                        }
+                        sumSq[fIdx] += frameSq;
+                        sampCount[fIdx] += ch;
+                        if (framePeak > peakAbs[fIdx]) peakAbs[fIdx] = framePeak;
+                    }
+                }
+                totalRead += framesRead;
+            }
+            ma_decoder_uninit(&decoder);
+
+            if (totalRead > 0) {
+                for (size_t i = 0; i < nFrames; ++i) {
+                    if (doc.frames[i].isXingHeader) {
+                        doc.frames[i].energy = 0.0f;
+                        doc.frames[i].rmsDb = -120.0f;
+                        continue;
+                    }
+                    if (sampCount[i] > 0) {
+                        const float rms = static_cast<float>(std::sqrt(sumSq[i] / static_cast<double>(sampCount[i])));
+                        doc.frames[i].rmsDb = (rms > 1e-6f) ? (20.0f * std::log10(rms)) : -120.0f;
+                        doc.frames[i].energy = std::clamp(peakAbs[i], 0.0f, 1.0f);
+                    } else {
+                        doc.frames[i].rmsDb = -120.0f;
+                        doc.frames[i].energy = 0.0f;
+                    }
+                }
+                doc.hasPcmAnalysis = true;
+            }
+        }
+    }
+
     AnalyzeWaveformAndSilence(doc);
     return doc;
 }
@@ -611,16 +698,19 @@ void DirectCutPage::AnalyzeWaveformAndSilence(Mp3Document& doc) {
         smooth[i] = (cnt > 0) ? (sum / static_cast<float>(cnt)) : 0.0f;
     }
 
-    // Dynamic silence threshold relative to track floor & peak (~ -34 dB equivalent in global_gain envelope)
-    const float silenceThresh = 0.145f;
+    // Silence threshold: exact -45.0 dBFS when decoded PCM RMS is available, fallback to envelope otherwise.
+    constexpr float kSilenceDbThreshold = -45.0f;
+    const float fallbackThresh = 0.145f;
     for (size_t i = 0; i < n; ++i) {
         if (doc.frames[i].isXingHeader) {
             doc.frames[i].energy = 0.0f;
             doc.frames[i].isSilent = false;
             continue;
         }
-        doc.frames[i].energy = std::clamp(smooth[i], 0.0f, 1.0f);
-        doc.frames[i].isSilent = (smooth[i] < silenceThresh);
+        doc.frames[i].energy = std::clamp(doc.hasPcmAnalysis ? (doc.frames[i].energy * invMax) : smooth[i], 0.0f, 1.0f);
+        doc.frames[i].isSilent = doc.hasPcmAnalysis
+            ? (doc.frames[i].rmsDb < kSilenceDbThreshold)
+            : (smooth[i] < fallbackThresh);
     }
 
     constexpr size_t kBins = 2048;
@@ -640,9 +730,10 @@ void DirectCutPage::ApplySilenceDetection() {
     if (!doc_.validMp3) return;
 
     const size_t n = doc_.frames.size();
-    // Minimum silence run: ~0.45 sec to avoid cutting natural musical rests
-    constexpr double kMinSilenceSec = 0.45;
-    constexpr double kKeepPaddingSec = 0.08; // Leave tiny breath margin so zero-crossing never clips attacks
+    // Minimum silent run: trim leading/trailing edges >= 0.08 s and internal pauses >= 0.35 s,
+    // leaving strictly 1 transition MP3 frame (~26 ms) at every music boundary.
+    constexpr double kMinEdgeSilenceSec = 0.08;
+    constexpr double kMinInternalSilenceSec = 0.35;
 
     size_t i = 0;
     while (i < n) {
@@ -654,28 +745,30 @@ void DirectCutPage::ApplySilenceDetection() {
         while (j < n && !doc_.frames[j].isXingHeader && doc_.frames[j].isSilent) {
             ++j;
         }
+        const bool isLeading = (i <= (doc_.hasXingFrame ? 1 : 0));
+        const bool isTrailing = (j >= n);
         const double runStart = doc_.frames[i].startSec;
         const double runEnd = doc_.frames[j - 1].endSec;
         const double runDur = runEnd - runStart;
-        if (runDur >= kMinSilenceSec) {
-            double trimStart = runStart;
-            double trimEnd = runEnd;
-            const bool isLeading = (i <= (doc_.hasXingFrame ? 1 : 0));
-            const bool isTrailing = (j >= n);
-            if (!isLeading) trimStart += kKeepPaddingSec;
-            if (!isTrailing) trimEnd -= kKeepPaddingSec;
-            if (trimEnd - trimStart >= 0.25) {
+        const double minRun = (isLeading || isTrailing) ? kMinEdgeSilenceSec : kMinInternalSilenceSec;
+
+        if (runDur >= minRun && j > i) {
+            size_t cutStart = i;
+            size_t cutEnd = j;
+            // Leave exactly 1 transition frame (~26 ms) adjacent to music so attacks/tails stay clean
+            if (!isLeading) cutStart = std::min(cutEnd, cutStart + 1);
+            if (!isTrailing && cutEnd > cutStart) cutEnd -= 1;
+
+            if (cutEnd > cutStart && cutEnd - cutStart >= 2) {
                 SilenceSpan sp;
-                sp.startFrame = TimeToFrame(trimStart);
-                sp.endFrame = TimeToFrame(trimEnd);
+                sp.startFrame = cutStart;
+                sp.endFrame = cutEnd;
                 sp.startSec = FrameToTime(sp.startFrame);
-                sp.endSec = FrameToTime(sp.endFrame);
-                if (sp.endFrame > sp.startFrame) {
-                    detectedSilence_.push_back(sp);
-                    for (size_t k = sp.startFrame; k < sp.endFrame && k < n; ++k) {
-                        if (!doc_.frames[k].isXingHeader) {
-                            doc_.frames[k].markedCut = true;
-                        }
+                sp.endSec = (sp.endFrame < n) ? doc_.frames[sp.endFrame].startSec : doc_.totalDuration;
+                detectedSilence_.push_back(sp);
+                for (size_t k = sp.startFrame; k < sp.endFrame && k < n; ++k) {
+                    if (!doc_.frames[k].isXingHeader) {
+                        doc_.frames[k].markedCut = true;
                     }
                 }
             }
@@ -1073,19 +1166,22 @@ void DirectCutPage::Render(
         : (currentTrackDisplay.empty() ? std::string(u8"mp3DirectCut") : (u8"mp3DirectCut — " + currentTrackDisplay));
 
     // Calculate right-side button strip width
-    const float bOpenW = 128.0f;
-    const float bSilW = 152.0f;
-    const float bRingW = 168.0f;
-    const float bZoomW = 86.0f;
-    const float bFitW = 74.0f;
-    const float bClearW = 148.0f;
-    const float bGap = 8.0f;
-    const float totalBtnsW = bOpenW + bSilW + bRingW + bZoomW * 2.0f + bFitW + bClearW + bGap * 6.0f;
-    const float btnsStartX = std::max(padX + 180.0f, availW - padX - totalBtnsW);
+    const float bOpenW = 122.0f;
+    const float bCurSilW = 228.0f;
+    const float bSilW = 138.0f;
+    const float bRingW = 152.0f;
+    const float bZoomW = 72.0f;
+    const float bFitW = 60.0f;
+    const float bClearW = 134.0f;
+    const float bGap = 6.0f;
+    const float totalBtnsW = bOpenW + bCurSilW + bSilW + bRingW + bZoomW * 2.0f + bFitW + bClearW + bGap * 7.0f;
+    const bool compactTopBar = (availW < totalBtnsW + 170.0f);
+    const float btnsStartX = compactTopBar ? padX : std::max(padX + 140.0f, availW - padX - totalBtnsW);
+    const float btnsY = compactTopBar ? 42.0f : 8.0f;
 
     ImDrawList* dlTop = ImGui::GetWindowDrawList();
     const ImVec2 winPos = ImGui::GetWindowPos();
-    const float titleMaxW = std::max(80.0f, btnsStartX - padX - 16.0f);
+    const float titleMaxW = compactTopBar ? contentW : std::max(80.0f, btnsStartX - padX - 14.0f);
     ImGui::PushClipRect(ImVec2(winPos.x + padX, winPos.y), ImVec2(winPos.x + padX + titleMaxW, winPos.y + topBarH), true);
     ImGui::SetCursorPos(ImVec2(padX, 14.0f));
     ImGui::PushFont(fBold);
@@ -1110,11 +1206,43 @@ void DirectCutPage::Render(
         return clicked;
     };
 
-    ImGui::SetCursorPos(ImVec2(btnsStartX, 8.0f));
+    ImGui::SetCursorPos(ImVec2(btnsStartX, btnsY));
     if (toolbarBtn("##DcOpen", u8"Открыть аудио...", bOpenW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
         const std::string picked = PickAudioFileWin32(hwnd);
         if (!picked.empty()) {
+            autoSilenceAfterLoad_ = false;
             StartAsyncLoad(picked, ExtractFileNameUtf8(picked));
+        }
+    }
+    ImGui::SameLine(0.0f, bGap);
+    if (toolbarBtn("##DcTrimCurrent", u8"Обрезать тишину в текущем аудио", bCurSilW,
+            silenceTrimActive_ ? ImVec4(0.14f, 0.44f, 0.84f, 1.0f) : ImVec4(0.12f, 0.24f, 0.38f, 1.0f),
+            ImVec4(0.18f, 0.36f, 0.56f, 1.0f), ImVec4(0.92f, 0.96f, 1.0f, 1.0f), true)) {
+        if (currentPlayingPath.empty()) {
+            statusMessage_ = u8"Нет активного или воспроизводимого трека.";
+            statusIsError_ = true;
+            statusTimer_ = 4.0f;
+        } else if (doc_.validMp3 && doc_.filePath == currentPlayingPath) {
+            ringtoneMode_ = false;
+            for (auto& f : doc_.frames) f.markedCut = false;
+            ApplySilenceDetection();
+            if (lastSilenceCount_ > 0) {
+                statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
+                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
+                statusIsError_ = false;
+            } else {
+                statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
+                statusIsError_ = false;
+            }
+            statusTimer_ = 5.0f;
+        } else {
+            autoSilenceAfterLoad_ = true;
+            statusMessage_ = u8"Загрузка текущего трека и анализ тишины (-45 дБ)...";
+            statusIsError_ = false;
+            statusTimer_ = 8.0f;
+            StartAsyncLoad(
+                currentPlayingPath,
+                currentTrackDisplay.empty() ? ExtractFileNameUtf8(currentPlayingPath) : currentTrackDisplay);
         }
     }
     ImGui::SameLine(0.0f, bGap);
@@ -1126,11 +1254,11 @@ void DirectCutPage::Render(
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Найдено пауз: " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Найдено пауз (< -45 дБ): " + std::to_string(lastSilenceCount_) +
                     u8" (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
                 statusIsError_ = false;
             } else {
-                statusMessage_ = u8"Длинных пауз тишины не обнаружено.";
+                statusMessage_ = u8"Длинных пауз тишины ниже -45 дБ не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 4.5f;
@@ -1184,16 +1312,17 @@ void DirectCutPage::Render(
     }
 
     // Hint bar
-    ImGui::SetCursorPos(ImVec2(padX, 46.0f));
+    const float hintY = compactTopBar ? 80.0f : 46.0f;
+    ImGui::SetCursorPos(ImVec2(padX, hintY));
     ImGui::PushFont(fSmall);
-    ImGui::TextColored(ColTextMuted, u8"ЛКМ — перемотать (в рингтоне: внутри 30 с)  •  ПКМ — выделить область / в рингтоне: старт 30 с и играть  •  Колесо — зум  •  Delete — вырезать  •  Esc — снять");
+    ImGui::TextColored(ColTextMuted, u8"ЛКМ - перемотать (в рингтоне: внутри 30 с)  |  ПКМ - выделить область  |  Колесо - зум  |  Delete - вырезать  |  Тишина < -45 дБ (1 кадр перехода)");
     ImGui::PopFont();
 
     // =========================================================================
     // MAIN WAVEFORM CANVAS
     // =========================================================================
     const float botBarH = 54.0f;
-    const float canvasTopY = 70.0f;
+    const float canvasTopY = compactTopBar ? 104.0f : 70.0f;
     const float canvasH = std::max(140.0f, availH - canvasTopY - botBarH - 8.0f);
     const float rulerH = 22.0f;
 

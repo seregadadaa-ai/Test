@@ -554,6 +554,7 @@ const char* ActiveViewLabel(ActiveTab tab) {
     case ActiveTab::AlbumDetail:  return u8"Альбомы";
     case ActiveTab::ArtistDetail: return u8"Исполнители";
     case ActiveTab::ListenLater:  return u8"Слушать позже";
+    case ActiveTab::Trash:        return u8"Корзина";
     case ActiveTab::Settings:     return u8"Настройки";
     case ActiveTab::CustomTab:    return u8"Вкладка";
     }
@@ -595,6 +596,7 @@ void MusicPlayerUI::Shutdown() {
             true);
     }
     spekPage_.Shutdown();
+    statsPage_.Shutdown();
     tagEditor_.Shutdown();
 }
 
@@ -772,6 +774,9 @@ void MusicPlayerUI::SyncLibraryIfNeeded() {
         if (activeTab_ == ActiveTab::DirectCut) {
             activeTab_ = ActiveTab::Tracks;
         }
+    }
+    if (!appSettings_.enableTrashTab && activeTab_ == ActiveTab::Trash) {
+        activeTab_ = ActiveTab::Tracks;
     }
     if (!pendingSettingsInitialized_) {
         pendingSettings_ = appSettings_;
@@ -2134,6 +2139,7 @@ void MusicPlayerUI::Render() {
     case ActiveTab::DirectCut:    RenderDirectCutTab(); break;
     case ActiveTab::Ratings:      RenderRatingsTab(); break;
     case ActiveTab::ListenLater:  RenderListenLaterTab(); break;
+    case ActiveTab::Trash:        RenderTrashTab(); break;
     case ActiveTab::Settings:     RenderSettingsTab(); break;
     case ActiveTab::CustomTab:    RenderCustomTab(); break;
     case ActiveTab::AlbumDetail:  RenderAlbumDetailTab(); break;
@@ -2266,6 +2272,9 @@ void MusicPlayerUI::RenderTopBar(float width) {
         if (tab.kind == "directcut" && !appSettings_.enableDirectCutTab) {
             continue;
         }
+        if (tab.kind == "trash" && !appSettings_.enableTrashTab) {
+            continue;
+        }
         const bool selected =
             (tab.kind == "tracks" && (activeTab_ == ActiveTab::Tracks || activeTab_ == ActiveTab::Artists || activeTab_ == ActiveTab::Albums || activeTab_ == ActiveTab::AlbumDetail || activeTab_ == ActiveTab::ArtistDetail)) ||
             (tab.kind == "discography" && activeTab_ == ActiveTab::Discography) ||
@@ -2274,6 +2283,7 @@ void MusicPlayerUI::RenderTopBar(float width) {
             (tab.kind == "directcut" && activeTab_ == ActiveTab::DirectCut) ||
             (tab.kind == "ratings" && activeTab_ == ActiveTab::Ratings) ||
             (tab.kind == "listen_later" && activeTab_ == ActiveTab::ListenLater) ||
+            (tab.kind == "trash" && activeTab_ == ActiveTab::Trash) ||
             (tab.kind == "settings" && activeTab_ == ActiveTab::Settings) ||
             (tab.kind == "custom" && activeTab_ == ActiveTab::CustomTab && activeCustomTabId_ == tab.id);
 
@@ -2313,6 +2323,8 @@ void MusicPlayerUI::RenderTopBar(float width) {
                 activeTab_ = ActiveTab::Ratings;
             } else if (tab.kind == "listen_later") {
                 activeTab_ = ActiveTab::ListenLater;
+            } else if (tab.kind == "trash") {
+                activeTab_ = ActiveTab::Trash;
             } else if (tab.kind == "settings") {
                 activeTab_ = ActiveTab::Settings;
             } else {
@@ -3046,12 +3058,11 @@ void MusicPlayerUI::RenderTrackContextMenu(const TrackItem& track, const std::ve
         ImGui::PushStyleColor(ImGuiCol_Text, ColDanger);
         if (ImGui::MenuItem(u8"Удалить из списка")) {
             const std::string doomed = track.filePath;
-            queueItems_.erase(
-                std::remove_if(queueItems_.begin(), queueItems_.end(), [&](const QueueItem& q) {
-                    return q.filePath == doomed;
-                }),
-                queueItems_.end());
+            PruneRemovedPaths({ doomed });
             library_.RemoveTrack(doomed);
+            clCacheDirtyListenLater_ = true;
+            clCacheDirtyDisco_ = true;
+            statsPage_.MarkDirty();
         }
         ImGui::PopStyleColor();
         ImGui::EndPopup();
@@ -3157,6 +3168,22 @@ void MusicPlayerUI::RenderAlbumCardGrid(const char* id, const std::vector<AlbumI
                         }
                         ImGui::EndMenu();
                     }
+                    ImGui::Separator();
+                    ImGui::PushStyleColor(ImGuiCol_Text, ColDanger);
+                    if (ImGui::MenuItem(u8"Удалить альбом из библиотеки")) {
+                        std::vector<std::string> doomedPaths;
+                        for (const auto& t : allTracks_) {
+                            if (t.albumLower == album.titleLower && t.artistLower == album.artistLower) {
+                                doomedPaths.push_back(t.filePath);
+                            }
+                        }
+                        PruneRemovedPaths(doomedPaths);
+                        library_.RemoveAlbum(album.artistLower, album.titleLower);
+                        clCacheDirtyListenLater_ = true;
+                        clCacheDirtyDisco_ = true;
+                        statsPage_.MarkDirty();
+                    }
+                    ImGui::PopStyleColor();
                     ImGui::EndPopup();
                 }
 
@@ -3420,7 +3447,11 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
         [&](const SavedAlbumRef& r) {
             return r.titleLower == activeAlbumTitleLower_ && r.artistLower == activeAlbumArtistLower_;
         });
-    const int albumRating = library_.GetAlbumRating(activeAlbumArtistLower_, activeAlbumTitleLower_);
+    const int manualAlbumRating = library_.GetAlbumRating(activeAlbumArtistLower_, activeAlbumTitleLower_);
+    const double autoAlbumAvg = (manualAlbumRating <= 0)
+        ? library_.ComputeAlbumAutoRating(activeAlbumArtistLower_, activeAlbumTitleLower_)
+        : 0.0;
+    const int albumRating = manualAlbumRating;
 
     // 1. Blue "Слушать альбом" (triangle icon is vector-drawn via AddTriangleFilled)
     float btnX = infoX;
@@ -3450,11 +3481,11 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     const float llBtnW = ImGui::CalcTextSize(llLabel).x + 26.0f;
     ImGui::PopFont();
     ImGui::SetCursorPos(ImVec2(btnX, 126.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, isInListenLater ? ImVec4(0.086f, 0.220f, 0.145f, 1.0f) : ColSkipOffBg);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isInListenLater ? ImVec4(0.118f, 0.290f, 0.188f, 1.0f) : ColSkipOffHov);
+    ImGui::PushStyleColor(ImGuiCol_Button, isInListenLater ? ColBgCard : ColSkipOffBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isInListenLater ? ColBgCardHover : ColSkipOffHov);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColBgCard);
-    ImGui::PushStyleColor(ImGuiCol_Border, isInListenLater ? ImVec4(0.133f, 0.773f, 0.369f, 0.65f) : ColBorderSoft);
-    ImGui::PushStyleColor(ImGuiCol_Text, isInListenLater ? ImVec4(0.525f, 0.937f, 0.675f, 1.0f) : ColTextPrimary);
+    ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
+    ImGui::PushStyleColor(ImGuiCol_Text, ColTextPrimary);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushFont(fontSmall_);
@@ -3474,7 +3505,7 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(5);
     if (isInListenLater) {
-        DrawIconCheck(bdl, ImVec2(bPos.x + btnX + 18.0f, bPos.y + 143.0f), 8.2f, IM_COL32(134, 239, 172, 255));
+        DrawIconCheck(bdl, ImVec2(bPos.x + btnX + 18.0f, bPos.y + 143.0f), 8.2f, ToCol32(ColTextSecond));
     }
     btnX += llBtnW + 10.0f;
 
@@ -3482,6 +3513,8 @@ void MusicPlayerUI::RenderAlbumDetailTab() {
     char rateLabel[64];
     if (albumRating > 0) {
         std::snprintf(rateLabel, sizeof(rateLabel), u8"     Оценка: %d", albumRating);
+    } else if (autoAlbumAvg > 0.0) {
+        std::snprintf(rateLabel, sizeof(rateLabel), u8"     Средняя: %.1f", autoAlbumAvg);
     } else {
         std::snprintf(rateLabel, sizeof(rateLabel), u8"     Оценить альбом");
     }
@@ -3769,7 +3802,10 @@ void MusicPlayerUI::RenderStatsTab() {
             const std::vector<size_t> singleCtx = { it->second };
             RenderTrackContextMenu(allTracks_[it->second], singleCtx, it->second);
         },
-        discographyPage_.GetCompletedDiscographyCount());
+        discographyPage_.GetCompletedDiscographyCount(),
+        [this](std::vector<CompletedDiscographyInfo>& out) {
+            discographyPage_.GetCompletedDiscographiesSnapshot(out);
+        });
 }
 
 void MusicPlayerUI::RenderSpekTab() {
@@ -5691,7 +5727,18 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
             ImDrawList* odl = ImGui::GetWindowDrawList();
             const ImVec2 oPos = ImGui::GetWindowPos();
 
-            // Header: title left + X close button right
+            // Header: draggable strip (left of X) + title + X close button right
+            ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+            ImGui::InvisibleButton("##MiniQHeaderDrag", ImVec2(std::max(40.0f, qW - 40.0f), 34.0f));
+            const bool qHeaderHovered = ImGui::IsItemHovered();
+            if (qHeaderHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && onResetMiniSize_) {
+                miniDragging_ = false;
+                onResetMiniSize_();
+            } else if (qHeaderHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && onDragMiniWindow_) {
+                miniDragging_ = false;
+                onDragMiniWindow_();
+            }
+            ImGui::SetCursorPos(ImVec2(12.0f, 10.0f));
             ImGui::PushFont(fontBold_);
             ImGui::TextColored(ColTextPrimary, u8"Очередь воспроизведения");
             ImGui::PopFont();
@@ -5798,7 +5845,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
 
     // 7) Double-click on empty cover area resets mini-player to default square size; drag moves window via native Win32 HTCAPTION
     const bool onFreeArea = !overlayClosedThisFrame && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive() &&
-                            !miniVolumePopupOpen_ && !miniQueuePopupOpen_ &&
+                            !miniVolumePopupOpen_ &&
                             !volOverlayHovered && !queueOverlayHovered &&
                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (onFreeArea && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && onResetMiniSize_) {
@@ -6651,7 +6698,7 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-    ImGui::BeginChild("##SettingsCardAudioSpek", ImVec2(cardW, 244.0f), ImGuiChildFlags_Border);
+    ImGui::BeginChild("##SettingsCardAudioSpek", ImVec2(cardW, 296.0f), ImGuiChildFlags_Border);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
@@ -6681,6 +6728,11 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::SetNextItemWidth(190.0f);
     const char* dcSaveModes[] = { u8"Спрашивать", u8"Заменять оригинал", u8"Сохранять копию" };
     ImGui::Combo("##DirectCutSaveMode", &pendingSettings_.directCutSaveAction, dcSaveModes, 3);
+
+    ImGui::SetCursorPos(ImVec2(18.0f, 238.0f));
+    ImGui::Checkbox(u8"Раздел \"Корзина\"", &pendingSettings_.enableTrashTab);
+    ImGui::SetCursorPos(ImVec2(18.0f, 262.0f));
+    ImGui::TextColored(ColTextMuted, u8"По умолчанию выключено. Когда включено, удалённые треки и альбомы попадают в Корзину с возможностью восстановления.");
     ImGui::PopFont();
     ImGui::EndChild();
 
@@ -6694,13 +6746,14 @@ void MusicPlayerUI::RenderSettingsTab() {
         (pendingSettings_.enableVolumeNormalization != appSettings_.enableVolumeNormalization) ||
         (pendingSettings_.enableSpekTab != appSettings_.enableSpekTab) ||
         (pendingSettings_.enableDirectCutTab != appSettings_.enableDirectCutTab) ||
+        (pendingSettings_.enableTrashTab != appSettings_.enableTrashTab) ||
         (pendingSettings_.directCutSaveAction != appSettings_.directCutSaveAction) ||
         (pendingSettings_.showCurrentlyListening != appSettings_.showCurrentlyListening) ||
         (pendingSettings_.currentlyListeningInListenLater != appSettings_.currentlyListeningInListenLater) ||
         (pendingSettings_.currentlyListeningInDiscography != appSettings_.currentlyListeningInDiscography) ||
         (pendingSettings_.currentlyListeningMode != appSettings_.currentlyListeningMode);
 
-    ImGui::SetCursorPos(ImVec2(padX, 1098.0f));
+    ImGui::SetCursorPos(ImVec2(padX, 1150.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ColAccent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColAccentHover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
@@ -6724,6 +6777,9 @@ void MusicPlayerUI::RenderSettingsTab() {
             if (activeTab_ == ActiveTab::DirectCut) {
                 activeTab_ = ActiveTab::Tracks;
             }
+        }
+        if (!appSettings_.enableTrashTab && activeTab_ == ActiveTab::Trash) {
+            activeTab_ = ActiveTab::Tracks;
         }
         statsPage_.MarkDirty();
         library_.SetSettings(appSettings_, true);
@@ -6751,13 +6807,13 @@ void MusicPlayerUI::RenderSettingsTab() {
 
     if (settingsSavedFeedbackTimer_ > 0.0f) {
         ImGui::SameLine(0.0f, 14.0f);
-        ImGui::SetCursorPosY(1107.0f);
+        ImGui::SetCursorPosY(1159.0f);
         ImGui::PushFont(fontSmall_);
         ImGui::TextColored(ImVec4(0.30f, 0.85f, 0.48f, std::min(1.0f, settingsSavedFeedbackTimer_)), u8"Настройки применены");
         ImGui::PopFont();
     } else if (hasUnsaved) {
         ImGui::SameLine(0.0f, 14.0f);
-        ImGui::SetCursorPosY(1107.0f);
+        ImGui::SetCursorPosY(1159.0f);
         ImGui::PushFont(fontSmall_);
         ImGui::TextColored(ColAccentHover, u8"Есть несохранённые изменения");
         ImGui::PopFont();
@@ -7752,4 +7808,230 @@ float MusicPlayerUI::RenderCurrentlyListeningSection(float padX, float availW, f
     }
 
     return headerH + 6.0f + sectionBodyH + 18.0f;
+}
+
+void MusicPlayerUI::PruneRemovedPaths(const std::vector<std::string>& removedPaths) {
+    if (removedPaths.empty()) return;
+    std::unordered_set<std::string> doomedNorm;
+    doomedNorm.reserve(removedPaths.size() * 2);
+    for (const auto& p : removedPaths) {
+        if (!p.empty()) {
+            doomedNorm.insert(TextUtil::NormalizePathForCompare(p));
+        }
+    }
+    if (doomedNorm.empty()) return;
+
+    // 1. Remove from active queue
+    queueItems_.erase(
+        std::remove_if(queueItems_.begin(), queueItems_.end(), [&](const QueueItem& q) {
+            return doomedNorm.count(TextUtil::NormalizePathForCompare(q.filePath)) > 0;
+        }),
+        queueItems_.end());
+    if (currentQueueIndex_ >= static_cast<int>(queueItems_.size())) {
+        currentQueueIndex_ = queueItems_.empty() ? -1 : static_cast<int>(queueItems_.size()) - 1;
+    }
+
+    // 2. Remove from playback context list
+    playbackContextPaths_.erase(
+        std::remove_if(playbackContextPaths_.begin(), playbackContextPaths_.end(), [&](const std::string& p) {
+            return doomedNorm.count(TextUtil::NormalizePathForCompare(p)) > 0;
+        }),
+        playbackContextPaths_.end());
+
+    // 3. Remove from Listen Later cached track list
+    listenLaterTracks_.erase(
+        std::remove_if(listenLaterTracks_.begin(), listenLaterTracks_.end(), [&](const std::string& p) {
+            return doomedNorm.count(TextUtil::NormalizePathForCompare(p)) > 0;
+        }),
+        listenLaterTracks_.end());
+
+    // 4. Stop & clear currently playing track if deleted
+    if (!currentPlayingPath_.empty() &&
+        doomedNorm.count(TextUtil::NormalizePathForCompare(currentPlayingPath_)) > 0) {
+        audio_.Stop();
+        currentPlayingPath_.clear();
+        currentQueueIndex_ = -1;
+        hasFallbackCurrentTrack_ = false;
+    }
+}
+
+void MusicPlayerUI::RenderTrashTab() {
+    if (trashCacheLibVer_ != libraryVersion_) {
+        library_.GetTrashSnapshot(trashCache_);
+        trashCacheLibVer_ = libraryVersion_;
+    }
+
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const float padX = 24.0f;
+    const float contentW = std::max(320.0f, availW - padX * 2.0f);
+
+    ImGui::SetCursorPos(ImVec2(padX, 20.0f));
+    ImGui::PushFont(fontHeader_);
+    ImGui::TextColored(ColTextPrimary, u8"Корзина");
+    ImGui::PopFont();
+
+    ImGui::SetCursorPos(ImVec2(padX, 54.0f));
+    ImGui::PushFont(fontSmall_);
+    ImGui::TextColored(ColTextMuted, u8"Элементов: %d  |  При восстановлении треки и альбомы возвращаются с сохранённой историей и оценками.",
+        static_cast<int>(trashCache_.size()));
+    ImGui::PopFont();
+
+    if (!trashCache_.empty()) {
+        ImGui::SetCursorPos(ImVec2(padX + contentW - 180.0f, 22.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.32f, 0.11f, 0.12f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.45f, 0.15f, 0.17f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.38f, 0.12f, 0.14f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.85f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushFont(fontSmall_);
+        if (ImGui::Button(u8"Очистить корзину##EmptyTrashBtn", ImVec2(180.0f, 34.0f))) {
+            trashEmptyConfirmOpen_ = true;
+            ImGui::OpenPopup("EmptyTrashConfirmModal");
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(4);
+    }
+
+    if (ImGui::BeginPopupModal("EmptyTrashConfirmModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(fontBold_);
+        ImGui::TextColored(ColTextPrimary, u8"Очистить корзину?");
+        ImGui::PopFont();
+        ImGui::Spacing();
+        ImGui::PushFont(fontSmall_);
+        ImGui::TextColored(ColTextSecond, u8"Все элементы (%d) будут удалены из корзины навсегда.\nИстория прослушиваний и оценки в статистике сохранятся.",
+            static_cast<int>(trashCache_.size()));
+        ImGui::PopFont();
+        ImGui::Spacing();
+        ImGui::Spacing();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.18f, 0.20f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.24f, 0.26f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button(u8"Удалить навсегда##ConfirmEmptyTrash", ImVec2(160.0f, 34.0f))) {
+            library_.EmptyTrash();
+            trashCacheLibVer_ = 0;
+            trashEmptyConfirmOpen_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
+        if (ImGui::Button(u8"Отмена##CancelEmptyTrash", ImVec2(100.0f, 34.0f))) {
+            trashEmptyConfirmOpen_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar();
+        ImGui::EndPopup();
+    }
+
+    ImGui::SetCursorPos(ImVec2(padX, 88.0f));
+    if (trashCache_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgCard);
+        ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
+        ImGui::BeginChild("##TrashEmptyCard", ImVec2(contentW, 120.0f), ImGuiChildFlags_Border);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::SetCursorPos(ImVec2(24.0f, 44.0f));
+        ImGui::PushFont(fontBody_);
+        ImGui::TextColored(ColTextMuted, u8"Корзина пуста.");
+        ImGui::PopFont();
+        ImGui::EndChild();
+        return;
+    }
+
+    const float listH = std::max(180.0f, ImGui::GetContentRegionAvail().y - 16.0f);
+    ImGui::BeginChild("##TrashListScroll", ImVec2(contentW, listH), ImGuiChildFlags_None);
+
+    int restoreIdx = -1;
+    int deleteIdx = -1;
+
+    for (size_t i = 0; i < trashCache_.size(); ++i) {
+        const TrashItem& item = trashCache_[i];
+        ImGui::PushID(static_cast<int>(i));
+
+        const float cardH = 74.0f;
+        const ImVec2 cMin = ImGui::GetCursorScreenPos();
+        const ImVec2 cMax(cMin.x + contentW - 10.0f, cMin.y + cardH);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(cMin, cMax, ToCol32(ColBgCard), 8.0f);
+        dl->AddRect(cMin, cMax, ToCol32(ColBorderSoft), 8.0f, 0, 1.0f);
+
+        // Cover
+        ImGui::SetCursorScreenPos(ImVec2(cMin.x + 10.0f, cMin.y + 9.0f));
+        const std::string coverKey = !item.coverPath.empty() ? item.coverPath : (!item.subTracks.empty() ? item.subTracks.front().coverPath : std::string{});
+        const std::string fallbackPath = !item.filePath.empty() ? item.filePath : (!item.subTracks.empty() ? item.subTracks.front().filePath : std::string{});
+        RenderCoverBox(coverKey, 56.0f, 6.0f, "##TrashCover", fallbackPath);
+
+        // Deleted date text
+        std::string dateTxt = u8"Удалено";
+        if (item.deletedAt > 0) {
+            std::time_t tt = static_cast<std::time_t>(item.deletedAt);
+            std::tm localTm{};
+            localtime_s(&localTm, &tt);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), u8"Удалено: %02d.%02d.%04d %02d:%02d",
+                localTm.tm_mday, localTm.tm_mon + 1, localTm.tm_year + 1900,
+                localTm.tm_hour, localTm.tm_min);
+            dateTxt = buf;
+        }
+
+        const float textX = cMin.x + 80.0f;
+        const float rightBtnsW = 300.0f;
+        const float textMaxW = std::max(100.0f, (cMax.x - rightBtnsW - 16.0f) - textX);
+        const bool isAlb = (item.kind == "album");
+        const std::string kindPrefix = isAlb ? u8"[Альбом] " : u8"";
+        const std::string titleLine = kindPrefix + (item.title.empty() ? std::string(u8"Без названия") : item.title);
+        std::string subLine = item.artist;
+        if (isAlb && !item.subTracks.empty()) {
+            subLine += u8"  -  " + TextUtil::FormatTrackCountRu(item.subTracks.size());
+        } else if (!item.album.empty()) {
+            subLine += u8"  -  " + item.album;
+        }
+
+        DrawTruncatedTextAt(dl, fontBold_, 14.5f, ImVec2(textX, cMin.y + 11.0f), textMaxW, ToCol32(ColTextPrimary), titleLine.c_str());
+        DrawTruncatedTextAt(dl, fontSmall_, 12.5f, ImVec2(textX, cMin.y + 32.0f), textMaxW, ToCol32(ColTextSecond), subLine.c_str());
+        DrawTruncatedTextAt(dl, fontSmall_, 11.5f, ImVec2(textX, cMin.y + 50.0f), textMaxW, ToCol32(ColTextMuted), dateTxt.c_str());
+
+        // Action buttons: Восстановить | Удалить навсегда
+        const float btnY = cMin.y + (cardH - 32.0f) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(cMax.x - 286.0f, btnY));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushFont(fontSmall_);
+        ImGui::PushStyleColor(ImGuiCol_Button, ColAccent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColAccentHover);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        if (ImGui::Button(u8"Восстановить##TrashRestore", ImVec2(126.0f, 32.0f))) {
+            restoreIdx = static_cast<int>(i);
+        }
+        ImGui::PopStyleColor(3);
+
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.11f, 0.12f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.42f, 0.16f, 0.18f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.85f, 1.0f));
+        if (ImGui::Button(u8"Удалить навсегда##TrashPermDel", ImVec2(142.0f, 32.0f))) {
+            deleteIdx = static_cast<int>(i);
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::PopFont();
+        ImGui::PopStyleVar();
+
+        ImGui::SetCursorScreenPos(ImVec2(cMin.x, cMax.y + 8.0f));
+        ImGui::PopID();
+    }
+
+    if (restoreIdx >= 0) {
+        library_.RestoreTrashItem(static_cast<size_t>(restoreIdx));
+        trashCacheLibVer_ = 0;
+        statsPage_.MarkDirty();
+    } else if (deleteIdx >= 0) {
+        library_.DeleteTrashItemPermanently(static_cast<size_t>(deleteIdx));
+        trashCacheLibVer_ = 0;
+    }
+
+    ImGui::EndChild();
 }

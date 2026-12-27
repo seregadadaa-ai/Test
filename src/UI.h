@@ -94,7 +94,9 @@ private:
     void RenderDirectCutTab();
     void RenderRatingsTab();
     void RenderListenLaterTab();
+    void RenderTrashTab();
     void RenderSettingsTab();
+    void PruneRemovedPaths(const std::vector<std::string>& removedPaths);
     void RenderCustomTab();
     void RenderAlbumDetailTab();
     void RenderArtistDetailTab();
@@ -166,6 +168,9 @@ private:
     bool miniModeActive_ = false;
     bool miniVolumePopupOpen_ = false;
     bool miniQueuePopupOpen_ = false;
+    bool trashEmptyConfirmOpen_ = false;
+    std::vector<TrashItem> trashCache_;
+    uint64_t trashCacheLibVer_ = 0;
     bool miniDragging_ = false;
     POINT miniDragStartCursor_{ 0, 0 };
     RECT miniDragStartWin_{ 0, 0, 0, 0 };

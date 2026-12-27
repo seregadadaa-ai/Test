@@ -14,6 +14,8 @@ class ArtistPhotoService;
 class Library;
 class TextureCache;
 struct ImFont;
+struct ID3D11Device;
+struct ID3D11ShaderResourceView;
 
 struct StatsPageFonts {
     ImFont* body = nullptr;
@@ -69,7 +71,20 @@ public:
         AllTime
     };
 
-    void MarkDirty() { dirty_ = true; }
+    enum class LibHistoryMode {
+        All,
+        AddedOnly,
+        RemovedOnly
+    };
+
+    ~StatsPage() { Shutdown(); }
+
+    void MarkDirty() {
+        dirty_ = true;
+        achCacheDirty_ = true;
+    }
+
+    void Shutdown();
 
     void Render(
         HWND hwnd,
@@ -84,7 +99,8 @@ public:
         const std::function<void(const std::string& albumTitle, const std::string& artistName)>& onOpenAlbum,
         const std::function<void(const std::string& artistName)>& onOpenArtist = nullptr,
         const std::function<void(const std::string& filePath, bool openPopup)>& onTrackContextMenu = nullptr,
-        size_t completedDiscographiesCount = 0);
+        size_t completedDiscographiesCount = 0,
+        const std::function<void(std::vector<CompletedDiscographyInfo>&)>& getCompletedDiscographies = nullptr);
 
 private:
     struct RankedEntry {
@@ -123,17 +139,50 @@ private:
         bool isRatedOnly = false;
     };
 
-    void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
-    bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
-
     struct LibHistoryBucket {
         std::string key;
         std::string shortLabel;
         std::string fullLabel;
         int addedCount = 0;
+        int removedCount = 0;
+        int netDelta = 0;
         int cumulativeCount = 0;
-        std::vector<size_t> trackIndices;
+        std::vector<LibraryHistoryEvent> events;
     };
+
+    struct AchDetailItem {
+        std::string title;
+        std::string subtitle;
+        int64_t timestamp = 0;
+    };
+
+    struct AchSeriesState {
+        std::string id;
+        std::string title;
+        std::string description;
+        int seriesNumber = 0;     // 1..30
+        size_t current = 0;
+        std::vector<size_t> tiers;
+        int unlockedTierIdx = -1; // index into tiers, -1 if locked
+        std::vector<int64_t> tierUnlockDates;
+        std::vector<AchDetailItem> details;
+        bool isSpecialEnlightened = false;
+        bool isGoldGlow = false;
+        unsigned int accentColor = 0;
+    };
+
+    struct RatingSummary {
+        double trackAvg = 0.0;
+        double albumAvg = 0.0;
+        double overallAvg = 0.0;
+        int trackCount = 0;
+        int albumCount = 0;
+        int hist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    };
+
+    void EnsureAchievementTextures(ID3D11Device* device);
+    void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
+    bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
 
     bool dirty_ = true;
     uint64_t lastStatsVersion_ = 0;
@@ -151,18 +200,43 @@ private:
     int artistsPage_ = 0;
     int albumsPage_ = 0;
 
-    // Year in Review ("Итоги года")
+    // Year in Review ("Итоги года") - Spotify Wrapped presentation state
     int reviewYear_ = 0;
+    int lastYearReviewYear_ = 0;
+    int yearReviewSlide_ = 0;
+    bool yearReviewPresenting_ = false;
+    float yearReviewSlideAnim_ = 1.0f;
 
-    // Library Addition History combined bar + line chart cache
+    // Library Addition & Removal History combined bar + line chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;
+    LibHistoryMode libHistoryMode_ = LibHistoryMode::All;
     std::string selectedLibHistoryKey_;
     uint64_t libHistoryCacheLibVer_ = 0;
     size_t libHistoryCacheTrackCount_ = 0;
     LibHistoryPeriod libHistoryCachePeriod_ = LibHistoryPeriod::Months12;
+    LibHistoryMode libHistoryCacheMode_ = LibHistoryMode::All;
     int libHistoryAdded7d_ = 0;
+    int libHistoryRemoved7d_ = 0;
     int libHistoryAdded30d_ = 0;
+    int libHistoryRemoved30d_ = 0;
+    int libHistoryAddedAll_ = 0;
+    int libHistoryRemovedAll_ = 0;
     std::vector<LibHistoryBucket> libHistoryBuckets_;
+
+    // 30-series progressive achievements cache
+    bool achCacheDirty_ = true;
+    uint64_t achCacheStatsVer_ = 0;
+    uint64_t achCacheLibVer_ = 0;
+    size_t achCacheDiscoCount_ = 0;
+    std::vector<AchSeriesState> achSeries_;
+    int selectedAchIdx_ = -1;
+    bool achModalOpen_ = false;
+
+    // D3D11 textures for embedded achievement icons (Series #1)
+    ID3D11ShaderResourceView* achTexSyringePurple_ = nullptr;
+    ID3D11ShaderResourceView* achTexSyringeBlue_ = nullptr;
+    ID3D11ShaderResourceView* achTexEnlightenedEye_ = nullptr;
+    bool achTexturesAttempted_ = false;
 
     ActivityFilter activityFilter_ = ActivityFilter::All;
     CollageMode collageMode_ = CollageMode::Albums;

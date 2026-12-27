@@ -101,6 +101,7 @@ add_executable(MusicPlayer WIN32
     src/SpekPage.cpp
     src/DirectCutPage.h
     src/DirectCutPage.cpp
+    src/AchievementIcons.h
     src/Models.h
     ${IMGUI_SOURCES}
 )

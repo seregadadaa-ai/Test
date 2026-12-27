@@ -773,6 +773,21 @@ void Library::EnsureDefaultTabsLocked() {
         }
         tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tDirectCut));
     }
+    if (!hasKind("trash")) {
+        CustomTabItem tTrash;
+        tTrash.id = "builtin_trash";
+        tTrash.title = u8"КОРЗИНА";
+        tTrash.kind = "trash";
+        tTrash.isBuiltIn = true;
+        size_t insertAt = tabs_.size();
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "settings") {
+                insertAt = i;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tTrash));
+    }
     if (!hasKind("settings")) {
         CustomTabItem tSettings;
         tSettings.id = "builtin_settings";
@@ -1011,7 +1026,20 @@ void Library::LoadIndex() {
         loadedSettings.enableVolumeNormalization = js.value("enableVolumeNormalization", false);
         loadedSettings.enableSpekTab = js.value("enableSpekTab", true);
         loadedSettings.enableDirectCutTab = js.value("enableDirectCutTab", false);
+        loadedSettings.enableTrashTab = js.value("enableTrashTab", false);
         loadedSettings.directCutSaveAction = std::clamp(js.value("directCutSaveAction", 0), 0, 2);
+        loadedSettings.completedYearReviews.clear();
+        if (js.contains("completedYearReviews") && js["completedYearReviews"].is_array()) {
+            for (const auto& yj : js["completedYearReviews"]) {
+                if (yj.is_number_integer()) {
+                    const int yr = yj.get<int>();
+                    if (yr >= 2000 && yr <= 2100 &&
+                        std::find(loadedSettings.completedYearReviews.begin(), loadedSettings.completedYearReviews.end(), yr) == loadedSettings.completedYearReviews.end()) {
+                        loadedSettings.completedYearReviews.push_back(yr);
+                    }
+                }
+            }
+        }
         loadedSettings.volume = std::clamp(js.value("volume", 0.75f), 0.0f, 1.0f);
         loadedSettings.showCurrentlyListening = js.value("showCurrentlyListening", true);
         loadedSettings.currentlyListeningInListenLater = js.value("currentlyListeningInListenLater", true);
@@ -1031,6 +1059,55 @@ void Library::LoadIndex() {
         albumRatings_ = std::move(loadedAlbumRatings);
         listeningProgress_ = std::move(loadedProgress);
         settings_ = loadedSettings;
+    }
+
+    // Load trashItems from library.json
+    std::vector<TrashItem> loadedTrash;
+    auto parseTrashObj = [](const nlohmann::json& j) -> TrashItem {
+        TrashItem ti;
+        ti.kind = j.value("kind", "track");
+        ti.filePath = j.value("filePath", "");
+        ti.canonicalKey = j.value("canonicalKey", "");
+        ti.title = j.value("title", "");
+        ti.artist = j.value("artist", "");
+        ti.album = j.value("album", "");
+        ti.genre = j.value("genre", "");
+        ti.coverPath = j.value("coverPath", "");
+        ti.qualityText = j.value("qualityText", "");
+        ti.sizeText = j.value("sizeText", "");
+        ti.durationText = j.value("durationText", "");
+        ti.fileSizeBytes = j.value("fileSizeBytes", uint64_t{ 0 });
+        ti.durationSeconds = j.value("durationSeconds", 0.0);
+        ti.year = j.value("year", 0);
+        ti.rating = std::clamp(j.value("rating", 0), 0, 10);
+        ti.isSkipped = j.value("isSkipped", false);
+        ti.customTags = j.value("customTags", "");
+        ti.addedTimestamp = j.value("addedTimestamp", int64_t{ 0 });
+        ti.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
+        ti.deletedAt = j.value("deletedAt", int64_t{ 0 });
+        if (ti.canonicalKey.empty()) {
+            ti.canonicalKey = TextUtil::MakeCanonicalTrackKey(ti.artist, ti.title, ti.album);
+        }
+        return ti;
+    };
+    if (doc.contains("trashItems") && doc["trashItems"].is_array()) {
+        loadedTrash.reserve(doc["trashItems"].size());
+        for (const auto& j : doc["trashItems"]) {
+            if (!j.is_object()) continue;
+            TrashItem ti = parseTrashObj(j);
+            if (j.contains("subTracks") && j["subTracks"].is_array()) {
+                for (const auto& sj : j["subTracks"]) {
+                    if (sj.is_object()) ti.subTracks.push_back(parseTrashObj(sj));
+                }
+            }
+            if (!ti.filePath.empty() || !ti.subTracks.empty() || !ti.title.empty()) {
+                loadedTrash.push_back(std::move(ti));
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        trashItems_ = std::move(loadedTrash);
     }
     version_.fetch_add(1);
     if (hadDuplicateTracks) {
@@ -1169,7 +1246,9 @@ void Library::SaveIndex() {
         { "enableVolumeNormalization", settingsCopy.enableVolumeNormalization },
         { "enableSpekTab", settingsCopy.enableSpekTab },
         { "enableDirectCutTab", settingsCopy.enableDirectCutTab },
+        { "enableTrashTab", settingsCopy.enableTrashTab },
         { "directCutSaveAction", std::clamp(settingsCopy.directCutSaveAction, 0, 2) },
+        { "completedYearReviews", settingsCopy.completedYearReviews },
         { "volume", std::clamp(settingsCopy.volume, 0.0f, 1.0f) },
         { "showCurrentlyListening", settingsCopy.showCurrentlyListening },
         { "currentlyListeningInListenLater", settingsCopy.currentlyListeningInListenLater },
@@ -1177,8 +1256,49 @@ void Library::SaveIndex() {
         { "currentlyListeningMode", std::clamp(settingsCopy.currentlyListeningMode, 0, 2) }
     };
 
+    std::vector<TrashItem> trashCopy;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        trashCopy = trashItems_;
+    }
+    auto serializeTrashObj = [](const TrashItem& ti) -> nlohmann::json {
+        return {
+            { "kind", ti.kind },
+            { "filePath", ti.filePath },
+            { "canonicalKey", ti.canonicalKey },
+            { "title", ti.title },
+            { "artist", ti.artist },
+            { "album", ti.album },
+            { "genre", ti.genre },
+            { "coverPath", ti.coverPath },
+            { "qualityText", ti.qualityText },
+            { "sizeText", ti.sizeText },
+            { "durationText", ti.durationText },
+            { "fileSizeBytes", ti.fileSizeBytes },
+            { "durationSeconds", ti.durationSeconds },
+            { "year", ti.year },
+            { "rating", ti.rating },
+            { "isSkipped", ti.isSkipped },
+            { "customTags", ti.customTags },
+            { "addedTimestamp", ti.addedTimestamp },
+            { "lastPlayedTimestamp", ti.lastPlayedTimestamp },
+            { "deletedAt", ti.deletedAt }
+        };
+    };
+    nlohmann::json trashJson = nlohmann::json::array();
+    for (const auto& ti : trashCopy) {
+        nlohmann::json obj = serializeTrashObj(ti);
+        if (!ti.subTracks.empty()) {
+            nlohmann::json subArr = nlohmann::json::array();
+            for (const auto& st : ti.subTracks) subArr.push_back(serializeTrashObj(st));
+            obj["subTracks"] = std::move(subArr);
+        }
+        trashJson.push_back(std::move(obj));
+    }
+
     nlohmann::json root = {
-        { "version", 6 },
+        { "version", 7 },
+        { "trashItems", std::move(trashJson) },
         { "tracks", std::move(arr) },
         { "tabs", std::move(tabsJson) },
         { "listenLaterTracks", std::move(laterTracksCopy) },
@@ -1355,6 +1475,33 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
                 const std::string key = CanonicalPathKey(nt.filePath);
                 auto pit = presentIdx.find(key);
                 if (pit == presentIdx.end()) {
+                    // Relink preserved stats/rating by canonical Artist+Title+Album key when returning a removed track
+                    const std::string cKey = TextUtil::MakeCanonicalTrackKey(nt.artist, nt.title, nt.album);
+                    {
+                        std::lock_guard<std::mutex> slock(statsMutex_);
+                        auto ait = archivedTrackStats_.find(cKey);
+                        if (ait != archivedTrackStats_.end()) {
+                            if (nt.rating == 0 && ait->second.rating > 0) nt.rating = ait->second.rating;
+                            if (!nt.isSkipped && ait->second.isSkipped) nt.isSkipped = true;
+                            if (nt.lastPlayedTimestamp == 0 && ait->second.lastPlayedTimestamp > 0) {
+                                nt.lastPlayedTimestamp = ait->second.lastPlayedTimestamp;
+                            }
+                        }
+                    }
+                    LibraryHistoryEvent ev;
+                    ev.action = "added";
+                    ev.trackPath = nt.filePath;
+                    ev.canonicalKey = cKey;
+                    ev.title = nt.title;
+                    ev.artist = nt.artist;
+                    ev.album = nt.album;
+                    ev.timestamp = nt.addedTimestamp > 0 ? nt.addedTimestamp : CurrentUnixSeconds();
+                    {
+                        std::lock_guard<std::mutex> slock(statsMutex_);
+                        libraryHistory_.push_back(std::move(ev));
+                    }
+                    statsVersion_.fetch_add(1);
+
                     nt.customOrderIndex = ++curMax;
                     presentIdx.emplace(key, tracks_.size());
                     tracks_.push_back(std::move(nt));
@@ -1395,21 +1542,375 @@ void Library::GetTracksSnapshot(std::vector<TrackItem>& out) const {
 
 bool Library::RemoveTrack(const std::string& utf8FilePath) {
     bool removed = false;
+    TrackItem removedCopy{};
+    bool moveToTrash = false;
+    const int64_t nowTs = CurrentUnixSeconds();
+    const std::string targetNorm = CanonicalPathKey(utf8FilePath);
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
-        const size_t before = tracks_.size();
-        tracks_.erase(
-            std::remove_if(tracks_.begin(), tracks_.end(), [&](const TrackItem& t) {
-                return t.filePath == utf8FilePath;
-            }),
-            tracks_.end());
-        removed = (tracks_.size() != before);
+        moveToTrash = settings_.enableTrashTab;
+        for (auto it = tracks_.begin(); it != tracks_.end(); ++it) {
+            if (it->filePath == utf8FilePath || CanonicalPathKey(it->filePath) == targetNorm) {
+                removedCopy = *it;
+                tracks_.erase(it);
+                removed = true;
+                break;
+            }
+        }
+        if (removed) {
+            // Remove immediately from ListenLater, Currently Listening, and custom tabs
+            listenLaterTracks_.erase(
+                std::remove_if(listenLaterTracks_.begin(), listenLaterTracks_.end(), [&](const std::string& p) {
+                    return CanonicalPathKey(p) == targetNorm;
+                }),
+                listenLaterTracks_.end());
+            listenLaterListenedTracks_.erase(targetNorm);
+            listeningProgress_.erase(targetNorm);
+            for (auto& tab : tabs_) {
+                tab.trackPaths.erase(
+                    std::remove_if(tab.trackPaths.begin(), tab.trackPaths.end(), [&](const std::string& p) {
+                        return CanonicalPathKey(p) == targetNorm;
+                    }),
+                    tab.trackPaths.end());
+            }
+            if (moveToTrash) {
+                TrashItem ti;
+                ti.kind = "track";
+                ti.filePath = removedCopy.filePath;
+                ti.canonicalKey = TextUtil::MakeCanonicalTrackKey(removedCopy.artist, removedCopy.title, removedCopy.album);
+                ti.title = removedCopy.title;
+                ti.artist = removedCopy.artist;
+                ti.album = removedCopy.album;
+                ti.genre = removedCopy.genre;
+                ti.coverPath = removedCopy.coverPath;
+                ti.qualityText = removedCopy.qualityText;
+                ti.sizeText = removedCopy.sizeText;
+                ti.durationText = removedCopy.durationText;
+                ti.fileSizeBytes = removedCopy.fileSizeBytes;
+                ti.durationSeconds = removedCopy.durationSeconds;
+                ti.year = removedCopy.year;
+                ti.rating = removedCopy.rating;
+                ti.isSkipped = removedCopy.isSkipped;
+                ti.customTags = removedCopy.customTags;
+                ti.addedTimestamp = removedCopy.addedTimestamp;
+                ti.lastPlayedTimestamp = removedCopy.lastPlayedTimestamp;
+                ti.deletedAt = nowTs;
+                trashItems_.insert(trashItems_.begin(), std::move(ti));
+            }
+        }
     }
     if (removed) {
+        const std::string cKey = TextUtil::MakeCanonicalTrackKey(removedCopy.artist, removedCopy.title, removedCopy.album);
+        {
+            std::lock_guard<std::mutex> slock(statsMutex_);
+            ArchivedTrackStats arch;
+            arch.canonicalKey = cKey;
+            arch.title = removedCopy.title;
+            arch.artist = removedCopy.artist;
+            arch.album = removedCopy.album;
+            arch.rating = removedCopy.rating;
+            arch.isSkipped = removedCopy.isSkipped;
+            arch.lastPlayedTimestamp = removedCopy.lastPlayedTimestamp;
+            if (!cKey.empty()) {
+                archivedTrackStats_[cKey] = std::move(arch);
+            }
+            LibraryHistoryEvent ev;
+            ev.action = "removed";
+            ev.trackPath = removedCopy.filePath;
+            ev.canonicalKey = cKey;
+            ev.title = removedCopy.title;
+            ev.artist = removedCopy.artist;
+            ev.album = removedCopy.album;
+            ev.timestamp = nowTs;
+            libraryHistory_.push_back(std::move(ev));
+        }
+        statsVersion_.fetch_add(1);
         version_.fetch_add(1);
+        SaveStats();
         SaveIndex();
     }
     return removed;
+}
+
+bool Library::RemoveAlbum(const std::string& artistLower, const std::string& albumLower) {
+    std::vector<TrackItem> removedTracks;
+    bool moveToTrash = false;
+    const int64_t nowTs = CurrentUnixSeconds();
+    std::unordered_set<std::string> removedNorms;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        moveToTrash = settings_.enableTrashTab;
+        auto it = tracks_.begin();
+        while (it != tracks_.end()) {
+            if (it->artistLower == artistLower && it->albumLower == albumLower) {
+                removedNorms.insert(CanonicalPathKey(it->filePath));
+                removedTracks.push_back(*it);
+                it = tracks_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (!removedTracks.empty()) {
+            listenLaterTracks_.erase(
+                std::remove_if(listenLaterTracks_.begin(), listenLaterTracks_.end(), [&](const std::string& p) {
+                    return removedNorms.count(CanonicalPathKey(p)) > 0;
+                }),
+                listenLaterTracks_.end());
+            listenLaterAlbums_.erase(
+                std::remove_if(listenLaterAlbums_.begin(), listenLaterAlbums_.end(), [&](const SavedAlbumRef& ref) {
+                    return ref.artistLower == artistLower && ref.titleLower == albumLower;
+                }),
+                listenLaterAlbums_.end());
+            for (const auto& norm : removedNorms) {
+                listenLaterListenedTracks_.erase(norm);
+                listeningProgress_.erase(norm);
+            }
+            for (auto& tab : tabs_) {
+                tab.trackPaths.erase(
+                    std::remove_if(tab.trackPaths.begin(), tab.trackPaths.end(), [&](const std::string& p) {
+                        return removedNorms.count(CanonicalPathKey(p)) > 0;
+                    }),
+                    tab.trackPaths.end());
+                tab.albums.erase(
+                    std::remove_if(tab.albums.begin(), tab.albums.end(), [&](const SavedAlbumRef& ref) {
+                        return ref.artistLower == artistLower && ref.titleLower == albumLower;
+                    }),
+                    tab.albums.end());
+            }
+            if (moveToTrash) {
+                TrashItem albumTi;
+                albumTi.kind = "album";
+                albumTi.title = removedTracks.front().album;
+                albumTi.album = removedTracks.front().album;
+                albumTi.artist = removedTracks.front().artist;
+                albumTi.coverPath = removedTracks.front().coverPath;
+                albumTi.year = removedTracks.front().year;
+                albumTi.deletedAt = nowTs;
+                double sumDur = 0.0;
+                for (const auto& rt : removedTracks) {
+                    if (albumTi.coverPath.empty() && !rt.coverPath.empty()) albumTi.coverPath = rt.coverPath;
+                    sumDur += rt.durationSeconds;
+                    TrashItem st;
+                    st.kind = "track";
+                    st.filePath = rt.filePath;
+                    st.canonicalKey = TextUtil::MakeCanonicalTrackKey(rt.artist, rt.title, rt.album);
+                    st.title = rt.title;
+                    st.artist = rt.artist;
+                    st.album = rt.album;
+                    st.genre = rt.genre;
+                    st.coverPath = rt.coverPath;
+                    st.qualityText = rt.qualityText;
+                    st.sizeText = rt.sizeText;
+                    st.durationText = rt.durationText;
+                    st.fileSizeBytes = rt.fileSizeBytes;
+                    st.durationSeconds = rt.durationSeconds;
+                    st.year = rt.year;
+                    st.rating = rt.rating;
+                    st.isSkipped = rt.isSkipped;
+                    st.customTags = rt.customTags;
+                    st.addedTimestamp = rt.addedTimestamp;
+                    st.lastPlayedTimestamp = rt.lastPlayedTimestamp;
+                    st.deletedAt = nowTs;
+                    albumTi.subTracks.push_back(std::move(st));
+                }
+                albumTi.durationSeconds = sumDur;
+                trashItems_.insert(trashItems_.begin(), std::move(albumTi));
+            }
+        }
+    }
+    if (!removedTracks.empty()) {
+        {
+            std::lock_guard<std::mutex> slock(statsMutex_);
+            for (const auto& rt : removedTracks) {
+                const std::string cKey = TextUtil::MakeCanonicalTrackKey(rt.artist, rt.title, rt.album);
+                ArchivedTrackStats arch;
+                arch.canonicalKey = cKey;
+                arch.title = rt.title;
+                arch.artist = rt.artist;
+                arch.album = rt.album;
+                arch.rating = rt.rating;
+                arch.isSkipped = rt.isSkipped;
+                arch.lastPlayedTimestamp = rt.lastPlayedTimestamp;
+                if (!cKey.empty()) archivedTrackStats_[cKey] = std::move(arch);
+                LibraryHistoryEvent ev;
+                ev.action = "removed";
+                ev.trackPath = rt.filePath;
+                ev.canonicalKey = cKey;
+                ev.title = rt.title;
+                ev.artist = rt.artist;
+                ev.album = rt.album;
+                ev.timestamp = nowTs;
+                libraryHistory_.push_back(std::move(ev));
+            }
+        }
+        statsVersion_.fetch_add(1);
+        version_.fetch_add(1);
+        SaveStats();
+        SaveIndex();
+        return true;
+    }
+    return false;
+}
+
+double Library::ComputeAlbumAutoRating(const std::string& artistLower, const std::string& albumLower) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    const std::string key = artistLower + "\n" + albumLower;
+    auto it = albumRatings_.find(key);
+    if (it != albumRatings_.end() && it->second > 0) {
+        return static_cast<double>(it->second);
+    }
+    int total = 0;
+    int rated = 0;
+    int sum = 0;
+    for (const auto& t : tracks_) {
+        if (t.artistLower == artistLower && t.albumLower == albumLower) {
+            ++total;
+            if (t.rating > 0) {
+                ++rated;
+                sum += t.rating;
+            }
+        }
+    }
+    if (total > 0 && rated == total) {
+        return static_cast<double>(sum) / static_cast<double>(total);
+    }
+    return 0.0;
+}
+
+void Library::GetTrashSnapshot(std::vector<TrashItem>& out) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    out = trashItems_;
+}
+
+bool Library::RestoreTrashItem(size_t index) {
+    TrashItem item;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (index >= trashItems_.size()) return false;
+        item = std::move(trashItems_[index]);
+        trashItems_.erase(trashItems_.begin() + static_cast<ptrdiff_t>(index));
+    }
+
+    auto buildTrack = [](const TrashItem& ti, int orderIdx) -> TrackItem {
+        TrackItem t;
+        t.filePath = ti.filePath;
+        t.title = ti.title;
+        t.artist = ti.artist;
+        t.album = ti.album;
+        t.genre = ti.genre;
+        t.coverPath = ti.coverPath;
+        t.qualityText = ti.qualityText;
+        t.sizeText = ti.sizeText;
+        t.durationText = ti.durationText;
+        t.fileSizeBytes = ti.fileSizeBytes;
+        t.durationSeconds = ti.durationSeconds;
+        t.year = ti.year;
+        t.rating = ti.rating;
+        t.isSkipped = ti.isSkipped;
+        t.customTags = ti.customTags;
+        t.addedTimestamp = ti.addedTimestamp > 0 ? ti.addedTimestamp : CurrentUnixSeconds();
+        t.lastPlayedTimestamp = ti.lastPlayedTimestamp;
+        t.customOrderIndex = orderIdx;
+        PopulateDerivedFields(t);
+        return t;
+    };
+
+    std::vector<TrackItem> restoredList;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        int maxOrder = -1;
+        std::unordered_set<std::string> present;
+        for (const auto& t : tracks_) {
+            present.insert(CanonicalPathKey(t.filePath));
+            if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
+        }
+        auto tryInsert = [&](const TrashItem& src) {
+            if (src.filePath.empty()) return;
+            const std::string norm = CanonicalPathKey(src.filePath);
+            if (!present.insert(norm).second) return;
+            TrackItem nt = buildTrack(src, ++maxOrder);
+            restoredList.push_back(nt);
+            tracks_.push_back(std::move(nt));
+        };
+        if (item.kind == "album" && !item.subTracks.empty()) {
+            for (const auto& st : item.subTracks) tryInsert(st);
+        } else {
+            tryInsert(item);
+        }
+    }
+
+    if (!restoredList.empty()) {
+        const int64_t nowTs = CurrentUnixSeconds();
+        std::lock_guard<std::mutex> slock(statsMutex_);
+        for (const auto& rt : restoredList) {
+            LibraryHistoryEvent ev;
+            ev.action = "added";
+            ev.trackPath = rt.filePath;
+            ev.canonicalKey = TextUtil::MakeCanonicalTrackKey(rt.artist, rt.title, rt.album);
+            ev.title = rt.title;
+            ev.artist = rt.artist;
+            ev.album = rt.album;
+            ev.timestamp = nowTs;
+            libraryHistory_.push_back(std::move(ev));
+        }
+        statsVersion_.fetch_add(1);
+    }
+
+    version_.fetch_add(1);
+    SaveStats();
+    SaveIndex();
+    return true;
+}
+
+bool Library::DeleteTrashItemPermanently(size_t index) {
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (index < trashItems_.size()) {
+            trashItems_.erase(trashItems_.begin() + static_cast<ptrdiff_t>(index));
+            ok = true;
+        }
+    }
+    if (ok) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+    return ok;
+}
+
+void Library::EmptyTrash() {
+    bool had = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        if (!trashItems_.empty()) {
+            trashItems_.clear();
+            had = true;
+        }
+    }
+    if (had) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
+}
+
+void Library::MarkYearReviewCompleted(int year, bool completed) {
+    if (year < 2000 || year > 2100) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        auto it = std::find(settings_.completedYearReviews.begin(), settings_.completedYearReviews.end(), year);
+        if (completed && it == settings_.completedYearReviews.end()) {
+            settings_.completedYearReviews.push_back(year);
+            changed = true;
+        } else if (!completed && it != settings_.completedYearReviews.end()) {
+            settings_.completedYearReviews.erase(it);
+            changed = true;
+        }
+    }
+    if (changed) {
+        version_.fetch_add(1);
+        SaveIndex();
+    }
 }
 
 bool Library::SetTrackSkipped(const std::string& utf8FilePath, bool skipped) {
@@ -2321,7 +2822,9 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
             settings_.enableVolumeNormalization != sanitized.enableVolumeNormalization ||
             settings_.enableSpekTab != sanitized.enableSpekTab ||
             settings_.enableDirectCutTab != sanitized.enableDirectCutTab ||
+            settings_.enableTrashTab != sanitized.enableTrashTab ||
             settings_.directCutSaveAction != sanitized.directCutSaveAction ||
+            settings_.completedYearReviews != sanitized.completedYearReviews ||
             settings_.showCurrentlyListening != sanitized.showCurrentlyListening ||
             settings_.currentlyListeningInListenLater != sanitized.currentlyListeningInListenLater ||
             settings_.currentlyListeningInDiscography != sanitized.currentlyListeningInDiscography ||
@@ -2511,11 +3014,50 @@ void Library::LoadStats() {
         }
     }
 
+    std::vector<LibraryHistoryEvent> loadedLibHist;
+    if (doc.contains("libraryHistory") && doc["libraryHistory"].is_array()) {
+        loadedLibHist.reserve(doc["libraryHistory"].size());
+        for (const auto& j : doc["libraryHistory"]) {
+            if (!j.is_object()) continue;
+            LibraryHistoryEvent lh;
+            lh.action = j.value("action", "added");
+            lh.trackPath = j.value("trackPath", "");
+            lh.canonicalKey = j.value("canonicalKey", "");
+            lh.title = j.value("title", "");
+            lh.artist = j.value("artist", "");
+            lh.album = j.value("album", "");
+            lh.timestamp = j.value("timestamp", int64_t{ 0 });
+            if (lh.timestamp > 0 && (!lh.title.empty() || !lh.trackPath.empty())) {
+                loadedLibHist.push_back(std::move(lh));
+            }
+        }
+    }
+
+    std::unordered_map<std::string, ArchivedTrackStats> loadedArchived;
+    if (doc.contains("archivedTrackStats") && doc["archivedTrackStats"].is_array()) {
+        for (const auto& j : doc["archivedTrackStats"]) {
+            if (!j.is_object()) continue;
+            ArchivedTrackStats arch;
+            arch.canonicalKey = j.value("canonicalKey", "");
+            arch.title = j.value("title", "");
+            arch.artist = j.value("artist", "");
+            arch.album = j.value("album", "");
+            arch.rating = std::clamp(j.value("rating", 0), 0, 10);
+            arch.isSkipped = j.value("isSkipped", false);
+            arch.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
+            if (!arch.canonicalKey.empty()) {
+                loadedArchived[arch.canonicalKey] = std::move(arch);
+            }
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         listenEvents_ = std::move(loaded);
         ratingHistory_ = std::move(loadedHistory);
         achievements_ = std::move(loadedAchievements);
+        libraryHistory_ = std::move(loadedLibHist);
+        archivedTrackStats_ = std::move(loadedArchived);
     }
     statsVersion_.fetch_add(1);
 }
@@ -2525,11 +3067,15 @@ void Library::SaveStats() {
     std::vector<ListenEvent> copy;
     std::vector<RatingChangeEntry> histCopy;
     std::vector<AchievementRecord> achCopy;
+    std::vector<LibraryHistoryEvent> libHistCopy;
+    std::unordered_map<std::string, ArchivedTrackStats> archCopy;
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         copy = listenEvents_;
         histCopy = ratingHistory_;
         achCopy = achievements_;
+        libHistCopy = libraryHistory_;
+        archCopy = archivedTrackStats_;
     }
 
     nlohmann::json arr = nlohmann::json::array();
@@ -2566,11 +3112,40 @@ void Library::SaveStats() {
         });
     }
 
+    nlohmann::json libHistArr = nlohmann::json::array();
+    for (const auto& lh : libHistCopy) {
+        libHistArr.push_back({
+            { "action", lh.action },
+            { "trackPath", lh.trackPath },
+            { "canonicalKey", lh.canonicalKey },
+            { "title", lh.title },
+            { "artist", lh.artist },
+            { "album", lh.album },
+            { "timestamp", lh.timestamp }
+        });
+    }
+
+    nlohmann::json archArr = nlohmann::json::array();
+    for (const auto& kv : archCopy) {
+        const auto& a = kv.second;
+        archArr.push_back({
+            { "canonicalKey", a.canonicalKey },
+            { "title", a.title },
+            { "artist", a.artist },
+            { "album", a.album },
+            { "rating", a.rating },
+            { "isSkipped", a.isSkipped },
+            { "lastPlayedTimestamp", a.lastPlayedTimestamp }
+        });
+    }
+
     nlohmann::json root = {
-        { "version", 4 },
+        { "version", 5 },
         { "events", std::move(arr) },
         { "ratingHistory", std::move(histArr) },
-        { "achievements", std::move(achArr) }
+        { "achievements", std::move(achArr) },
+        { "libraryHistory", std::move(libHistArr) },
+        { "archivedTrackStats", std::move(archArr) }
     };
 
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -2748,4 +3323,28 @@ bool Library::RecordAchievementUnlocked(const std::string& id, int64_t unixTimes
         SaveStats();
     }
     return added;
+}
+
+
+void Library::GetLibraryHistorySnapshot(std::vector<LibraryHistoryEvent>& out) const {
+    std::lock_guard<std::mutex> lock(statsMutex_);
+    out = libraryHistory_;
+}
+
+void Library::RecordLibraryHistoryEvent(const std::string& action, const TrackItem& track, int64_t unixTimestampSec) {
+    if (action != "added" && action != "removed") return;
+    LibraryHistoryEvent ev;
+    ev.action = action;
+    ev.trackPath = track.filePath;
+    ev.canonicalKey = TextUtil::MakeCanonicalTrackKey(track.artist, track.title, track.album);
+    ev.title = track.title;
+    ev.artist = track.artist;
+    ev.album = track.album;
+    ev.timestamp = (unixTimestampSec > 0) ? unixTimestampSec : CurrentUnixSeconds();
+    {
+        std::lock_guard<std::mutex> lock(statsMutex_);
+        libraryHistory_.push_back(std::move(ev));
+    }
+    statsVersion_.fetch_add(1);
+    SaveStats();
 }

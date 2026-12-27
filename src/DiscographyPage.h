@@ -108,6 +108,43 @@ public:
         }
         return h;
     }
+    void GetCompletedDiscographiesSnapshot(std::vector<CompletedDiscographyInfo>& out) const {
+        out.clear();
+        for (const auto& d : discographies_) {
+            CompletedDiscographyInfo info;
+            info.artist = d.artistName;
+            size_t totalTracks = 0;
+            size_t listenedTracks = 0;
+            bool anyOst = false;
+            bool allOst = true;
+            for (const auto& r : d.releases) {
+                if (info.coverPath.empty() && !r.coverPath.empty()) info.coverPath = r.coverPath;
+                const std::string rl = TextUtil::ToLowerUtf8(r.title);
+                const std::string al = TextUtil::ToLowerUtf8(d.artistName);
+                const bool relIsOst =
+                    (rl.find("soundtrack") != std::string::npos || rl.find("ost") != std::string::npos ||
+                     rl.find("score") != std::string::npos || r.title.find(u8"Саундтрек") != std::string::npos ||
+                     r.title.find(u8"саундтрек") != std::string::npos ||
+                     al.find("soundtrack") != std::string::npos || al.find("ost") != std::string::npos ||
+                     d.artistName.find(u8"Саундтрек") != std::string::npos ||
+                     d.artistName.find(u8"саундтрек") != std::string::npos);
+                if (relIsOst) {
+                    anyOst = true;
+                } else if (!r.tracks.empty()) {
+                    allOst = false;
+                }
+                for (const auto& tr : r.tracks) {
+                    ++totalTracks;
+                    if (IsTrackListened(tr)) ++listenedTracks;
+                }
+            }
+            info.totalTracks = totalTracks;
+            info.listenedTracks = listenedTracks;
+            info.isSoundtrack = (anyOst && allOst);
+            info.completed = (totalTracks > 0 && listenedTracks >= totalTracks);
+            out.push_back(std::move(info));
+        }
+    }
     size_t GetCompletedDiscographyCount() const {
         size_t completed = 0;
         for (const auto& d : discographies_) {

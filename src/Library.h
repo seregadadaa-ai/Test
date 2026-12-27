@@ -32,6 +32,8 @@ public:
     bool RemoveRatingHistoryEntry(const std::string& trackPath, int64_t timestamp, int oldRating, int newRating);
     void GetAchievementsSnapshot(std::vector<AchievementRecord>& out) const;
     bool RecordAchievementUnlocked(const std::string& id, int64_t unixTimestampSec);
+    void GetLibraryHistorySnapshot(std::vector<LibraryHistoryEvent>& out) const;
+    void RecordLibraryHistoryEvent(const std::string& action, const TrackItem& track, int64_t unixTimestampSec = 0);
     uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).
@@ -57,6 +59,13 @@ public:
 
     void GetTracksSnapshot(std::vector<TrackItem>& out) const;
     bool RemoveTrack(const std::string& utf8FilePath);
+    bool RemoveAlbum(const std::string& artistLower, const std::string& albumLower);
+    double ComputeAlbumAutoRating(const std::string& artistLower, const std::string& albumLower) const;
+    void GetTrashSnapshot(std::vector<TrashItem>& out) const;
+    bool RestoreTrashItem(size_t index);
+    bool DeleteTrashItemPermanently(size_t index);
+    void EmptyTrash();
+    void MarkYearReviewCompleted(int year, bool completed = true);
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
     bool SetTrackCustomTags(const std::string& utf8FilePath, const std::string& customTags);
@@ -145,6 +154,9 @@ private:
     std::vector<ListenEvent> listenEvents_;
     std::vector<RatingChangeEntry> ratingHistory_;
     std::vector<AchievementRecord> achievements_;
+    std::vector<LibraryHistoryEvent> libraryHistory_;
+    std::unordered_map<std::string, ArchivedTrackStats> archivedTrackStats_;
+    std::vector<TrashItem> trashItems_;
     std::atomic<uint64_t> statsVersion_{ 1 };
 
     mutable std::mutex statusMutex_;

@@ -692,10 +692,11 @@ void StatsPage::Render(
     library.GetRatingHistorySnapshot(ratingHistoryAll);
     std::unordered_map<std::string, std::vector<RatingChangeEntry>> ratingHistoryByPath;
     for (const auto& rh : ratingHistoryAll) {
-        ratingHistoryByPath[rh.trackPath].push_back(rh);
+        const std::string normP = TextUtil::NormalizePathForCompare(rh.trackPath);
+        ratingHistoryByPath[normP].push_back(rh);
     }
     for (auto& kv : ratingHistoryByPath) {
-        std::sort(kv.second.begin(), kv.second.end(), [](const RatingChangeEntry& a, const RatingChangeEntry& b) {
+        std::stable_sort(kv.second.begin(), kv.second.end(), [](const RatingChangeEntry& a, const RatingChangeEntry& b) {
             return a.timestamp < b.timestamp;
         });
     }
@@ -769,6 +770,7 @@ void StatsPage::Render(
     std::array<double, 24> hourSeconds{};
     std::array<std::unordered_map<std::string, HourTrackStat>, 24> hourTrackMaps;
     std::unordered_map<std::string, int> genreCounts;
+    std::unordered_map<std::string, std::unordered_map<std::string, HourTrackStat>> genreTrackMaps;
     std::array<int, kDecadeCount> decadeCounts{};
     std::array<std::unordered_map<std::string, DecadeTrackStat>, kDecadeCount> decadeTrackMaps;
 
@@ -801,10 +803,33 @@ void StatsPage::Render(
             hEntry.playCount++;
         }
 
-        // Genres (split on ; or ,)
-        if (!ev.genre.empty()) {
-            const std::string gTrim = TextUtil::Trim(ev.genre);
-            if (!gTrim.empty()) genreCounts[gTrim]++;
+        // Genres (split on ; or ,) + per-genre track breakdown for hover tooltips
+        std::string gSrc = ev.genre;
+        if (gSrc.empty()) {
+            auto pitG = pathToIndex.find(ev.trackPath);
+            if (pitG != pathToIndex.end() && pitG->second < allTracks.size()) {
+                gSrc = allTracks[pitG->second].genre;
+            }
+        }
+        if (!gSrc.empty()) {
+            const std::string gTrim = TextUtil::Trim(gSrc);
+            if (!gTrim.empty()) {
+                genreCounts[gTrim]++;
+                const std::string gtk = ev.trackPath.empty()
+                    ? (TextUtil::ToLowerUtf8(ev.artist) + "\n" + TextUtil::ToLowerUtf8(ev.title))
+                    : ev.trackPath;
+                auto& gEntry = genreTrackMaps[gTrim][gtk];
+                if (gEntry.title.empty()) {
+                    gEntry.title = ev.title;
+                    gEntry.artist = ev.artist;
+                    gEntry.trackPath = ev.trackPath;
+                    auto pit = pathToIndex.find(ev.trackPath);
+                    if (pit != pathToIndex.end() && pit->second < allTracks.size()) {
+                        gEntry.coverPath = allTracks[pit->second].coverPath;
+                    }
+                }
+                gEntry.playCount++;
+            }
         }
 
         // Decades & per-decade track breakdown for hover tooltip
@@ -1080,10 +1105,13 @@ void StatsPage::Render(
         }
     }
 
-    // Include rated tracks & rated albums in Activity Feed
+    // Include rated tracks & rated albums in Activity Feed (deduplicated unique counter)
+    std::unordered_set<std::string> uniqueRatedTracks;
+    std::unordered_set<std::string> uniqueRatedAlbums;
     for (const auto& tr : allTracks) {
         if (tr.rating <= 0) continue;
-        ++ratedCountTotal;
+        const std::string normP = TextUtil::NormalizePathForCompare(tr.filePath);
+        if (!uniqueRatedTracks.insert(normP).second) continue;
         if (activityFilter_ == ActivityFilter::Albums || activityFilter_ == ActivityFilter::Soundtracks) continue;
         if (activityRows.size() > 80) continue;
         ActivityRow row;
@@ -1098,12 +1126,13 @@ void StatsPage::Render(
         row.isRatedOnly = true;
         activityRows.push_back(std::move(row));
     }
-    if (activityFilter_ == ActivityFilter::Albums || activityFilter_ == ActivityFilter::Rated || activityFilter_ == ActivityFilter::All) {
-        for (const auto& al : allAlbums) {
-            const std::string k = al.artistLower + "\n" + al.titleLower;
-            auto rit = albumRatings.find(k);
-            if (rit == albumRatings.end() || rit->second <= 0) continue;
-            if (activityFilter_ == ActivityFilter::Tracks) continue;
+    for (const auto& al : allAlbums) {
+        const std::string k = al.artistLower + "\n" + al.titleLower;
+        auto rit = albumRatings.find(k);
+        if (rit == albumRatings.end() || rit->second <= 0) continue;
+        if (!uniqueRatedAlbums.insert(k).second) continue;
+        if (activityFilter_ == ActivityFilter::Albums || activityFilter_ == ActivityFilter::Rated || activityFilter_ == ActivityFilter::All) {
+            if (activityRows.size() > 120) continue;
             ActivityRow row;
             row.title = al.title;
             row.subtitle = al.artist + u8" • " + u8"Альбом";
@@ -1117,6 +1146,7 @@ void StatsPage::Render(
             activityRows.push_back(std::move(row));
         }
     }
+    ratedCountTotal = static_cast<int>(uniqueRatedTracks.size() + uniqueRatedAlbums.size());
 
     // Begin full-page vertical scroll container
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
@@ -1693,7 +1723,14 @@ void StatsPage::Render(
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderArtistTilesGrid(allTopArtists, static_cast<size_t>(artistsPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
+                const size_t startIdx = static_cast<size_t>(artistsPage_) * itemsPerPage_;
+                const size_t endIdx = std::min(allTopArtists.size(), startIdx + static_cast<size_t>(itemsPerPage_) * 2);
+                for (size_t pi = startIdx; pi < endIdx; ++pi) {
+                    const auto& it = allTopArtists[pi];
+                    const std::string ph = artistPhotos.GetOrRequestPhotoPath(it.artist);
+                    textures.GetOrRequest(!ph.empty() ? ph : it.coverPath, it.trackPath);
+                }
+                renderArtistTilesGrid(allTopArtists, startIdx, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
                 renderPaginationBar(static_cast<int>(allTopArtists.size()), artistsPage_, curY);
             }
         } else if (subView_ == SubView::AllAlbums) {
@@ -1715,7 +1752,12 @@ void StatsPage::Render(
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderAlbumTilesGrid(allTopAlbums, static_cast<size_t>(albumsPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
+                const size_t startIdx = static_cast<size_t>(albumsPage_) * itemsPerPage_;
+                const size_t endIdx = std::min(allTopAlbums.size(), startIdx + static_cast<size_t>(itemsPerPage_) * 2);
+                for (size_t pi = startIdx; pi < endIdx; ++pi) {
+                    textures.GetOrRequest(allTopAlbums[pi].coverPath, allTopAlbums[pi].trackPath);
+                }
+                renderAlbumTilesGrid(allTopAlbums, startIdx, static_cast<size_t>(itemsPerPage_), padX, subTileCols, subTileSz, subTileGap, curY);
                 renderPaginationBar(static_cast<int>(allTopAlbums.size()), albumsPage_, curY);
             }
         } else if (subView_ == SubView::AllTracks) {
@@ -1737,7 +1779,12 @@ void StatsPage::Render(
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
                 curY += 36.0f;
             } else {
-                renderTopTracksRows(allTopTracks, static_cast<size_t>(tracksPage_) * itemsPerPage_, static_cast<size_t>(itemsPerPage_), curY);
+                const size_t startIdx = static_cast<size_t>(tracksPage_) * itemsPerPage_;
+                const size_t endIdx = std::min(allTopTracks.size(), startIdx + static_cast<size_t>(itemsPerPage_) * 2);
+                for (size_t pi = startIdx; pi < endIdx; ++pi) {
+                    textures.GetOrRequest(allTopTracks[pi].coverPath, allTopTracks[pi].trackPath);
+                }
+                renderTopTracksRows(allTopTracks, startIdx, static_cast<size_t>(itemsPerPage_), curY);
                 renderPaginationBar(static_cast<int>(allTopTracks.size()), tracksPage_, curY);
             }
         }
@@ -2140,12 +2187,14 @@ void StatsPage::Render(
                 std::vector<HistPillLayout> histPills;
                 float pillsTotalW = 0.0f;
                 if (!row.isAlbum && !row.trackPath.empty() && row.rating > 0) {
-                    auto hIt = ratingHistoryByPath.find(row.trackPath);
+                    const std::string normRowPath = TextUtil::NormalizePathForCompare(row.trackPath);
+                    auto hIt = ratingHistoryByPath.find(normRowPath);
                     if (hIt != ratingHistoryByPath.end() && !hIt->second.empty()) {
                         const auto& vec = hIt->second;
                         const size_t maxShow = 4;
                         const size_t startIdx = (vec.size() > maxShow) ? (vec.size() - maxShow) : 0;
                         float cursorRight = rMax.x - 56.0f - curBadgeW - 8.0f;
+                        // Iterate newest-to-oldest from right to left, then reverse so oldest is left and newest is strictly furthest right
                         for (size_t hi = vec.size(); hi > startIdx; --hi) {
                             const auto& entry = vec[hi - 1];
                             char pText[64];
@@ -2256,8 +2305,23 @@ void StatsPage::Render(
                     adl->AddRect(pMin, pMax, pBrd, 11.0f, 0, 1.0f);
 
                     DrawStarFilled(adl, ImVec2(pMin.x + 12.0f, pMin.y + ph * 0.5f), 4.8f, pFg);
-                    const ImVec2 lblSz = fBold->CalcTextSizeA(12.0f, 160.0f, 0.0f, pl.label.c_str());
-                    adl->AddText(fBold, 12.0f, ImVec2(pMin.x + 21.0f, pMin.y + (ph - lblSz.y) * 0.5f - 0.5f), pFg, pl.label.c_str());
+                    {
+                        char oldBuf[16], newBuf[16];
+                        std::snprintf(oldBuf, sizeof(oldBuf), "%d", pl.entry.oldRating);
+                        std::snprintf(newBuf, sizeof(newBuf), "%d", pl.entry.newRating);
+                        const char* arrowTxt = u8" → ";
+                        const ImVec2 oldSz = fBold->CalcTextSizeA(12.0f, 60.0f, 0.0f, oldBuf);
+                        const ImVec2 arrSz = fBold->CalcTextSizeA(12.0f, 60.0f, 0.0f, arrowTxt);
+                        const float txY = pMin.y + (ph - oldSz.y) * 0.5f - 0.5f;
+                        const ImU32 oldCol = U32(pl.entry.oldRating > 0 ? RatingColor(pl.entry.oldRating) : ColTextMuted);
+                        const ImU32 newCol = U32(RatingColor(pl.entry.newRating));
+                        float txX = pMin.x + 21.0f;
+                        adl->AddText(fBold, 12.0f, ImVec2(txX, txY), oldCol, oldBuf);
+                        txX += oldSz.x;
+                        adl->AddText(fBold, 12.0f, ImVec2(txX, txY), U32(ColTextSecond), arrowTxt);
+                        txX += arrSz.x;
+                        adl->AddText(fBold, 12.0f, ImVec2(txX, txY), newCol, newBuf);
+                    }
 
                     const ImVec2 xSz = fSmall->CalcTextSizeA(11.0f, 20.0f, 0.0f, u8"×");
                     adl->AddText(fSmall, 11.0f,
@@ -2322,13 +2386,55 @@ void StatsPage::Render(
             dl->AddText(fSmall, 12.0f, ImVec2(center.x - csz.x * 0.5f, center.y - csz.y * 0.5f), U32(ColTextMuted), u8"0 жанр.");
         } else {
             const float kTwoPi = 6.283185307f;
-            float angle = -1.5707963f;
             const size_t drawCount = std::min<size_t>(genres.size(), kGenrePalette.size());
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            const bool winHov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+            // Detect hovered sector via polar coordinates OR hovered legend row
+            int hoveredGenreIdx = -1;
+            {
+                const float mdx = mp.x - center.x;
+                const float mdy = mp.y - center.y;
+                const float dist = std::sqrt(mdx * mdx + mdy * mdy);
+                if (winHov && dist >= innerR - 4.0f && dist <= outerR + 6.0f) {
+                    float ang = std::atan2(mdy, mdx) + 1.5707963f;
+                    if (ang < 0.0f) ang += kTwoPi;
+                    if (ang >= kTwoPi) ang -= kTwoPi;
+                    float acc = 0.0f;
+                    for (size_t i = 0; i < drawCount; ++i) {
+                        const float sweep = (static_cast<float>(genres[i].second) / static_cast<float>(totalG)) * kTwoPi;
+                        if (ang >= acc && ang <= acc + sweep) {
+                            hoveredGenreIdx = static_cast<int>(i);
+                            break;
+                        }
+                        acc += sweep;
+                    }
+                }
+            }
+
+            const float legX = pMin.x + 150.0f;
+            const float legStartY = pMin.y + 66.0f;
+            const float maxLegW = std::max(60.0f, chartW - 164.0f);
+            const size_t legCount = std::min<size_t>(genres.size(), 6);
+            if (winHov && hoveredGenreIdx < 0) {
+                for (size_t i = 0; i < legCount; ++i) {
+                    const float ry = legStartY + static_cast<float>(i) * 22.0f;
+                    if (mp.x >= legX - 4.0f && mp.x <= legX + maxLegW + 4.0f && mp.y >= ry - 2.0f && mp.y <= ry + 19.0f) {
+                        hoveredGenreIdx = static_cast<int>(i);
+                        break;
+                    }
+                }
+            }
+
+            float angle = -1.5707963f;
             for (size_t i = 0; i < drawCount; ++i) {
                 const float sweep = (static_cast<float>(genres[i].second) / static_cast<float>(totalG)) * kTwoPi;
                 const int segs = std::max(6, static_cast<int>(sweep * 14.0f));
-                dl->PathArcTo(center, (outerR + innerR) * 0.5f, angle, angle + sweep, segs);
-                dl->PathStroke(kGenrePalette[i], 0, outerR - innerR);
+                const bool isHov = (hoveredGenreIdx == static_cast<int>(i));
+                const float thick = (outerR - innerR) + (isHov ? 4.5f : 0.0f);
+                const float midR = (outerR + innerR) * 0.5f + (isHov ? 1.5f : 0.0f);
+                dl->PathArcTo(center, midR, angle, angle + sweep, segs);
+                dl->PathStroke(kGenrePalette[i], 0, thick);
                 angle += sweep;
             }
             char midBuf[32];
@@ -2336,16 +2442,58 @@ void StatsPage::Render(
             const ImVec2 msz = fBold->CalcTextSizeA(13.0f, 80.0f, 0.0f, midBuf);
             dl->AddText(fBold, 13.0f, ImVec2(center.x - msz.x * 0.5f, center.y - msz.y * 0.5f), U32(ColTextPrimary), midBuf);
 
-            // Legend
-            float ly = pMin.y + 66.0f;
-            const float lx = pMin.x + 150.0f;
-            const float maxLegW = std::max(60.0f, chartW - 164.0f);
-            for (size_t i = 0; i < std::min<size_t>(genres.size(), 6); ++i) {
+            // Legend with hover highlight
+            for (size_t i = 0; i < legCount; ++i) {
+                const float ly = legStartY + static_cast<float>(i) * 22.0f;
+                const bool isHov = (hoveredGenreIdx == static_cast<int>(i));
+                if (isHov) {
+                    dl->AddRectFilled(ImVec2(legX - 4.0f, ly - 2.0f), ImVec2(legX + maxLegW + 2.0f, ly + 18.0f), IM_COL32(255, 255, 255, 18), 4.0f);
+                }
                 const int pct = static_cast<int>(std::lround(100.0 * genres[i].second / totalG));
-                dl->AddCircleFilled(ImVec2(lx + 4.0f, ly + 8.0f), 4.0f, kGenrePalette[i], 12);
+                dl->AddCircleFilled(ImVec2(legX + 4.0f, ly + 8.0f), isHov ? 5.0f : 4.0f, kGenrePalette[i], 12);
                 const std::string line = genres[i].first + " (" + std::to_string(pct) + "%)";
-                AddClippedText(dl, fSmall, 12.0f, ImVec2(lx + 14.0f, ly), maxLegW - 14.0f, U32(ColTextSecond), line.c_str());
-                ly += 22.0f;
+                AddClippedText(dl, fSmall, 12.0f, ImVec2(legX + 14.0f, ly), maxLegW - 14.0f, U32(isHov ? ColTextPrimary : ColTextSecond), line.c_str());
+            }
+
+            // Rich hover tooltip listing top listened tracks in the hovered genre
+            if (hoveredGenreIdx >= 0 && static_cast<size_t>(hoveredGenreIdx) < genres.size()) {
+                const auto& gPair = genres[static_cast<size_t>(hoveredGenreIdx)];
+                const int pct = static_cast<int>(std::lround(100.0 * gPair.second / totalG));
+                ImGui::BeginTooltip();
+                ImGui::PushFont(fBold);
+                ImGui::TextColored(ColTextPrimary, u8"%s — %d%% (%d просл.)", gPair.first.c_str(), pct, gPair.second);
+                ImGui::PopFont();
+
+                auto gtIt = genreTrackMaps.find(gPair.first);
+                if (gtIt != genreTrackMaps.end() && !gtIt->second.empty()) {
+                    std::vector<HourTrackStat> topGenreTracks;
+                    topGenreTracks.reserve(gtIt->second.size());
+                    for (const auto& kv : gtIt->second) topGenreTracks.push_back(kv.second);
+                    std::sort(topGenreTracks.begin(), topGenreTracks.end(), [](const HourTrackStat& a, const HourTrackStat& b) {
+                        if (a.playCount != b.playCount) return a.playCount > b.playCount;
+                        return a.title < b.title;
+                    });
+                    const size_t showN = std::min<size_t>(topGenreTracks.size(), 8);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImDrawList* tipDl = ImGui::GetWindowDrawList();
+                    for (size_t ti = 0; ti < showN; ++ti) {
+                        const auto& gt = topGenreTracks[ti];
+                        const ImVec2 rowStart = ImGui::GetCursorScreenPos();
+                        const float tipRowW = 290.0f;
+                        const float tipRowH = 36.0f;
+                        ImGui::Dummy(ImVec2(tipRowW, tipRowH));
+                        DrawCoverRounded(textures, tipDl, gt.coverPath,
+                            ImVec2(rowStart.x, rowStart.y + 2.0f),
+                            ImVec2(rowStart.x + 32.0f, rowStart.y + 34.0f), 4.0f, gt.trackPath);
+                        AddClippedText(tipDl, fBold, 12.5f, ImVec2(rowStart.x + 40.0f, rowStart.y + 2.0f), 202.0f, U32(ColTextPrimary), gt.title.c_str());
+                        AddClippedText(tipDl, fSmall, 11.0f, ImVec2(rowStart.x + 40.0f, rowStart.y + 19.0f), 202.0f, U32(ColTextMuted), gt.artist.c_str());
+                        char cBuf[24];
+                        std::snprintf(cBuf, sizeof(cBuf), u8"×%d", gt.playCount);
+                        const ImVec2 cSz = fSmall->CalcTextSizeA(11.5f, 48.0f, 0.0f, cBuf);
+                        tipDl->AddText(fSmall, 11.5f, ImVec2(rowStart.x + tipRowW - cSz.x - 4.0f, rowStart.y + 10.0f), U32(ColAccentHover), cBuf);
+                    }
+                }
+                ImGui::EndTooltip();
             }
         }
         ImGui::Dummy(ImVec2(chartW, chartH));

@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+class AudioEngine;
 class TextureCache;
 struct ImFont;
 
@@ -50,7 +51,8 @@ public:
         HWND hwnd,
         TextureCache& textures,
         const std::string& currentPlayingPath,
-        const SpekPageFonts& fonts);
+        const SpekPageFonts& fonts,
+        AudioEngine* audio = nullptr);
 
 private:
     struct AnalysisResult {
@@ -97,6 +99,8 @@ private:
     bool hasPendingResult_ = false;
     AnalysisResult pendingResult_;
 
+    void UpdateLiveSpectrum(AudioEngine* audio, float dt);
+
     // UI-thread owned state
     bool hasData_ = false;
     AnalysisResult activeResult_;
@@ -107,4 +111,13 @@ private:
     float subTabIndicatorX_ = 0.0f;
     float subTabIndicatorW_ = 0.0f;
     bool subTabIndicatorInit_ = false;
+
+    // Real-time live FFT state for SPECTRUM sub-tab (reads lock-free AudioEngine ring buffer)
+    std::vector<float> liveCurveDb_;
+    std::vector<float> livePcmBuf_;
+    std::vector<float> liveRe_;
+    std::vector<float> liveIm_;
+    std::vector<float> liveHann_;
+    bool liveInitialized_ = false;
+    bool liveHasSignal_ = false;
 };

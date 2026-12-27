@@ -90,12 +90,14 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     constexpr float kAttackCoeff = 0.00065f;   // ~35 ms fast gain drop on loud passages
     constexpr float kReleaseCoeff = 0.00005f;  // ~450 ms gentle gain rise on quiet tracks
 
+    uint32_t wp = fftWritePos_.load(std::memory_order_relaxed);
+
     for (uint32_t i = 0; i < frameCount; ++i) {
         currentGain_ += (targetVol - currentGain_) * kVolumeRampCoeff;
         float declickGain = 1.0f;
         if (rem > 0) {
             const float t = 1.0f - (static_cast<float>(rem) / static_cast<float>(kDeclickSampleCount));
-            // Smooth 0.0 -> 1.0 raised-cosine fade-in curve (~12 ms at 44.1 kHz)
+            // Smooth 0.0 -> 1.0 raised-cosine fade-in curve (~15 ms at 44.1 kHz)
             declickGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
             --rem;
         }
@@ -104,7 +106,7 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
         if (applyFadeOut) {
             if (fadeOutRem > 0) {
                 const float t = static_cast<float>(fadeOutRem) / static_cast<float>(kSeekFadeOutSamples);
-                // Smooth 1.0 -> 0.0 raised-cosine fade-out curve (~10 ms at 44.1 kHz)
+                // Smooth 1.0 -> 0.0 raised-cosine fade-out curve (~15 ms at 44.1 kHz)
                 seekFadeOutGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
                 --fadeOutRem;
             } else {
@@ -128,6 +130,10 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
             normGain_ += (desiredGain - normGain_) * coeff;
             agcGain = normGain_;
         }
+
+        // Write post-AGC mono sample (volume-independent) into lock-free ring buffer for live FFT
+        fftRing_[wp & (kFftRingSize - 1)] = std::clamp(0.5f * (rawL + rawR) * agcGain * declickGain * seekFadeOutGain, -1.0f, 1.0f);
+        ++wp;
 
         const float g = currentGain_ * declickGain * seekFadeOutGain * agcGain;
         float sampleL = rawL * g;
@@ -156,6 +162,8 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
         prevOut_[0] = pOutput[i * chCount + 0];
         prevOut_[1] = (chCount > 1) ? pOutput[i * chCount + 1] : prevOut_[0];
     }
+
+    fftWritePos_.store(wp, std::memory_order_release);
 
     if (applyDeclick) {
         declickFadeInSamples_.store(rem, std::memory_order_release);
@@ -207,6 +215,9 @@ bool AudioEngine::Init() {
         return false;
     }
 
+    engineSampleRate_.store(kEngineSampleRate, std::memory_order_relaxed);
+    fftRing_.fill(0.0f);
+    fftWritePos_.store(0, std::memory_order_relaxed);
     currentGain_ = std::clamp(volume_, 0.0f, 1.0f);
     targetVolume_.store(currentGain_, std::memory_order_relaxed);
     prevOut_[0] = 0.0f;
@@ -215,6 +226,8 @@ bool AudioEngine::Init() {
     seekFadeOutRemaining_.store(0, std::memory_order_relaxed);
     seekFadeOutComplete_.store(false, std::memory_order_relaxed);
     hasPendingSeek_.store(false, std::memory_order_relaxed);
+    pendingSeekEndFade_.store(false, std::memory_order_relaxed);
+    pendingPauseFade_.store(false, std::memory_order_relaxed);
     mutedForSeek_.store(false, std::memory_order_release);
 
     if (ma_device_start(device_) != MA_SUCCESS) {
@@ -236,6 +249,8 @@ bool AudioEngine::Init() {
 void AudioEngine::CancelPendingSeek() {
     seekGeneration_.fetch_add(1, std::memory_order_release);
     hasPendingSeek_.store(false, std::memory_order_release);
+    pendingSeekEndFade_.store(false, std::memory_order_release);
+    pendingPauseFade_.store(false, std::memory_order_release);
     seekFadeOutRemaining_.store(0, std::memory_order_release);
     seekFadeOutComplete_.store(false, std::memory_order_release);
 }
@@ -246,9 +261,12 @@ void AudioEngine::SeekWorkerLoop() {
         {
             std::unique_lock<std::mutex> sl(seekMutex_);
             seekCv_.wait(sl, [this]() {
+                const bool anyPending =
+                    hasPendingSeek_.load(std::memory_order_acquire) ||
+                    pendingSeekEndFade_.load(std::memory_order_acquire) ||
+                    pendingPauseFade_.load(std::memory_order_acquire);
                 return seekWorkerStop_.load(std::memory_order_acquire) ||
-                       (hasPendingSeek_.load(std::memory_order_acquire) &&
-                        seekFadeOutComplete_.load(std::memory_order_acquire));
+                       (anyPending && seekFadeOutComplete_.load(std::memory_order_acquire));
             });
             if (seekWorkerStop_.load(std::memory_order_acquire)) {
                 return;
@@ -256,40 +274,73 @@ void AudioEngine::SeekWorkerLoop() {
             gen = seekGeneration_.load(std::memory_order_acquire);
         }
 
-        // Perform the actual decoder seek while audio output is smoothly at exact 0.0f silence
+        // Perform the actual decoder seek / pause / end transition while audio output is smoothly at exact 0.0f silence
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (seekGeneration_.load(std::memory_order_acquire) == gen &&
-                hasPendingSeek_.load(std::memory_order_acquire)) {
+            if (seekGeneration_.load(std::memory_order_acquire) == gen) {
                 ma_sound* cur = sounds_[activeSlot_];
-                const double targetSec = std::clamp(
-                    pendingSeekSeconds_.load(std::memory_order_acquire),
-                    0.0,
-                    std::max(0.0, cachedDurationSeconds_));
-                if (hasSound_ && cur && !slotFadingOut_[activeSlot_]) {
-                    ma_uint32 sampleRate = 0;
-                    if (ma_sound_get_data_format(cur, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS && sampleRate > 0) {
-                        const ma_uint64 targetFrame = static_cast<ma_uint64>(targetSec * static_cast<double>(sampleRate));
-                        const bool wasPlaying = isPlaying_;
-                        suppressEndedCheck_ = true;
-                        {
-                            std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+                const bool doEnd = pendingSeekEndFade_.exchange(false, std::memory_order_acq_rel);
+                const bool doPause = pendingPauseFade_.exchange(false, std::memory_order_acq_rel);
+                const bool doSeek = hasPendingSeek_.load(std::memory_order_acquire);
+
+                if (doEnd) {
+                    hasPendingSeek_.store(false, std::memory_order_release);
+                    suppressEndedCheck_ = true;
+                    {
+                        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+                        if (hasSound_ && cur && !slotFadingOut_[activeSlot_]) {
                             ma_sound_stop(cur);
-                            prevOut_[0] = 0.0f;
-                            prevOut_[1] = 0.0f;
-                            declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
-                            ma_sound_seek_to_pcm_frame(cur, targetFrame);
-                            if (wasPlaying) {
-                                ma_sound_start(cur);
-                                if (ma_sound_at_end(cur) || (cachedDurationSeconds_ > 0.5 && targetSec >= cachedDurationSeconds_ - 0.15)) {
-                                    seekRequestedEnd_.store(true, std::memory_order_release);
+                        }
+                        prevOut_[0] = 0.0f;
+                        prevOut_[1] = 0.0f;
+                        isPlaying_ = false;
+                    }
+                    suppressEndedCheck_ = false;
+                    seekRequestedEnd_.store(true, std::memory_order_release);
+                } else if (doPause) {
+                    hasPendingSeek_.store(false, std::memory_order_release);
+                    suppressEndedCheck_ = true;
+                    {
+                        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+                        if (hasSound_ && cur && !slotFadingOut_[activeSlot_]) {
+                            ma_sound_stop(cur);
+                        }
+                        prevOut_[0] = 0.0f;
+                        prevOut_[1] = 0.0f;
+                        isPlaying_ = false;
+                    }
+                    suppressEndedCheck_ = false;
+                } else if (doSeek) {
+                    const double targetSec = std::clamp(
+                        pendingSeekSeconds_.load(std::memory_order_acquire),
+                        0.0,
+                        std::max(0.0, cachedDurationSeconds_));
+                    if (hasSound_ && cur && !slotFadingOut_[activeSlot_]) {
+                        ma_uint32 sampleRate = 0;
+                        if (ma_sound_get_data_format(cur, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS && sampleRate > 0) {
+                            const ma_uint64 targetFrame = static_cast<ma_uint64>(targetSec * static_cast<double>(sampleRate));
+                            const bool wasPlaying = isPlaying_;
+                            suppressEndedCheck_ = true;
+                            {
+                                std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+                                ma_sound_stop(cur);
+                                prevOut_[0] = 0.0f;
+                                prevOut_[1] = 0.0f;
+                                declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
+                                ma_sound_seek_to_pcm_frame(cur, targetFrame);
+                                if (wasPlaying) {
+                                    ma_sound_start(cur);
+                                    if (ma_sound_at_end(cur) || (cachedDurationSeconds_ > 0.5 && targetSec >= cachedDurationSeconds_ - 0.15)) {
+                                        seekRequestedEnd_.store(true, std::memory_order_release);
+                                    }
                                 }
                             }
+                            suppressEndedCheck_ = false;
                         }
-                        suppressEndedCheck_ = false;
                     }
+                    hasPendingSeek_.store(false, std::memory_order_release);
                 }
-                hasPendingSeek_.store(false, std::memory_order_release);
+
                 seekFadeOutComplete_.store(false, std::memory_order_release);
                 seekFadeOutRemaining_.store(0, std::memory_order_release);
                 mutedForSeek_.store(false, std::memory_order_release);
@@ -536,15 +587,21 @@ void AudioEngine::TogglePlayPause() {
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || slotFadingOut_[activeSlot_]) return;
 
-    if (isPlaying_) {
-        mutedForSeek_.store(true, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> cbLock(audioCbMutex_);
-            ma_sound_stop(cur);
-            isPlaying_ = false;
+    if (isPlaying_ && !pendingPauseFade_.load(std::memory_order_acquire)) {
+        // Clickless 15 ms fade-out inside RenderAudioFrames, then stop in SeekWorkerLoop
+        pendingSeekEndFade_.store(false, std::memory_order_release);
+        hasPendingSeek_.store(false, std::memory_order_release);
+        seekGeneration_.fetch_add(1, std::memory_order_release);
+        pendingPauseFade_.store(true, std::memory_order_release);
+        if (seekFadeOutRemaining_.load(std::memory_order_acquire) <= 0 &&
+            !seekFadeOutComplete_.load(std::memory_order_acquire)) {
+            seekFadeOutComplete_.store(false, std::memory_order_release);
+            seekFadeOutRemaining_.store(kSeekFadeOutSamples, std::memory_order_release);
         }
-        mutedForSeek_.store(false, std::memory_order_release);
+        seekCv_.notify_one();
     } else {
+        CancelPendingSeek();
+        mutedForSeek_.store(false, std::memory_order_release);
         std::lock_guard<std::mutex> cbLock(audioCbMutex_);
         if (ma_sound_at_end(cur)) {
             ma_sound_seek_to_pcm_frame(cur, 0);
@@ -562,19 +619,26 @@ void AudioEngine::Pause() {
     std::lock_guard<std::mutex> lock(mutex_);
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || !isPlaying_ || slotFadingOut_[activeSlot_]) return;
-    mutedForSeek_.store(true, std::memory_order_release);
-    {
-        std::lock_guard<std::mutex> cbLock(audioCbMutex_);
-        ma_sound_stop(cur);
-        isPlaying_ = false;
+    if (pendingPauseFade_.load(std::memory_order_acquire)) return;
+    pendingSeekEndFade_.store(false, std::memory_order_release);
+    hasPendingSeek_.store(false, std::memory_order_release);
+    seekGeneration_.fetch_add(1, std::memory_order_release);
+    pendingPauseFade_.store(true, std::memory_order_release);
+    if (seekFadeOutRemaining_.load(std::memory_order_acquire) <= 0 &&
+        !seekFadeOutComplete_.load(std::memory_order_acquire)) {
+        seekFadeOutComplete_.store(false, std::memory_order_release);
+        seekFadeOutRemaining_.store(kSeekFadeOutSamples, std::memory_order_release);
     }
-    mutedForSeek_.store(false, std::memory_order_release);
+    seekCv_.notify_one();
 }
 
 void AudioEngine::Resume() {
     std::lock_guard<std::mutex> lock(mutex_);
     ma_sound* cur = sounds_[activeSlot_];
-    if (!hasSound_ || !cur || isPlaying_ || slotFadingOut_[activeSlot_]) return;
+    if (!hasSound_ || !cur || slotFadingOut_[activeSlot_]) return;
+    if (isPlaying_ && !pendingPauseFade_.load(std::memory_order_acquire)) return;
+    CancelPendingSeek();
+    mutedForSeek_.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> cbLock(audioCbMutex_);
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
@@ -600,6 +664,7 @@ void AudioEngine::Stop() {
     }
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
+    fftRing_.fill(0.0f);
     declickFadeInSamples_.store(0, std::memory_order_relaxed);
     mutedForSeek_.store(false, std::memory_order_release);
 }
@@ -610,13 +675,28 @@ void AudioEngine::SeekSeconds(double seconds) {
     if (!hasSound_ || !cur || slotFadingOut_[activeSlot_]) return;
 
     const double clamped = std::clamp(seconds, 0.0, std::max(0.0, cachedDurationSeconds_));
-    // If user scrubs right to the end of the track, trigger normal track-end advancement instead of stalling on pause.
+    // If user scrubs right to the end of the track, run a smooth 15 ms fade-out first so there is zero click.
     if (cachedDurationSeconds_ > 0.5 && clamped >= cachedDurationSeconds_ - 0.15) {
-        CancelPendingSeek();
-        seekRequestedEnd_.store(true, std::memory_order_release);
+        if (!isPlaying_) {
+            CancelPendingSeek();
+            seekRequestedEnd_.store(true, std::memory_order_release);
+            return;
+        }
+        hasPendingSeek_.store(false, std::memory_order_release);
+        pendingPauseFade_.store(false, std::memory_order_release);
+        seekGeneration_.fetch_add(1, std::memory_order_release);
+        pendingSeekEndFade_.store(true, std::memory_order_release);
+        if (seekFadeOutRemaining_.load(std::memory_order_acquire) <= 0 &&
+            !seekFadeOutComplete_.load(std::memory_order_acquire)) {
+            seekFadeOutComplete_.store(false, std::memory_order_release);
+            seekFadeOutRemaining_.store(kSeekFadeOutSamples, std::memory_order_release);
+        }
+        seekCv_.notify_one();
         return;
     }
     seekRequestedEnd_.store(false, std::memory_order_release);
+    pendingSeekEndFade_.store(false, std::memory_order_release);
+    pendingPauseFade_.store(false, std::memory_order_release);
 
     if (!isPlaying_) {
         // Paused: seek immediately without audible click, arm fade-in for next Resume()
@@ -633,7 +713,7 @@ void AudioEngine::SeekSeconds(double seconds) {
         return;
     }
 
-    // Playing: coalesce rapid scrubbing and trigger a clickless 10 ms fade-out -> silent seek -> 12 ms fade-in
+    // Playing: coalesce rapid scrubbing and trigger a clickless 15 ms fade-out -> silent seek -> 15 ms fade-in
     pendingSeekSeconds_.store(clamped, std::memory_order_release);
     seekGeneration_.fetch_add(1, std::memory_order_release);
     hasPendingSeek_.store(true, std::memory_order_release);
@@ -670,12 +750,33 @@ bool AudioEngine::IsNormalizationEnabled() const {
 
 bool AudioEngine::IsPlaying() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return isPlaying_;
+    return isPlaying_ && !pendingPauseFade_.load(std::memory_order_acquire);
 }
 
 bool AudioEngine::HasActiveSound() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return hasSound_;
+}
+
+bool AudioEngine::IsOutputActive() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return hasSound_ && isPlaying_ && !pendingPauseFade_.load(std::memory_order_acquire) &&
+           !pendingSeekEndFade_.load(std::memory_order_acquire);
+}
+
+void AudioEngine::CopyRecentPcmSamples(float* outSamples, size_t count, int& outSampleRate) const {
+    outSampleRate = static_cast<int>(engineSampleRate_.load(std::memory_order_relaxed));
+    if (!outSamples || count == 0) return;
+    if (count > kFftRingSize) {
+        std::memset(outSamples, 0, count * sizeof(float));
+        count = kFftRingSize;
+    }
+    const uint32_t wp = fftWritePos_.load(std::memory_order_acquire);
+    const uint32_t mask = static_cast<uint32_t>(kFftRingSize - 1);
+    const uint32_t start = wp - static_cast<uint32_t>(count);
+    for (size_t i = 0; i < count; ++i) {
+        outSamples[i] = fftRing_[(start + static_cast<uint32_t>(i)) & mask];
+    }
 }
 
 double AudioEngine::GetCurrentSeconds() const {

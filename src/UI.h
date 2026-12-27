@@ -129,6 +129,11 @@ private:
     std::string PickSavePlaylistDialog();
     void RevealInExplorer(const std::string& utf8FilePath);
     const TrackItem* FindTrackByPath(const std::string& utf8Path) const;
+    const TrackItem* GetCurrentTrackItem() const;
+    void UpdateFallbackCurrentTrack(const std::string& filePath, const TrackItem* hint = nullptr);
+    std::string CurrentSearchScopeKey() const;
+    void SyncSearchScopeIfNeeded();
+    void PersistVolumeSetting(bool immediate = false);
     bool DoesTrackQualifyForStats(const TrackItem& tr, double realSec, bool atNaturalEnd = false) const;
     void HandleListenLaterTrackCompleted(const std::string& filePath, double listenedSec, double durationSec, bool reachedNaturalEnd);
 
@@ -147,6 +152,10 @@ private:
     std::function<void()> onDragMiniWindow_;
     bool miniModeActive_ = false;
     bool miniVolumePopupOpen_ = false;
+    bool miniQueuePopupOpen_ = false;
+    bool miniDragging_ = false;
+    POINT miniDragStartCursor_{ 0, 0 };
+    RECT miniDragStartWin_{ 0, 0, 0, 0 };
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
@@ -243,6 +252,8 @@ private:
 
     std::string searchText_;
     std::string searchLower_;
+    std::unordered_map<std::string, std::string> perTabSearchText_;
+    std::string lastSearchScopeKey_;
     SearchField searchField_ = SearchField::All;
     bool focusSearchRequested_ = false;
 
@@ -290,6 +301,12 @@ private:
     float volume_ = 0.75f;
     float lastNonZeroVolume_ = 0.75f;
     bool muted_ = false;
+    bool initialVolumeApplied_ = false;
+    bool volumeSaveDirty_ = false;
+    float volumeSaveDebounceTimer_ = 0.0f;
+
+    TrackItem fallbackCurrentTrack_;
+    bool hasFallbackCurrentTrack_ = false;
 
     // 144 FPS DeltaTime UI animation state
     std::unordered_map<unsigned int, float> hoverAnim_;

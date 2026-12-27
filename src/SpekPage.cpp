@@ -1,5 +1,6 @@
 #include "SpekPage.h"
 
+#include "AudioEngine.h"
 #include "Models.h"
 #include "TextureCache.h"
 
@@ -678,12 +679,138 @@ SpekPage::AnalysisResult SpekPage::ComputeAnalysis(
     return out;
 }
 
+void SpekPage::UpdateLiveSpectrum(AudioEngine* audio, float dt) {
+    if (!liveInitialized_) {
+        liveCurveDb_.assign(kLogCurvePoints, kMinPlotDb);
+        livePcmBuf_.assign(kFftSize, 0.0f);
+        liveRe_.assign(kFftSize, 0.0f);
+        liveIm_.assign(kFftSize, 0.0f);
+        liveHann_.resize(kFftSize);
+        for (int i = 0; i < kFftSize; ++i) {
+            liveHann_[i] = 0.5f * (1.0f - std::cos(static_cast<float>(2.0 * kPi * i / (kFftSize - 1))));
+        }
+        liveInitialized_ = true;
+    }
+
+    const bool playing = (audio && audio->IsOutputActive());
+    if (!playing) {
+        // Gentle exponential decay back to floor when paused/stopped
+        const float decay = std::exp(-dt * 4.5f);
+        bool anyAboveFloor = false;
+        for (float& v : liveCurveDb_) {
+            v = kMinPlotDb + (v - kMinPlotDb) * decay;
+            if (v > kMinPlotDb + 0.6f) anyAboveFloor = true;
+        }
+        liveHasSignal_ = anyAboveFloor;
+        return;
+    }
+
+    int sampleRate = 44100;
+    audio->CopyRecentPcmSamples(livePcmBuf_.data(), kFftSize, sampleRate);
+    if (sampleRate < 8000) sampleRate = 44100;
+
+    float rmsAcc = 0.0f;
+    for (int i = 0; i < kFftSize; ++i) {
+        const float s = livePcmBuf_[i];
+        rmsAcc += s * s;
+        liveRe_[i] = s * liveHann_[i];
+        liveIm_[i] = 0.0f;
+    }
+    const float rms = std::sqrt(rmsAcc / static_cast<float>(kFftSize));
+    if (rms < 1e-5f && !liveHasSignal_) {
+        return;
+    }
+
+    ComputeRadix2Fft(liveRe_, liveIm_);
+
+    const float fftNorm = 2.0f / (static_cast<float>(kFftSize) * 0.5f);
+    const float binFreqHz = static_cast<float>(sampleRate) / static_cast<float>(kFftSize);
+
+    std::vector<float> magPower(kHalfBins + 1, 0.0f);
+    for (int b = 0; b <= kHalfBins; ++b) {
+        const float mag = std::sqrt(liveRe_[b] * liveRe_[b] + liveIm_[b] * liveIm_[b]) * fftNorm;
+        magPower[b] = mag * mag;
+    }
+
+    // Map FFT bins onto 320 log-frequency points (20 Hz .. 20 kHz)
+    std::vector<float> targetDb(kLogCurvePoints, kMinPlotDb);
+    for (int i = 0; i < kLogCurvePoints; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(kLogCurvePoints - 1);
+        const float freq = kMinLogFreq * std::pow(kMaxLogFreq / kMinLogFreq, u);
+        const float nextFreq = kMinLogFreq * std::pow(kMaxLogFreq / kMinLogFreq, std::min(1.0f, u + 1.0f / static_cast<float>(kLogCurvePoints - 1)));
+        const float fLow = std::max(kMinLogFreq * 0.85f, freq * 0.92f);
+        const float fHigh = std::max(nextFreq, freq * 1.08f);
+        const float exactCenter = std::clamp(freq / binFreqHz, 1.0f, static_cast<float>(kHalfBins));
+        const int bLo = std::clamp(static_cast<int>(fLow / binFreqHz), 1, kHalfBins);
+        const int bHi = std::clamp(static_cast<int>(std::ceil(fHigh / binFreqHz)), bLo, kHalfBins);
+
+        float valPwr = 0.0f;
+        if (bHi - bLo <= 1) {
+            const int b0 = static_cast<int>(exactCenter);
+            const int b1 = std::min(kHalfBins, b0 + 1);
+            const float a = exactCenter - static_cast<float>(b0);
+            valPwr = magPower[b0] * (1.0f - a) + magPower[b1] * a;
+        } else {
+            // Blend peak and average so both kick drums and crisp highs respond faithfully
+            float sum = 0.0f;
+            float peak = 0.0f;
+            for (int b = bLo; b <= bHi; ++b) {
+                sum += magPower[b];
+                if (magPower[b] > peak) peak = magPower[b];
+            }
+            const float avg = sum / static_cast<float>(bHi - bLo + 1);
+            valPwr = avg * 0.65f + peak * 0.35f;
+        }
+        const float db = 10.0f * std::log10(std::max(valPwr, 1e-10f)) + 7.5f;
+        targetDb[i] = std::clamp(db, kMinPlotDb, kMaxPlotDb);
+    }
+
+    // Two-pass spatial Gaussian smoothing for silk-smooth contour matching reference video
+    std::vector<float> smoothDb(kLogCurvePoints, kMinPlotDb);
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto& src = (pass == 0) ? targetDb : smoothDb;
+        std::vector<float> dst(kLogCurvePoints, kMinPlotDb);
+        for (int i = 0; i < kLogCurvePoints; ++i) {
+            float acc = 0.0f;
+            float wSum = 0.0f;
+            for (int k = -4; k <= 4; ++k) {
+                const int j = std::clamp(i + k, 0, kLogCurvePoints - 1);
+                const float w = std::exp(-0.20f * static_cast<float>(k * k));
+                acc += src[j] * w;
+                wSum += w;
+            }
+            dst[i] = std::clamp(acc / wSum, kMinPlotDb, kMaxPlotDb);
+        }
+        smoothDb.swap(dst);
+    }
+
+    // Fast attack / smooth release ballistics for fluid 144 FPS motion
+    const float attackAlpha = 1.0f - std::exp(-dt * 28.0f);
+    const float releaseAlpha = 1.0f - std::exp(-dt * 7.5f);
+    bool anySignal = false;
+    for (int i = 0; i < kLogCurvePoints; ++i) {
+        const float tgt = smoothDb[i];
+        const float cur = liveCurveDb_[i];
+        const float a = (tgt > cur) ? attackAlpha : releaseAlpha;
+        const float next = cur + (tgt - cur) * a;
+        liveCurveDb_[i] = std::clamp(next, kMinPlotDb, kMaxPlotDb);
+        if (liveCurveDb_[i] > kMinPlotDb + 0.8f) anySignal = true;
+    }
+    liveHasSignal_ = anySignal;
+}
+
 void SpekPage::Render(
     HWND hwnd,
     TextureCache& textures,
     const std::string& currentPlayingPath,
-    const SpekPageFonts& fonts) {
+    const SpekPageFonts& fonts,
+    AudioEngine* audio) {
     UploadPendingTextureIfReady(textures.GetDevice());
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.001f, 0.05f);
+    const bool liveActive = (audio && audio->IsOutputActive());
+    if (viewMode_ == ViewMode::Spectrum) {
+        UpdateLiveSpectrum(audio, dt);
+    }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     if (avail.x < 120.0f || avail.y < 120.0f) return;
@@ -823,7 +950,9 @@ void SpekPage::Render(
     const float plotOuterW = std::max(80.0f, avail.x - 24.0f);
     const float plotOuterH = std::max(80.0f, avail.y - headerH - 22.0f);
 
-    if (analyzing_.load()) {
+    const bool showLiveCurveInEmpty = (viewMode_ == ViewMode::Spectrum && (liveActive || liveHasSignal_));
+
+    if (analyzing_.load() && viewMode_ == ViewMode::RealSpectrum) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
@@ -845,13 +974,17 @@ void SpekPage::Render(
         return;
     }
 
-    if (!hasData_) {
+    if (!hasData_ && !showLiveCurveInEmpty) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
         const float cy = plotOuterY + plotOuterH * 0.5f;
-        const char* emptyTitle = u8"SPEK — анализатор качества аудио";
-        const char* emptySub = u8"Анализ запускается только вручную: нажмите «Проверить текущий трек» или «Выбрать аудио...».";
+        const char* emptyTitle = (viewMode_ == ViewMode::Spectrum)
+            ? u8"SPECTRUM — живой анализатор спектра"
+            : u8"REAL SPECTRUM — полная спектрограмма файла";
+        const char* emptySub = (viewMode_ == ViewMode::Spectrum)
+            ? u8"Включите любой трек для живого графика или нажмите «Проверить текущий трек»."
+            : u8"Анализ запускается вручную: нажмите «Проверить текущий трек» или «Выбрать аудио...».";
         const ImVec2 etSz = fHeader->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, emptyTitle);
         const ImVec2 esSz = fBody->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, emptySub);
         dl->AddText(fHeader, 18.0f, ImVec2(cx - etSz.x * 0.5f, cy - 22.0f), ToU32(ColTextPrimary), emptyTitle);
@@ -859,13 +992,27 @@ void SpekPage::Render(
         return;
     }
 
-    if (!activeResult_.ok) {
+    if (viewMode_ == ViewMode::RealSpectrum && hasData_ && !activeResult_.ok) {
         dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
         dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColVerdictBadBorder), 8.0f, 0, 1.0f);
         const float cx = plotOuterX + plotOuterW * 0.5f;
         const float cy = plotOuterY + plotOuterH * 0.5f;
         const ImVec2 eSz = fBold->CalcTextSizeA(14.5f, FLT_MAX, 0.0f, activeResult_.errorMessage.c_str());
         dl->AddText(fBold, 14.5f, ImVec2(cx - eSz.x * 0.5f, cy - eSz.y * 0.5f), ToU32(ColVerdictBadBorder), activeResult_.errorMessage.c_str());
+        return;
+    }
+
+    if (viewMode_ == ViewMode::RealSpectrum && !hasData_) {
+        dl->AddRectFilled(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBgPlot), 8.0f);
+        dl->AddRect(ImVec2(plotOuterX, plotOuterY), ImVec2(plotOuterX + plotOuterW, plotOuterY + plotOuterH), ToU32(ColBorder), 8.0f, 0, 1.0f);
+        const float cx = plotOuterX + plotOuterW * 0.5f;
+        const float cy = plotOuterY + plotOuterH * 0.5f;
+        const char* emptyTitle = u8"REAL SPECTRUM — полная спектрограмма файла";
+        const char* emptySub = u8"Нажмите «Проверить текущий трек» или «Выбрать аудио...» для построения спектрограммы.";
+        const ImVec2 etSz = fHeader->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, emptyTitle);
+        const ImVec2 esSz = fBody->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, emptySub);
+        dl->AddText(fHeader, 18.0f, ImVec2(cx - etSz.x * 0.5f, cy - 22.0f), ToU32(ColTextPrimary), emptyTitle);
+        dl->AddText(fBody, 14.0f, ImVec2(cx - esSz.x * 0.5f, cy + 8.0f), ToU32(ColTextSecond), emptySub);
         return;
     }
 
@@ -922,8 +1069,9 @@ void SpekPage::Render(
             dl->AddText(fSmall, 12.0f, ImVec2(lx, py1 + 6.0f), ToU32(ColTextMuted), ft.lbl);
         }
 
-        // Smooth translucent blue area fill + crisp cyan-blue stroke matching Video 3
-        const auto& curve = activeResult_.logCurveDb;
+        // Real-time live FFT curve while playing, or analyzed static curve when paused/stopped
+        const bool useLiveCurve = (liveActive || liveHasSignal_ || !hasData_ || !activeResult_.ok) && liveCurveDb_.size() >= 2;
+        const auto& curve = useLiveCurve ? liveCurveDb_ : activeResult_.logCurveDb;
         if (curve.size() >= 2) {
             const size_t n = curve.size();
             std::vector<ImVec2> pts(n);

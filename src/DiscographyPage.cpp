@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -719,6 +720,33 @@ int DiscographyPage::GetTrackMaxPercent(const std::string& filePath) const {
     return (it != trackMaxPercent_.end()) ? std::clamp(it->second, 0, 100) : 0;
 }
 
+bool DiscographyPage::LookupTrackInfo(const std::string& filePath, TrackItem& outTrack) const {
+    if (filePath.empty()) return false;
+    const std::string targetNorm = TextUtil::NormalizePathForCompare(filePath);
+    for (const auto& disc : discographies_) {
+        for (const auto& rel : disc.releases) {
+            for (const auto& tr : rel.tracks) {
+                if (TextUtil::NormalizePathForCompare(tr.filePath) == targetNorm) {
+                    outTrack = TrackItem{};
+                    outTrack.filePath = tr.filePath;
+                    outTrack.title = tr.title.empty() ? fs::path(TextUtil::Utf8ToWide(tr.filePath)).stem().u8string() : tr.title;
+                    outTrack.artist = !tr.artist.empty() ? tr.artist : (!rel.artist.empty() ? rel.artist : disc.artistName);
+                    outTrack.album = rel.title;
+                    outTrack.coverPath = !rel.coverPath.empty() ? rel.coverPath : disc.avatarPath;
+                    outTrack.durationSeconds = tr.durationSeconds;
+                    outTrack.durationText = tr.durationText;
+                    outTrack.year = rel.year;
+                    outTrack.titleLower = TextUtil::ToLowerUtf8(outTrack.title);
+                    outTrack.artistLower = TextUtil::ToLowerUtf8(outTrack.artist);
+                    outTrack.albumLower = TextUtil::ToLowerUtf8(outTrack.album);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool DiscographyPage::ReplaceTrackAudioFile(
     HWND hwnd,
     ArtistDiscography& disc,
@@ -1265,42 +1293,44 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
 
             const float bInnerW = std::max(180.0f, ImGui::GetContentRegionAvail().x);
             const char* kBonusBtnLbl = u8"Выбрать бонусные треки...";
-            const float bBtnW = std::min(bInnerW * 0.52f, std::max(204.0f, fSmall->CalcTextSizeA(fSmall->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 28.0f));
-            const float bBtnH = std::max(30.0f, std::ceil(smallLineH + 10.0f));
+            const float bBtnW = std::min(bInnerW * 0.52f, std::max(216.0f, fSmall->CalcTextSizeA(fSmall->FontSize, 600.0f, 0.0f, kBonusBtnLbl).x + 28.0f));
+            const float bBtnH = std::max(32.0f, std::ceil(smallLineH + 12.0f));
+            const float boldLineH = fBold->FontSize;
+            const float bRowH = std::max(bBtnH, boldLineH + 8.0f);
+            const float bRowTop = ImGui::GetCursorPosY();
 
-            if (ImGui::BeginTable("##BonusHdrTbl", 2, ImGuiTableFlags_SizingStretchProp, ImVec2(bInnerW, 0.0f))) {
-                ImGui::TableSetupColumn("lbl", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("btn", ImGuiTableColumnFlags_WidthFixed, bBtnW + 4.0f);
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::AlignTextToFramePadding();
-                ImGui::PushFont(fBold);
-                ImGui::TextColored(ColBonusText, u8"Бонусные треки к этому альбому");
-                ImGui::PopFont();
+            // Left label strictly vertically centered against the button
+            const float lblY = bRowTop + (bRowH - boldLineH) * 0.5f;
+            ImGui::SetCursorPosY(lblY);
+            ImGui::PushFont(fBold);
+            ImGui::TextColored(ColBonusText, u8"Бонусные треки к этому альбому");
+            ImGui::PopFont();
 
-                ImGui::TableSetColumnIndex(1);
-                ImGui::PushStyleColor(ImGuiCol_Button, ColBonusBg);
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.24f, 0.08f, 0.95f));
-                ImGui::PushStyleColor(ImGuiCol_Border, ColBonusBorder);
-                ImGui::PushStyleColor(ImGuiCol_Text, ColBonusText);
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 0.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-                ImGui::PushFont(fSmall);
-                if (ImGui::Button(u8"Выбрать бонусные треки...##PickBonus", ImVec2(bBtnW, bBtnH))) {
-                    const auto pickedFiles = PickMultipleAudioFilesWin32(hwnd);
-                    for (const auto& f : pickedFiles) {
-                        if (std::find(si.bonusTrackPaths.begin(), si.bonusTrackPaths.end(), f) == si.bonusTrackPaths.end()) {
-                            si.bonusTrackPaths.push_back(f);
-                        }
+            // Right button strictly vertically centered inside the same row
+            const float btnX = ImGui::GetCursorPosX() + std::max(8.0f, bInnerW - bBtnW);
+            ImGui::SetCursorPos(ImVec2(btnX, bRowTop + (bRowH - bBtnH) * 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ColBonusBg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.24f, 0.08f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ColBonusBorder);
+            ImGui::PushStyleColor(ImGuiCol_Text, ColBonusText);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+            ImGui::PushFont(fSmall);
+            if (ImGui::Button(u8"Выбрать бонусные треки...##PickBonus", ImVec2(bBtnW, bBtnH))) {
+                const auto pickedFiles = PickMultipleAudioFilesWin32(hwnd);
+                for (const auto& f : pickedFiles) {
+                    if (std::find(si.bonusTrackPaths.begin(), si.bonusTrackPaths.end(), f) == si.bonusTrackPaths.end()) {
+                        si.bonusTrackPaths.push_back(f);
                     }
                 }
-                ImGui::PopFont();
-                ImGui::PopStyleVar(4);
-                ImGui::PopStyleColor(4);
-                ImGui::EndTable();
             }
+            ImGui::PopFont();
+            ImGui::PopStyleVar(4);
+            ImGui::PopStyleColor(4);
+
+            ImGui::SetCursorPosY(bRowTop + bRowH + 4.0f);
 
             ImGui::PushFont(fSmall);
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + bInnerW);
@@ -1369,7 +1399,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PushFont(fSmall);
             ImGui::TextColored(ColTextPrimary, "%s", title);
             ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            ImGui::Dummy(ImVec2(0.0f, 7.0f));
 
             const float inputW = std::max(140.0f, innerW - browseW - 10.0f);
             ImGui::PushStyleColor(ImGuiCol_FrameBg, ColInputBg);
@@ -1401,7 +1431,7 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::PopStyleVar(4);
             ImGui::PopStyleColor(3);
 
-            ImGui::Dummy(ImVec2(0.0f, 12.0f));
+            ImGui::Dummy(ImVec2(0.0f, 15.0f));
             ImGui::PopID();
         };
 
@@ -1601,13 +1631,13 @@ void DiscographyPage::Render(
                         cardBodyH += 28.0f;
                         hasAny = true;
                     }
-                    cardBodyH += 62.0f;
+                    cardBodyH += 66.0f;
                     if (expandedReleaseKeys_.count(rel.key)) {
-                        cardBodyH += static_cast<float>(rel.tracks.size()) * 34.0f + 8.0f;
+                        cardBodyH += static_cast<float>(rel.tracks.size()) * 38.0f + 10.0f;
                     }
                 }
             }
-            cardBodyH += 16.0f;
+            cardBodyH += 18.0f;
 
             ImGui::SetCursorPosX(padX);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgPanel);
@@ -1632,11 +1662,10 @@ void DiscographyPage::Render(
             const std::string resolvedAvatar = ResolveCoverPath(disc.avatarPath, fallbackAudio);
             DrawCoverRounded(textures, cdl, resolvedAvatar, fallbackAudio, avMin, avMax, avSz * 0.5f);
 
-            const ImVec2 namePos(avMax.x + 14.0f, cPos.y + 21.0f);
-            ImGui::PushFont(fSub);
-            const ImVec2 nameSz = ImGui::CalcTextSize(disc.artistName.c_str());
-            cdl->AddText(fSub, 19.0f, namePos, ToU32(ColTextPrimary), disc.artistName.c_str());
-            ImGui::PopFont();
+            const float nameFontSz = fSub->FontSize;
+            const ImVec2 namePos(avMax.x + 14.0f, cPos.y + 12.0f + (avSz - nameFontSz) * 0.5f);
+            const ImVec2 nameSz = fSub->CalcTextSizeA(nameFontSz, FLT_MAX, 0.0f, disc.artistName.c_str());
+            cdl->AddText(fSub, nameFontSz, namePos, ToU32(ColTextPrimary), disc.artistName.c_str());
 
             char statsBuf[256];
             std::snprintf(statsBuf, sizeof(statsBuf),
@@ -1644,10 +1673,11 @@ void DiscographyPage::Render(
                 pctAll, totalListened, totalTracks,
                 pctMain, primaryListened, primaryTracks,
                 pctExtra, extraListened, extraTracks);
-            const float contBtnW = 248.0f;
+            const float contBtnW = 264.0f;
             const float statsX = namePos.x + nameSz.x + 16.0f;
             const float statsMaxW = std::max(80.0f, cPos.x + 16.0f + cW - contBtnW - 14.0f - statsX);
-            DrawClippedText(cdl, fSmall, 13.5f, ImVec2(statsX, cPos.y + 24.0f), statsMaxW, ToU32(ColTextSecond), statsBuf);
+            const float smallSz = fSmall->FontSize;
+            DrawClippedText(cdl, fSmall, smallSz, ImVec2(statsX, cPos.y + 12.0f + (avSz - smallSz) * 0.5f), statsMaxW, ToU32(ColTextSecond), statsBuf);
 
             // Continue from first unlistened track
             const float contX = 16.0f + cW - contBtnW;
@@ -1707,7 +1737,7 @@ void DiscographyPage::Render(
                     const int relPct = relTotal > 0 ? static_cast<int>(std::llround(100.0 * relListened / relTotal)) : 0;
 
                     ImGui::PushID(rel.key.c_str());
-                    const float relRowH = 56.0f;
+                    const float relRowH = 60.0f;
                     const ImVec2 rMin(cPos.x + 16.0f, cPos.y + curY);
                     const ImVec2 rMax(rMin.x + cW, rMin.y + relRowH);
 
@@ -1732,20 +1762,23 @@ void DiscographyPage::Render(
                     // Expand chevron centered vertically
                     DrawExpandTriangle(cdl, ImVec2(rMin.x + 16.0f, rMin.y + relRowH * 0.5f), isExp, ToU32(ColTextSecond));
 
-                    // 44x44 rounded cover (rounding 6px) with guaranteed embedded-cover extraction fallback
+                    // 46x46 rounded cover (rounding 6px) with guaranteed embedded-cover extraction fallback
                     const std::string relAudioFallback = rel.tracks.empty() ? std::string{} : rel.tracks.front().filePath;
                     const std::string resolvedRelCover = ResolveCoverPath(rel.coverPath, relAudioFallback);
-                    const ImVec2 covMin(rMin.x + 32.0f, rMin.y + 6.0f);
-                    const ImVec2 covMax(covMin.x + 44.0f, covMin.y + 44.0f);
+                    const ImVec2 covMin(rMin.x + 32.0f, rMin.y + 7.0f);
+                    const ImVec2 covMax(covMin.x + 46.0f, covMin.y + 46.0f);
                     DrawCoverRounded(textures, cdl, resolvedRelCover, relAudioFallback, covMin, covMax, 6.0f);
 
-                    // Right progress cluster: badge | year | bar | X% (a/b)
+                    // Right progress cluster: crisp unscaled fonts (badge | year | bar | X% (a/b))
+                    const float badgeFontSz = fSmall->FontSize;
+                    const float infoFontSz = fSmall->FontSize;
+                    const float relTitleSz = fBold->FontSize;
                     const BadgeStyle bs = GetCategoryBadge(rel.category);
-                    const float progTextW = 78.0f;
-                    const float barW = std::clamp(cW * 0.14f, 80.0f, 150.0f);
-                    const float yearW = 42.0f;
-                    const float badgeTextW = fSmall->CalcTextSizeA(11.5f, 200.0f, 0.0f, bs.label).x;
-                    const float badgeW = badgeTextW + 18.0f;
+                    const float progTextW = 92.0f;
+                    const float barW = std::clamp(cW * 0.14f, 84.0f, 150.0f);
+                    const float yearW = 48.0f;
+                    const float badgeTextW = fSmall->CalcTextSizeA(badgeFontSz, 240.0f, 0.0f, bs.label).x;
+                    const float badgeW = badgeTextW + 20.0f;
 
                     const float progTextRight = rMax.x - 14.0f;
                     const float barRight = progTextRight - progTextW - 10.0f;
@@ -1753,27 +1786,28 @@ void DiscographyPage::Render(
                     const float yearLeft = barLeft - yearW - 8.0f;
                     const float badgeLeft = yearLeft - badgeW - 12.0f;
 
-                    // Album title
+                    // Album title (crisp unscaled bold font)
                     const float titleX = covMax.x + 14.0f;
                     const float titleMaxW = std::max(80.0f, badgeLeft - titleX - 12.0f);
-                    DrawClippedText(cdl, fBold, 15.0f, ImVec2(titleX, rMin.y + 19.0f), titleMaxW, ToU32(ColTextPrimary), rel.title.c_str());
+                    DrawClippedText(cdl, fBold, relTitleSz, ImVec2(titleX, rMin.y + (relRowH - relTitleSz) * 0.5f), titleMaxW, ToU32(ColTextPrimary), rel.title.c_str());
 
-                    // Type badge
-                    const ImVec2 bMin(badgeLeft, rMin.y + 17.0f);
-                    const ImVec2 bMax(badgeLeft + badgeW, rMin.y + 39.0f);
+                    // Type badge (crisp unscaled small font)
+                    const float badgeH = badgeFontSz + 10.0f;
+                    const ImVec2 bMin(badgeLeft, rMin.y + (relRowH - badgeH) * 0.5f);
+                    const ImVec2 bMax(badgeLeft + badgeW, bMin.y + badgeH);
                     cdl->AddRectFilled(bMin, bMax, bs.bg, 4.0f);
                     cdl->AddRect(bMin, bMax, bs.border, 4.0f, 0, 1.0f);
-                    cdl->AddText(fSmall, 11.5f, ImVec2(bMin.x + 9.0f, bMin.y + 4.0f), bs.text, bs.label);
+                    cdl->AddText(fSmall, badgeFontSz, ImVec2(bMin.x + 10.0f, bMin.y + (badgeH - badgeFontSz) * 0.5f - 0.5f), bs.text, bs.label);
 
                     // Release year
                     if (rel.year > 0) {
                         char yBuf[16];
                         std::snprintf(yBuf, sizeof(yBuf), "%d", rel.year);
-                        cdl->AddText(fSmall, 12.5f, ImVec2(yearLeft, rMin.y + 21.0f), ToU32(ColTextMuted), yBuf);
+                        cdl->AddText(fSmall, infoFontSz, ImVec2(yearLeft, rMin.y + (relRowH - infoFontSz) * 0.5f), ToU32(ColTextMuted), yBuf);
                     }
 
                     // Horizontal progress bar
-                    const float barY = rMin.y + 25.0f;
+                    const float barY = rMin.y + (relRowH - 6.0f) * 0.5f;
                     cdl->AddRectFilled(ImVec2(barLeft, barY), ImVec2(barRight, barY + 6.0f), IM_COL32(31, 41, 55, 255), 3.0f);
                     if (relTotal > 0 && relListened > 0) {
                         const float fillFrac = std::clamp(static_cast<float>(relListened) / static_cast<float>(relTotal), 0.0f, 1.0f);
@@ -1784,11 +1818,11 @@ void DiscographyPage::Render(
                     // Progress text "X% (listened/total)"
                     char pBuf[48];
                     std::snprintf(pBuf, sizeof(pBuf), "%d%% (%zu/%zu)", relPct, relListened, relTotal);
-                    const ImVec2 pSz = fSmall->CalcTextSizeA(12.5f, progTextW + 10.0f, 0.0f, pBuf);
-                    cdl->AddText(fSmall, 12.5f, ImVec2(progTextRight - pSz.x, rMin.y + 21.0f),
+                    const ImVec2 pSz = fSmall->CalcTextSizeA(infoFontSz, progTextW + 16.0f, 0.0f, pBuf);
+                    cdl->AddText(fSmall, infoFontSz, ImVec2(progTextRight - pSz.x, rMin.y + (relRowH - infoFontSz) * 0.5f),
                         ToU32(relListened >= relTotal && relTotal > 0 ? ColGreen : ColTextSecond), pBuf);
 
-                    curY += 62.0f;
+                    curY += 66.0f;
 
                     // Expanded tracks list
                     if (isExp) {
@@ -1803,15 +1837,16 @@ void DiscographyPage::Render(
                                 TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(tr.filePath));
 
                             ImGui::PushID(static_cast<int>(ti));
+                            const float trRowH = 36.0f;
                             const ImVec2 tMin(cPos.x + 36.0f, cPos.y + curY);
-                            const ImVec2 tMax(cPos.x + 16.0f + cW - 8.0f, tMin.y + 32.0f);
+                            const ImVec2 tMax(cPos.x + 16.0f + cW - 8.0f, tMin.y + trRowH);
                             const float tw = tMax.x - tMin.x;
 
                             ImGui::SetCursorPos(ImVec2(36.0f, curY));
                             ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.231f, 0.510f, 0.965f, 0.18f));
                             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.06f));
                             ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.231f, 0.510f, 0.965f, 0.25f));
-                            ImGui::Selectable("##DiscoTrackRow", isPlaying, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tw, 32.0f));
+                            ImGui::Selectable("##DiscoTrackRow", isPlaying, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tw, trRowH));
                             ImGui::PopStyleColor(3);
 
                             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -1841,77 +1876,82 @@ void DiscographyPage::Render(
                             }
 
                             const int trackPct = isDone ? 100 : GetTrackMaxPercent(tr.filePath);
+                            const float trMidY = tMin.y + trRowH * 0.5f;
+                            const float trSmallSz = fSmall->FontSize;
+                            const float trBodySz = fBody->FontSize;
 
                             // Listened status dot/check
                             if (isDone) {
-                                DrawVectorCheck(cdl, ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.5f, ToU32(ColGreen));
+                                DrawVectorCheck(cdl, ImVec2(tMin.x + 12.0f, trMidY), 4.8f, ToU32(ColGreen));
                             } else if (trackPct > 0) {
-                                cdl->AddCircleFilled(ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.0f, ToU32(ColAccent), 12);
+                                cdl->AddCircleFilled(ImVec2(tMin.x + 12.0f, trMidY), 4.2f, ToU32(ColAccent), 12);
                             } else {
-                                cdl->AddCircle(ImVec2(tMin.x + 12.0f, tMin.y + 16.0f), 4.0f, ToU32(ColTextMuted), 12, 1.2f);
+                                cdl->AddCircle(ImVec2(tMin.x + 12.0f, trMidY), 4.2f, ToU32(ColTextMuted), 12, 1.3f);
                             }
 
-                            // Track number
+                            // Track number (crisp unscaled small font)
                             char nBuf[16];
                             std::snprintf(nBuf, sizeof(nBuf), "%zu.", ti + 1);
-                            cdl->AddText(fSmall, 12.5f, ImVec2(tMin.x + 28.0f, tMin.y + 9.0f), ToU32(ColTextMuted), nBuf);
+                            cdl->AddText(fSmall, trSmallSz, ImVec2(tMin.x + 28.0f, trMidY - trSmallSz * 0.5f), ToU32(ColTextMuted), nBuf);
 
-                            // Duration right-aligned
-                            const ImVec2 dSz = fSmall->CalcTextSizeA(12.5f, 80.0f, 0.0f, tr.durationText.c_str());
-                            cdl->AddText(fSmall, 12.5f, ImVec2(tMax.x - 10.0f - dSz.x, tMin.y + 9.0f), ToU32(ColTextSecond), tr.durationText.c_str());
+                            // Duration right-aligned (crisp unscaled small font)
+                            const ImVec2 dSz = fSmall->CalcTextSizeA(trSmallSz, 96.0f, 0.0f, tr.durationText.c_str());
+                            cdl->AddText(fSmall, trSmallSz, ImVec2(tMax.x - 10.0f - dSz.x, trMidY - trSmallSz * 0.5f), ToU32(ColTextSecond), tr.durationText.c_str());
 
                             float rightLimit = tMax.x - 18.0f - dSz.x;
 
-                            // Per-track honest listen progress indicator (1..99% blue mini bar+badge, 100% green badge)
+                            // Per-track honest listen progress indicator (crisp unscaled small font)
+                            const float pillH = trSmallSz + 8.0f;
+                            const float pillTop = trMidY - pillH * 0.5f;
                             if (trackPct >= 100) {
                                 const char* doneLbl = u8"100% / Прослушано";
-                                const float dw = fSmall->CalcTextSizeA(10.5f, 180.0f, 0.0f, doneLbl).x + 14.0f;
-                                const ImVec2 dbMin(rightLimit - dw - 8.0f, tMin.y + 7.0f);
-                                const ImVec2 dbMax(rightLimit - 8.0f, tMin.y + 25.0f);
+                                const float dw = fSmall->CalcTextSizeA(trSmallSz, 220.0f, 0.0f, doneLbl).x + 16.0f;
+                                const ImVec2 dbMin(rightLimit - dw - 8.0f, pillTop);
+                                const ImVec2 dbMax(rightLimit - 8.0f, pillTop + pillH);
                                 cdl->AddRectFilled(dbMin, dbMax, IM_COL32(20, 83, 45, 220), 4.0f);
                                 cdl->AddRect(dbMin, dbMax, IM_COL32(34, 197, 94, 210), 4.0f, 0, 1.0f);
-                                cdl->AddText(fSmall, 10.5f, ImVec2(dbMin.x + 7.0f, dbMin.y + 2.5f), IM_COL32(134, 239, 172, 255), doneLbl);
+                                cdl->AddText(fSmall, trSmallSz, ImVec2(dbMin.x + 8.0f, pillTop + (pillH - trSmallSz) * 0.5f - 0.5f), IM_COL32(134, 239, 172, 255), doneLbl);
                                 rightLimit = dbMin.x - 8.0f;
                             } else if (trackPct > 0) {
                                 char pctLbl[16];
                                 std::snprintf(pctLbl, sizeof(pctLbl), "%d%%", trackPct);
-                                const float pctTxtW = fSmall->CalcTextSizeA(10.5f, 60.0f, 0.0f, pctLbl).x;
-                                const float miniBarW = 46.0f;
-                                const float pillW = miniBarW + pctTxtW + 18.0f;
-                                const ImVec2 pbMin(rightLimit - pillW - 8.0f, tMin.y + 7.0f);
-                                const ImVec2 pbMax(rightLimit - 8.0f, tMin.y + 25.0f);
+                                const float pctTxtW = fSmall->CalcTextSizeA(trSmallSz, 60.0f, 0.0f, pctLbl).x;
+                                const float miniBarW = 48.0f;
+                                const float pillW = miniBarW + pctTxtW + 20.0f;
+                                const ImVec2 pbMin(rightLimit - pillW - 8.0f, pillTop);
+                                const ImVec2 pbMax(rightLimit - 8.0f, pillTop + pillH);
                                 cdl->AddRectFilled(pbMin, pbMax, IM_COL32(23, 37, 64, 225), 4.0f);
                                 cdl->AddRect(pbMin, pbMax, IM_COL32(59, 130, 246, 175), 4.0f, 0, 1.0f);
-                                const float bx0 = pbMin.x + 6.0f;
-                                const float by0 = pbMin.y + 6.5f;
+                                const float bx0 = pbMin.x + 7.0f;
+                                const float by0 = trMidY - 2.5f;
                                 cdl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + miniBarW, by0 + 5.0f), IM_COL32(30, 41, 59, 255), 2.5f);
                                 const float fillW = miniBarW * std::clamp(static_cast<float>(trackPct) / 100.0f, 0.05f, 1.0f);
                                 cdl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + fillW, by0 + 5.0f), IM_COL32(56, 189, 248, 255), 2.5f);
-                                cdl->AddText(fSmall, 10.5f, ImVec2(bx0 + miniBarW + 6.0f, pbMin.y + 2.5f), IM_COL32(147, 197, 253, 255), pctLbl);
+                                cdl->AddText(fSmall, trSmallSz, ImVec2(bx0 + miniBarW + 6.0f, pillTop + (pillH - trSmallSz) * 0.5f - 0.5f), IM_COL32(147, 197, 253, 255), pctLbl);
                                 rightLimit = pbMin.x - 8.0f;
                             }
 
                             if (tr.isBonus) {
                                 const char* bLbl = u8"БОНУС";
-                                const float bw = fSmall->CalcTextSizeA(10.5f, 100.0f, 0.0f, bLbl).x + 12.0f;
-                                const ImVec2 bbMin(rightLimit - bw - 8.0f, tMin.y + 7.0f);
-                                const ImVec2 bbMax(rightLimit - 8.0f, tMin.y + 25.0f);
+                                const float bw = fSmall->CalcTextSizeA(trSmallSz, 120.0f, 0.0f, bLbl).x + 14.0f;
+                                const ImVec2 bbMin(rightLimit - bw - 8.0f, pillTop);
+                                const ImVec2 bbMax(rightLimit - 8.0f, pillTop + pillH);
                                 cdl->AddRectFilled(bbMin, bbMax, ToU32(ColBonusBg), 4.0f);
                                 cdl->AddRect(bbMin, bbMax, ToU32(ColBonusBorder), 4.0f, 0, 1.0f);
-                                cdl->AddText(fSmall, 10.5f, ImVec2(bbMin.x + 6.0f, bbMin.y + 2.5f), ToU32(ColBonusText), bLbl);
+                                cdl->AddText(fSmall, trSmallSz, ImVec2(bbMin.x + 7.0f, pillTop + (pillH - trSmallSz) * 0.5f - 0.5f), ToU32(ColBonusText), bLbl);
                                 rightLimit = bbMin.x - 8.0f;
                             }
 
-                            const float ttX = tMin.x + 56.0f;
-                            DrawClippedText(cdl, fBody, 14.5f, ImVec2(ttX, tMin.y + 7.0f),
+                            const float ttX = tMin.x + 58.0f;
+                            DrawClippedText(cdl, fBody, trBodySz, ImVec2(ttX, trMidY - trBodySz * 0.5f),
                                 std::max(40.0f, rightLimit - ttX),
                                 ToU32(isPlaying ? ColAccentHover : (isDone ? ColTextPrimary : ColTextSecond)),
                                 tr.title.c_str());
 
-                            curY += 34.0f;
+                            curY += 38.0f;
                             ImGui::PopID();
                         }
-                        curY += 8.0f;
+                        curY += 10.0f;
                     }
 
                     ImGui::PopID();

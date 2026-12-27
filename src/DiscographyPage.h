@@ -95,6 +95,7 @@ public:
     void RefreshAll(const std::vector<TrackItem>& libraryTracks);
     void RecordTrackProgress(const std::string& filePath, double currentSec, double totalSec, bool forceSave = false);
     int GetTrackMaxPercent(const std::string& filePath) const;
+    bool LookupTrackInfo(const std::string& filePath, TrackItem& outTrack) const;
     void Render(
         HWND hwnd,
         Library& library,

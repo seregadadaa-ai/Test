@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -62,9 +63,14 @@ public:
     // Real-time playback callback entry point (invoked by miniaudio device thread).
     void RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_t channels);
 
+    // Lock-free snapshot of the most recent mono PCM samples for live FFT visualization.
+    void CopyRecentPcmSamples(float* outSamples, size_t count, int& outSampleRate) const;
+    bool IsOutputActive() const;
+
 private:
-    static constexpr int kDeclickSampleCount = 529;    // ~12 ms raised-cosine fade-in at 44.1 kHz
-    static constexpr int kSeekFadeOutSamples = 441;    // ~10 ms raised-cosine fade-out before seek jump
+    static constexpr int kDeclickSampleCount = 662;    // ~15 ms raised-cosine fade-in at 44.1 kHz
+    static constexpr int kSeekFadeOutSamples = 662;    // ~15 ms raised-cosine fade-out before seek/pause/end
+    static constexpr size_t kFftRingSize = 4096;       // Power of two lock-free PCM ring buffer
 
     void DestroySlotLocked(int slot);
     void ReapExpiredFadeSlotsLocked();
@@ -96,6 +102,8 @@ private:
     std::thread seekWorker_;
 
     std::atomic<bool> seekRequestedEnd_{ false };
+    std::atomic<bool> pendingSeekEndFade_{ false };
+    std::atomic<bool> pendingPauseFade_{ false };
     std::atomic<bool> normalizationEnabled_{ false };
     float normRmsSq_ = 0.025f;
     float normGain_ = 1.0f;
@@ -103,6 +111,10 @@ private:
     std::atomic<float> targetVolume_{ 0.75f };
     float currentGain_ = 0.75f;
     float prevOut_[2] = { 0.0f, 0.0f };
+
+    std::array<float, kFftRingSize> fftRing_{};
+    std::atomic<uint32_t> fftWritePos_{ 0 };
+    std::atomic<uint32_t> engineSampleRate_{ 44100 };
 
     bool initialized_ = false;
     bool hasSound_ = false;

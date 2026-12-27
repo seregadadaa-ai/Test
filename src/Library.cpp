@@ -919,6 +919,7 @@ void Library::LoadIndex() {
         loadedSettings.statsCardSize = std::clamp(unifiedScale == 0 ? 0 : (unifiedScale - 1), 0, 2);
         loadedSettings.enableVolumeNormalization = js.value("enableVolumeNormalization", false);
         loadedSettings.enableSpekTab = js.value("enableSpekTab", true);
+        loadedSettings.volume = std::clamp(js.value("volume", 0.75f), 0.0f, 1.0f);
     }
 
     {
@@ -1046,7 +1047,8 @@ void Library::SaveIndex() {
         { "tracksRowScale", uScale },
         { "ratingsScale", uScale },
         { "enableVolumeNormalization", settingsCopy.enableVolumeNormalization },
-        { "enableSpekTab", settingsCopy.enableSpekTab }
+        { "enableSpekTab", settingsCopy.enableSpekTab },
+        { "volume", std::clamp(settingsCopy.volume, 0.0f, 1.0f) }
     };
 
     nlohmann::json root = {
@@ -2145,6 +2147,7 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
     sanitized.tracksRowScale = sanitized.uiScale;
     sanitized.ratingsScale = sanitized.uiScale;
     sanitized.statsCardSize = std::clamp(sanitized.uiScale == 0 ? 0 : (sanitized.uiScale - 1), 0, 2);
+    sanitized.volume = std::clamp(sanitized.volume, 0.0f, 1.0f);
     bool changed = forceSave;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2158,7 +2161,8 @@ void Library::SetSettings(const AppSettings& settings, bool forceSave) {
             settings_.tracksRowScale != sanitized.tracksRowScale ||
             settings_.ratingsScale != sanitized.ratingsScale ||
             settings_.enableVolumeNormalization != sanitized.enableVolumeNormalization ||
-            settings_.enableSpekTab != sanitized.enableSpekTab) {
+            settings_.enableSpekTab != sanitized.enableSpekTab ||
+            std::fabs(settings_.volume - sanitized.volume) > 0.0005f) {
             changed = true;
         }
         settings_ = sanitized;

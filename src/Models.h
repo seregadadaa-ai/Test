@@ -113,6 +113,7 @@ struct AppSettings {
     int ratingsScale = 2;        // Legacy mirror of uiScale for backwards compatibility
     bool enableVolumeNormalization = false; // Default OFF
     bool enableSpekTab = true;              // Default ON
+    float volume = 0.75f;                   // Persisted master volume [0.0 .. 1.0]
 };
 
 enum class PlaySource {

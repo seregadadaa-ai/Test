@@ -622,6 +622,13 @@ void Library::EnsureDefaultTabsLocked() {
         tStats.isBuiltIn = true;
         tabs_.push_back(std::move(tStats));
 
+        CustomTabItem tRatings;
+        tRatings.id = "builtin_ratings";
+        tRatings.title = u8"ОЦЕНКИ";
+        tRatings.kind = "ratings";
+        tRatings.isBuiltIn = true;
+        tabs_.push_back(std::move(tRatings));
+
         CustomTabItem tLater;
         tLater.id = "builtin_listen_later";
         tLater.title = u8"СЛУШАТЬ ПОЗЖЕ";
@@ -675,6 +682,25 @@ void Library::EnsureDefaultTabsLocked() {
             }
         }
         tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tStats));
+    }
+    if (!hasKind("ratings")) {
+        CustomTabItem tRatings;
+        tRatings.id = "builtin_ratings";
+        tRatings.title = u8"ОЦЕНКИ";
+        tRatings.kind = "ratings";
+        tRatings.isBuiltIn = true;
+        size_t insertAt = tabs_.size();
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i].kind == "stats") {
+                insertAt = i + 1;
+                break;
+            }
+            if (tabs_[i].kind == "listen_later" || tabs_[i].kind == "settings") {
+                insertAt = i;
+                break;
+            }
+        }
+        tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(insertAt), std::move(tRatings));
     }
     if (!hasKind("listen_later")) {
         CustomTabItem tLater;
@@ -862,6 +888,7 @@ void Library::LoadIndex() {
         loadedSettings.listenCountMode = std::clamp(js.value("listenCountMode", 0), 0, 1);
         loadedSettings.minListenPercent = std::clamp(js.value("minListenPercent", 50), 10, 100);
         loadedSettings.minListenSeconds = std::clamp(js.value("minListenSeconds", 30), 5, 180);
+        loadedSettings.statsCardSize = std::clamp(js.value("statsCardSize", 1), 0, 2);
     }
 
     {
@@ -982,7 +1009,8 @@ void Library::SaveIndex() {
         { "enableStatsCounting", settingsCopy.enableStatsCounting },
         { "listenCountMode", std::clamp(settingsCopy.listenCountMode, 0, 1) },
         { "minListenPercent", std::clamp(settingsCopy.minListenPercent, 10, 100) },
-        { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) }
+        { "minListenSeconds", std::clamp(settingsCopy.minListenSeconds, 5, 180) },
+        { "statsCardSize", std::clamp(settingsCopy.statsCardSize, 0, 2) }
     };
 
     nlohmann::json root = {
@@ -2077,6 +2105,7 @@ void Library::SetSettings(const AppSettings& settings) {
     sanitized.listenCountMode = std::clamp(sanitized.listenCountMode, 0, 1);
     sanitized.minListenPercent = std::clamp(sanitized.minListenPercent, 10, 100);
     sanitized.minListenSeconds = std::clamp(sanitized.minListenSeconds, 5, 180);
+    sanitized.statsCardSize = std::clamp(sanitized.statsCardSize, 0, 2);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2084,7 +2113,8 @@ void Library::SetSettings(const AppSettings& settings) {
             settings_.enableStatsCounting != sanitized.enableStatsCounting ||
             settings_.listenCountMode != sanitized.listenCountMode ||
             settings_.minListenPercent != sanitized.minListenPercent ||
-            settings_.minListenSeconds != sanitized.minListenSeconds) {
+            settings_.minListenSeconds != sanitized.minListenSeconds ||
+            settings_.statsCardSize != sanitized.statsCardSize) {
             settings_ = sanitized;
             changed = true;
         }
@@ -2232,20 +2262,50 @@ void Library::SaveStats() {
     const std::string dumped = root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     const std::wstring tmpPath = statsPathWide_ + L".tmp";
     FILE* f = _wfopen(tmpPath.c_str(), L"wb");
-    if (!f) return;
+    if (!f) {
+        // Direct write fallback if temp file cannot be opened
+        FILE* fDirect = _wfopen(statsPathWide_.c_str(), L"wb");
+        if (!fDirect) return;
+        if (!dumped.empty()) {
+            std::fwrite(dumped.data(), 1, dumped.size(), fDirect);
+        }
+        std::fflush(fDirect);
+        std::fclose(fDirect);
+        return;
+    }
+    bool writeOk = true;
     if (!dumped.empty()) {
-        std::fwrite(dumped.data(), 1, dumped.size(), f);
+        const size_t written = std::fwrite(dumped.data(), 1, dumped.size(), f);
+        writeOk = (written == dumped.size());
+    }
+    if (std::fflush(f) != 0 || std::ferror(f) != 0) {
+        writeOk = false;
     }
     std::fclose(f);
-    MoveFileExW(tmpPath.c_str(), statsPathWide_.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!writeOk) {
+        return;
+    }
+    if (!MoveFileExW(tmpPath.c_str(), statsPathWide_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        Sleep(10);
+        if (!MoveFileExW(tmpPath.c_str(), statsPathWide_.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            FILE* fDirect = _wfopen(statsPathWide_.c_str(), L"wb");
+            if (fDirect) {
+                if (!dumped.empty()) {
+                    std::fwrite(dumped.data(), 1, dumped.size(), fDirect);
+                }
+                std::fflush(fDirect);
+                std::fclose(fDirect);
+            }
+        }
+    }
 }
 
 void Library::RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds) {
     ListenEvent ev;
     ev.trackPath = track.filePath;
-    ev.title = track.title;
-    ev.artist = track.artist;
-    ev.album = track.album;
+    ev.title = TextUtil::Trim(track.title);
+    ev.artist = TextUtil::NormalizeArtist(track.artist);
+    ev.album = TextUtil::NormalizeAlbum(track.album);
     std::string resolvedGenre = TextUtil::Trim(track.genre);
     if (!track.filePath.empty()) {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2343,4 +2403,3 @@ bool Library::RemoveRatingHistoryEntry(const std::string& trackPath, int64_t tim
     }
     return removed;
 }
-

@@ -8,6 +8,7 @@
 
 #include <Windows.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <random>
@@ -75,6 +76,7 @@ private:
     void RenderArtistsTab();
     void RenderAlbumsTab();
     void RenderStatsTab();
+    void RenderRatingsTab();
     void RenderListenLaterTab();
     void RenderSettingsTab();
     void RenderCustomTab();
@@ -117,7 +119,7 @@ private:
     std::string PickSavePlaylistDialog();
     void RevealInExplorer(const std::string& utf8FilePath);
     const TrackItem* FindTrackByPath(const std::string& utf8Path) const;
-    bool DoesTrackQualifyForStats(const TrackItem& tr, double realSec) const;
+    bool DoesTrackQualifyForStats(const TrackItem& tr, double realSec, bool atNaturalEnd = false) const;
     void HandleListenLaterTrackCompleted(const std::string& filePath, double listenedSec, double durationSec, bool reachedNaturalEnd);
 
     HWND hwnd_ = nullptr;
@@ -146,6 +148,7 @@ private:
     std::vector<SavedAlbumRef> listenLaterAlbums_;
     std::unordered_set<std::string> listenLaterListenedTracks_;
     std::unordered_set<std::string> listenLaterListenedAlbums_;
+    std::unordered_map<std::string, int> albumRatings_;
     AppSettings appSettings_;
     std::unordered_map<std::string, size_t> pathToIndex_;
 
@@ -167,8 +170,20 @@ private:
         Artists,
         Albums
     };
+    enum class RatingsFilter {
+        All,
+        Tracks,
+        Albums
+    };
+    enum class RatingsSort {
+        RatingDesc,
+        RatingAsc,
+        TitleAsc
+    };
     ActiveTab activeTab_ = ActiveTab::Tracks;
     CustomTabViewMode customTabViewMode_ = CustomTabViewMode::Tracks;
+    RatingsFilter ratingsFilter_ = RatingsFilter::All;
+    RatingsSort ratingsSort_ = RatingsSort::RatingDesc;
     std::string activeCustomTabId_;
     std::vector<size_t> customTabTrackIndices_;
     std::vector<AlbumItem> customTabAlbums_;
@@ -239,9 +254,11 @@ private:
     std::string ratingPopupAlbumLower_;
     bool openRatingPopupRequested_ = false;
 
-    // Listening statistics tracking (records event after 25s playback or track end)
+    // Listening statistics tracking (wall-clock steady_clock, accurate even when minimized/throttled)
     double currentTrackPlayAccumSec_ = 0.0;
     bool currentTrackPlayRecorded_ = false;
+    std::chrono::steady_clock::time_point lastPlayTick_{};
+    bool hasLastPlayTick_ = false;
 
     // Seek & volume guards
     bool isSeeking_ = false;
@@ -278,4 +295,3 @@ private:
     std::string listenLaterConfirmAlbumTitleLower_;
     std::string listenLaterConfirmAlbumArtistLower_;
 };
-

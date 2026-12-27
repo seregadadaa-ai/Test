@@ -900,4 +900,3 @@ bool TextureCache::ExtractOriginalCoverBytes(const std::wstring& audioPathWide, 
 
     return TryReadFolderCoverBytes(p, outBytes);
 }
-

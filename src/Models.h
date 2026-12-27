@@ -107,6 +107,7 @@ struct AppSettings {
     int listenCountMode = 0;     // 0 = percent of duration, 1 = minimum seconds
     int minListenPercent = 50;   // 10..100
     int minListenSeconds = 30;   // 5..180
+    int statsCardSize = 1;       // 0 = Small, 1 = Medium, 2 = Large (AllArtists/AllAlbums grids)
 };
 
 enum class PlaySource {
@@ -128,6 +129,7 @@ enum class ActiveTab {
     Artists,
     Albums,
     Stats,
+    Ratings,
     ListenLater,
     Settings,
     CustomTab,
@@ -405,4 +407,3 @@ inline std::string FormatSummaryRu(size_t count, uint64_t totalBytes, double tot
 }
 
 } // namespace TextUtil
-

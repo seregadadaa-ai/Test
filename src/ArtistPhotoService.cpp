@@ -353,4 +353,3 @@ void ArtistPhotoService::WorkerLoop() {
         resolvedPaths_[key] = ready ? cacheUtf8 : std::string{};
     }
 }
-

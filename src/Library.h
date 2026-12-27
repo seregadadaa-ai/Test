@@ -136,4 +136,3 @@ private:
     std::atomic<bool> cancelRequested_{ false };
     std::thread scanThread_;
 };
-

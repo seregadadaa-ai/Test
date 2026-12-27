@@ -90,12 +90,6 @@ private:
     std::vector<float> albumCardHoverAnim_;
     std::vector<float> trackRowHoverAnim_;
 
-    // Smooth crossfade for left-column blurred album background
-    std::string blurActiveCoverPath_;
-    std::string blurPrevCoverPath_;
-    float blurFadeAlpha_ = 1.0f;
-
     // Remembered last selected track per album (key = album titleLower) — highlight only, no auto-scroll
     std::unordered_map<std::string, int> lastSelectedTrackByAlbum_;
 };
-

@@ -139,4 +139,3 @@ private:
     int collageClickSwapIdx_ = -1;
     std::unordered_map<unsigned int, float> hoverAnim_;
 };
-

@@ -472,6 +472,7 @@ const char* ActiveViewLabel(ActiveTab tab) {
     case ActiveTab::Artists:      return u8"Исполнители";
     case ActiveTab::Albums:       return u8"Альбомы";
     case ActiveTab::Stats:        return u8"Статистика";
+    case ActiveTab::Ratings:      return u8"Оценки";
     case ActiveTab::AlbumDetail:  return u8"Альбомы";
     case ActiveTab::ArtistDetail: return u8"Исполнители";
     case ActiveTab::ListenLater:  return u8"Слушать позже";
@@ -650,6 +651,7 @@ void MusicPlayerUI::SyncLibraryIfNeeded() {
     library_.GetTabsSnapshot(tabs_);
     library_.GetListenLaterSnapshot(listenLaterTracks_, listenLaterAlbums_);
     library_.GetListenLaterListenedSnapshot(listenLaterListenedTracks_, listenLaterListenedAlbums_);
+    library_.GetAlbumRatingsSnapshot(albumRatings_);
     appSettings_ = library_.GetSettings();
     allAlbums_ = Library::BuildAlbums(allTracks_);
     allArtists_ = Library::BuildArtists(allTracks_);
@@ -1031,6 +1033,8 @@ std::string MusicPlayerUI::GetAlbumBackButtonLabel() const {
         return u8"← Назад к исполнителю";
     case ActiveTab::Stats:
         return u8"← Назад к статистике";
+    case ActiveTab::Ratings:
+        return u8"← Назад к оценкам";
     case ActiveTab::ListenLater:
         return u8"← Назад к „Слушать позже“";
     case ActiveTab::CustomTab:
@@ -1045,16 +1049,22 @@ std::string MusicPlayerUI::GetAlbumBackButtonLabel() const {
     }
 }
 
-bool MusicPlayerUI::DoesTrackQualifyForStats(const TrackItem& tr, double realSec) const {
+bool MusicPlayerUI::DoesTrackQualifyForStats(const TrackItem& tr, double realSec, bool atNaturalEnd) const {
     if (!appSettings_.enableStatsCounting) return false;
     const double dur = (tr.durationSeconds > 0.0) ? tr.durationSeconds : audio_.GetTotalSeconds();
     if (appSettings_.listenCountMode == 1) {
         const double minSecReq = static_cast<double>(std::clamp(appSettings_.minListenSeconds, 5, 180));
-        return realSec >= minSecReq;
+        const double eps = atNaturalEnd ? 0.5 : 0.0;
+        return realSec >= std::max(0.5, minSecReq - eps);
     }
     const double pctFrac = static_cast<double>(std::clamp(appSettings_.minListenPercent, 10, 100)) / 100.0;
     if (dur <= 0.0) return realSec >= 5.0;
-    const double eps = (appSettings_.minListenPercent >= 100) ? 0.15 : 0.0;
+    double eps = 0.0;
+    if (atNaturalEnd) {
+        eps = (appSettings_.minListenPercent >= 95) ? 1.5 : 0.5;
+    } else if (appSettings_.minListenPercent >= 100) {
+        eps = 0.25;
+    }
     return realSec >= std::max(0.5, dur * pctFrac - eps);
 }
 
@@ -1145,6 +1155,8 @@ bool MusicPlayerUI::StartPlaybackFile(const std::string& filePath, PlaySource so
     isSeeking_ = false;
     currentTrackPlayAccumSec_ = 0.0;
     currentTrackPlayRecorded_ = false;
+    lastPlayTick_ = std::chrono::steady_clock::now();
+    hasLastPlayTick_ = true;
 
     const int64_t nowTs = NowUnixSeconds();
     auto it = pathToIndex_.find(filePath);
@@ -1349,14 +1361,16 @@ void MusicPlayerUI::OnTrackEnded() {
         if (currentTrackPlayAccumSec_ > 0.0) {
             discographyPage_.RecordTrackProgress(currentPlayingPath_, dur > 0.0 ? dur : 1.0, dur > 0.0 ? dur : 1.0, true);
         }
-        if (!currentTrackPlayRecorded_ && tr && DoesTrackQualifyForStats(*tr, currentTrackPlayAccumSec_)) {
+        if (!currentTrackPlayRecorded_ && tr && DoesTrackQualifyForStats(*tr, currentTrackPlayAccumSec_, true)) {
             currentTrackPlayRecorded_ = true;
-            library_.RecordListenEvent(*tr, NowUnixSeconds(), currentTrackPlayAccumSec_);
+            const double loggedSec = (dur > 0.0) ? std::min(dur, std::max(currentTrackPlayAccumSec_, dur * 0.99)) : currentTrackPlayAccumSec_;
+            library_.RecordListenEvent(*tr, NowUnixSeconds(), loggedSec);
         }
         HandleListenLaterTrackCompleted(currentPlayingPath_, currentTrackPlayAccumSec_, dur, true);
     }
     currentTrackPlayAccumSec_ = 0.0;
     currentTrackPlayRecorded_ = false;
+    hasLastPlayTick_ = false;
 
     // STRICTLY INDEPENDENT REPEAT COUNTERS:
     // Queue playback uses ONLY QueueItem::remainingRepeats and NEVER touches main-bar repeatOffActive_/repeatRemaining_.
@@ -1367,6 +1381,8 @@ void MusicPlayerUI::OnTrackEnded() {
         if (qItem.remainingRepeats > 1) {
             --qItem.remainingRepeats;
             isSeeking_ = false;
+            lastPlayTick_ = std::chrono::steady_clock::now();
+            hasLastPlayTick_ = true;
             if (!audio_.RestartCurrent()) {
                 audio_.PlayFile(qItem.filePath);
             }
@@ -1385,6 +1401,8 @@ void MusicPlayerUI::OnTrackEnded() {
             repeatOffActive_ = true;
         }
         isSeeking_ = false;
+        lastPlayTick_ = std::chrono::steady_clock::now();
+        hasLastPlayTick_ = true;
         if (!audio_.RestartCurrent()) {
             audio_.PlayFile(currentPlayingPath_);
         }
@@ -1668,17 +1686,33 @@ void MusicPlayerUI::Render() {
         focusSearchRequested_ = true;
     }
 
-    // Accumulate real active playback seconds (never inflated by seeking or paused state)
+    // Accumulate real active playback seconds using steady_clock (accurate even when minimized or throttled)
     if (!currentPlayingPath_.empty() && audio_.IsPlaying() && !isSeeking_) {
-        currentTrackPlayAccumSec_ += static_cast<double>(std::clamp(io.DeltaTime, 0.0f, 0.25f));
+        const auto nowTick = std::chrono::steady_clock::now();
+        if (hasLastPlayTick_) {
+            const double wallDelta = std::chrono::duration<double>(nowTick - lastPlayTick_).count();
+            if (wallDelta > 0.0) {
+                const double clampedDelta = std::min(wallDelta, 30.0);
+                currentTrackPlayAccumSec_ += clampedDelta;
+                const double maxDur = audio_.GetTotalSeconds();
+                if (maxDur > 0.0 && currentTrackPlayAccumSec_ > maxDur) {
+                    currentTrackPlayAccumSec_ = maxDur;
+                }
+            }
+        }
+        lastPlayTick_ = nowTick;
+        hasLastPlayTick_ = true;
+
         discographyPage_.RecordTrackProgress(currentPlayingPath_, audio_.GetCurrentSeconds(), audio_.GetTotalSeconds(), false);
         if (!currentTrackPlayRecorded_ && appSettings_.enableStatsCounting) {
             const TrackItem* curTr = FindTrackByPath(currentPlayingPath_);
-            if (curTr && DoesTrackQualifyForStats(*curTr, currentTrackPlayAccumSec_)) {
+            if (curTr && DoesTrackQualifyForStats(*curTr, currentTrackPlayAccumSec_, false)) {
                 currentTrackPlayRecorded_ = true;
                 library_.RecordListenEvent(*curTr, NowUnixSeconds(), currentTrackPlayAccumSec_);
             }
         }
+    } else {
+        hasLastPlayTick_ = false;
     }
 
     constexpr ImGuiWindowFlags rootFlags =
@@ -1753,6 +1787,7 @@ void MusicPlayerUI::Render() {
     case ActiveTab::Artists:      RenderArtistsTab(); break;
     case ActiveTab::Albums:       RenderAlbumsTab(); break;
     case ActiveTab::Stats:        RenderStatsTab(); break;
+    case ActiveTab::Ratings:      RenderRatingsTab(); break;
     case ActiveTab::ListenLater:  RenderListenLaterTab(); break;
     case ActiveTab::Settings:     RenderSettingsTab(); break;
     case ActiveTab::CustomTab:    RenderCustomTab(); break;
@@ -1882,6 +1917,7 @@ void MusicPlayerUI::RenderTopBar(float width) {
             (tab.kind == "tracks" && (activeTab_ == ActiveTab::Tracks || activeTab_ == ActiveTab::Artists || activeTab_ == ActiveTab::Albums || activeTab_ == ActiveTab::AlbumDetail || activeTab_ == ActiveTab::ArtistDetail)) ||
             (tab.kind == "discography" && activeTab_ == ActiveTab::Discography) ||
             (tab.kind == "stats" && activeTab_ == ActiveTab::Stats) ||
+            (tab.kind == "ratings" && activeTab_ == ActiveTab::Ratings) ||
             (tab.kind == "listen_later" && activeTab_ == ActiveTab::ListenLater) ||
             (tab.kind == "settings" && activeTab_ == ActiveTab::Settings) ||
             (tab.kind == "custom" && activeTab_ == ActiveTab::CustomTab && activeCustomTabId_ == tab.id);
@@ -1914,6 +1950,8 @@ void MusicPlayerUI::RenderTopBar(float width) {
                 activeTab_ = ActiveTab::Discography;
             } else if (tab.kind == "stats") {
                 activeTab_ = ActiveTab::Stats;
+            } else if (tab.kind == "ratings") {
+                activeTab_ = ActiveTab::Ratings;
             } else if (tab.kind == "listen_later") {
                 activeTab_ = ActiveTab::ListenLater;
             } else if (tab.kind == "settings") {
@@ -3277,6 +3315,366 @@ void MusicPlayerUI::RenderStatsTab() {
             const std::vector<size_t> singleCtx = { it->second };
             RenderTrackContextMenu(allTracks_[it->second], singleCtx, it->second);
         });
+}
+
+void MusicPlayerUI::RenderRatingsTab() {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgMain);
+    ImGui::BeginChild("##RatingsPageScroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+    ImGui::PopStyleColor();
+
+    struct RatedRow {
+        bool isAlbum = false;
+        std::string title;
+        std::string titleLower;
+        std::string artist;
+        std::string artistLower;
+        std::string album;
+        std::string albumLower;
+        std::string coverPath;
+        std::string filePath;
+        size_t trackIndex = 0;
+        int rating = 0;
+    };
+
+    std::vector<RatedRow> ratedTracks;
+    ratedTracks.reserve(64);
+    for (size_t i = 0; i < allTracks_.size(); ++i) {
+        const TrackItem& tr = allTracks_[i];
+        if (tr.rating <= 0) continue;
+        RatedRow r;
+        r.isAlbum = false;
+        r.title = tr.title;
+        r.titleLower = tr.titleLower;
+        r.artist = tr.artist;
+        r.artistLower = tr.artistLower;
+        r.album = tr.album;
+        r.albumLower = tr.albumLower;
+        r.coverPath = tr.coverPath;
+        r.filePath = tr.filePath;
+        r.trackIndex = i;
+        r.rating = tr.rating;
+        ratedTracks.push_back(std::move(r));
+    }
+
+    std::vector<RatedRow> ratedAlbums;
+    ratedAlbums.reserve(32);
+    for (const auto& al : allAlbums_) {
+        const std::string key = al.artistLower + "\n" + al.titleLower;
+        auto it = albumRatings_.find(key);
+        if (it == albumRatings_.end() || it->second <= 0) continue;
+        RatedRow r;
+        r.isAlbum = true;
+        r.title = al.title;
+        r.titleLower = al.titleLower;
+        r.artist = al.artist;
+        r.artistLower = al.artistLower;
+        r.album = al.title;
+        r.albumLower = al.titleLower;
+        r.coverPath = al.coverPath;
+        r.rating = it->second;
+        ratedAlbums.push_back(std::move(r));
+    }
+
+    const size_t countTracks = ratedTracks.size();
+    const size_t countAlbums = ratedAlbums.size();
+    const size_t countAll = countTracks + countAlbums;
+
+    std::vector<RatedRow> rows;
+    if (ratingsFilter_ == RatingsFilter::All) {
+        rows.reserve(countAll);
+        for (auto& a : ratedAlbums) rows.push_back(std::move(a));
+        for (auto& t : ratedTracks) rows.push_back(std::move(t));
+    } else if (ratingsFilter_ == RatingsFilter::Tracks) {
+        rows = std::move(ratedTracks);
+    } else {
+        rows = std::move(ratedAlbums);
+    }
+
+    std::sort(rows.begin(), rows.end(), [&](const RatedRow& a, const RatedRow& b) {
+        switch (ratingsSort_) {
+        case RatingsSort::RatingDesc:
+            if (a.rating != b.rating) return a.rating > b.rating;
+            if (a.isAlbum != b.isAlbum) return a.isAlbum;
+            return a.titleLower < b.titleLower;
+        case RatingsSort::RatingAsc:
+            if (a.rating != b.rating) return a.rating < b.rating;
+            if (a.isAlbum != b.isAlbum) return a.isAlbum;
+            return a.titleLower < b.titleLower;
+        case RatingsSort::TitleAsc:
+            if (a.titleLower != b.titleLower) return a.titleLower < b.titleLower;
+            return a.rating > b.rating;
+        }
+        return a.rating > b.rating;
+    });
+
+    const float padX = 22.0f;
+    const float pageW = std::max(360.0f, ImGui::GetContentRegionAvail().x - padX * 2.0f);
+
+    // Header
+    ImGui::SetCursorPos(ImVec2(padX, 16.0f));
+    ImGui::PushFont(fontHeader_);
+    ImGui::TextColored(ColTextPrimary, u8"Оценки");
+    ImGui::PopFont();
+
+    ImGui::SetCursorPos(ImVec2(padX, 46.0f));
+    ImGui::PushFont(fontSmall_);
+    const std::string subSummary = TextUtil::FormatTrackCountRu(countTracks) +
+        u8"  •  " + TextUtil::FormatAlbumCountRu(countAlbums);
+    ImGui::TextColored(ColTextMuted, "%s", subSummary.c_str());
+    ImGui::PopFont();
+
+    // Filter pills ("Все (N)", "Треки (N)", "Альбомы (N)") + right-aligned sort combo
+    const float barY = 76.0f;
+    char lblAll[64];
+    char lblTracks[64];
+    char lblAlbums[64];
+    std::snprintf(lblAll, sizeof(lblAll), u8"Все (%zu)##RtFiltAll", countAll);
+    std::snprintf(lblTracks, sizeof(lblTracks), u8"Треки (%zu)##RtFiltTrk", countTracks);
+    std::snprintf(lblAlbums, sizeof(lblAlbums), u8"Альбомы (%zu)##RtFiltAlb", countAlbums);
+
+    auto drawFilterPill = [&](const char* label, bool active) -> bool {
+        ImGui::PushFont(fontSmall_);
+        const char* hashPos = std::strstr(label, "##");
+        const char* end = hashPos ? hashPos : (label + std::strlen(label));
+        const float w = ImGui::CalcTextSize(label, end).x + 24.0f;
+        ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0.114f, 0.173f, 0.259f, 1.0f) : ColBgCard);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? ImVec4(0.145f, 0.220f, 0.325f, 1.0f) : ColBgCardHover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColAccent);
+        ImGui::PushStyleColor(ImGuiCol_Border, active ? ColAccent : ColBorder);
+        ImGui::PushStyleColor(ImGuiCol_Text, active ? ColTextPrimary : ColTextSecond);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        const bool clicked = ImGui::Button(label, ImVec2(w, 30.0f));
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(5);
+        ImGui::PopFont();
+        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        return clicked;
+    };
+
+    ImGui::SetCursorPos(ImVec2(padX, barY));
+    if (drawFilterPill(lblAll, ratingsFilter_ == RatingsFilter::All)) {
+        ratingsFilter_ = RatingsFilter::All;
+    }
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawFilterPill(lblTracks, ratingsFilter_ == RatingsFilter::Tracks)) {
+        ratingsFilter_ = RatingsFilter::Tracks;
+    }
+    ImGui::SameLine(0.0f, 8.0f);
+    if (drawFilterPill(lblAlbums, ratingsFilter_ == RatingsFilter::Albums)) {
+        ratingsFilter_ = RatingsFilter::Albums;
+    }
+
+    // Sort dropdown on the right
+    auto sortLabel = [](RatingsSort s) -> const char* {
+        switch (s) {
+        case RatingsSort::RatingDesc: return u8"По оценке (сначала высокие)";
+        case RatingsSort::RatingAsc:  return u8"По оценке (сначала низкие)";
+        case RatingsSort::TitleAsc:   return u8"По названию";
+        }
+        return u8"По оценке (сначала высокие)";
+    };
+    const float sortComboW = 248.0f;
+    ImGui::SetCursorPos(ImVec2(std::max(padX + 310.0f, padX + pageW - sortComboW), barY));
+    ImGui::PushFont(fontSmall_);
+    ImGui::SetNextItemWidth(sortComboW);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ColBgCard);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ColBgCardHover);
+    ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 6.0f));
+    if (ImGui::BeginCombo("##RatingsSortCombo", sortLabel(ratingsSort_))) {
+        const RatingsSort opts[3] = { RatingsSort::RatingDesc, RatingsSort::RatingAsc, RatingsSort::TitleAsc };
+        for (RatingsSort opt : opts) {
+            const bool isSel = (ratingsSort_ == opt);
+            if (ImGui::Selectable(sortLabel(opt), isSel)) {
+                ratingsSort_ = opt;
+            }
+            if (isSel) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
+    ImGui::PopFont();
+
+    // Divider line
+    const float listTopY = barY + 42.0f;
+    ImDrawList* hdrDl = ImGui::GetWindowDrawList();
+    const ImVec2 winOrigin = ImGui::GetWindowPos();
+    hdrDl->AddLine(
+        ImVec2(winOrigin.x + padX, winOrigin.y + listTopY - 4.0f),
+        ImVec2(winOrigin.x + padX + pageW, winOrigin.y + listTopY - 4.0f),
+        ToCol32(ColBorder), 1.0f);
+
+    // Virtualized scrollable list
+    ImGui::SetCursorPos(ImVec2(padX, listTopY));
+    const float listH = std::max(120.0f, ImGui::GetContentRegionAvail().y - 12.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::BeginChild("##RatingsListChild", ImVec2(pageW, listH), ImGuiChildFlags_None);
+    ImGui::PopStyleColor();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+
+    if (rows.empty()) {
+        ImGui::SetCursorPos(ImVec2(8.0f, 24.0f));
+        ImGui::PushFont(fontBody_);
+        ImGui::TextColored(ColTextMuted, u8"Пока нет оценённых треков или альбомов.");
+        ImGui::PopFont();
+        ImGui::SetCursorPos(ImVec2(8.0f, 52.0f));
+        ImGui::PushFont(fontSmall_);
+        ImGui::TextColored(ColTextMuted, u8"Поставьте оценку от 1 до 10 любому треку или альбому, чтобы он появился здесь.");
+        ImGui::PopFont();
+    } else {
+        // Prebuild play context of visible rated tracks so playing a track queues nearby rated tracks
+        std::vector<size_t> trackPlayContext;
+        trackPlayContext.reserve(rows.size());
+        for (const auto& r : rows) {
+            if (!r.isAlbum) trackPlayContext.push_back(r.trackIndex);
+        }
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float rowH = 58.0f;
+        const float rowGap = 4.0f;
+        const float rowStep = rowH + rowGap;
+
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(rows.size()), rowStep);
+        while (clipper.Step()) {
+            for (int idx = clipper.DisplayStart; idx < clipper.DisplayEnd; ++idx) {
+                const RatedRow& item = rows[static_cast<size_t>(idx)];
+                const bool isPlaying = (!item.isAlbum && !currentPlayingPath_.empty() && item.filePath == currentPlayingPath_);
+
+                ImGui::PushID(idx);
+                const ImVec2 rMin = ImGui::GetCursorScreenPos();
+                const float rW = std::max(240.0f, ImGui::GetContentRegionAvail().x - 6.0f);
+                const ImVec2 rMax(rMin.x + rW, rMin.y + rowH);
+
+                // Badge geometry on the right
+                char scoreBuf[16];
+                std::snprintf(scoreBuf, sizeof(scoreBuf), "%d", item.rating);
+                const ImVec2 scoreSz = fontBold_->CalcTextSizeA(fontBold_->FontSize, 80.0f, 0.0f, scoreBuf);
+                const float badgeW = std::max(54.0f, scoreSz.x + 34.0f);
+                const float badgeH = 28.0f;
+                const float badgeX = rMax.x - badgeW - 12.0f;
+                const float badgeY = rMin.y + (rowH - badgeH) * 0.5f;
+
+                // Row background click area (left of badge)
+                const float mainClickW = std::max(80.0f, badgeX - rMin.x - 10.0f);
+                if (ImGui::InvisibleButton("##RatedRowHit", ImVec2(mainClickW, rowH))) {
+                    if (item.isAlbum) {
+                        NavigateToAlbum(item.album, item.artist);
+                    } else {
+                        PlayTrackByIndex(item.trackIndex, &trackPlayContext);
+                    }
+                }
+                const bool rowHov = ImGui::IsItemHovered();
+                if (rowHov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+                if (!item.isAlbum && item.trackIndex < allTracks_.size()) {
+                    const std::vector<size_t> singleCtx = { item.trackIndex };
+                    RenderTrackContextMenu(allTracks_[item.trackIndex], singleCtx, item.trackIndex);
+                }
+
+                // Rating badge clickable area (opens rating popup to change/reset rating)
+                ImGui::SetCursorScreenPos(ImVec2(badgeX, badgeY));
+                if (ImGui::InvisibleButton("##RatedBadgeHit", ImVec2(badgeW, badgeH))) {
+                    if (item.isAlbum) {
+                        OpenAlbumRatingPopup(item.artistLower, item.albumLower);
+                    } else {
+                        OpenRatingPopup(item.filePath);
+                    }
+                }
+                const bool badgeHov = ImGui::IsItemHovered();
+                if (badgeHov) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::SetTooltip(u8"Изменить оценку");
+                }
+
+                // Row background & border
+                const ImU32 bgCol = isPlaying
+                    ? IM_COL32(23, 39, 64, 240)
+                    : ((rowHov || badgeHov) ? ToCol32(ColBgCardHover) : ToCol32(ColBgCard));
+                const ImU32 brdCol = isPlaying
+                    ? ToCol32(ColAccent)
+                    : ((rowHov || badgeHov) ? ToCol32(ColBorderSoft) : ToCol32(ColBorder));
+                dl->AddRectFilled(rMin, rMax, bgCol, 8.0f);
+                dl->AddRect(rMin, rMax, brdCol, 8.0f, 0, isPlaying ? 1.5f : 1.0f);
+
+                // Mini-cover (42x42 rounded)
+                const float covSz = 42.0f;
+                const ImVec2 cMin(rMin.x + 9.0f, rMin.y + (rowH - covSz) * 0.5f);
+                const ImVec2 cMax(cMin.x + covSz, cMin.y + covSz);
+                ID3D11ShaderResourceView* srv = textures_.GetOrRequest(item.coverPath, item.filePath);
+                if (srv) {
+                    if (ID3D11SamplerState* samp = textures_.GetLinearSampler()) {
+                        dl->AddCallback(UiApplyLinearSamplerCallback, samp);
+                        dl->AddImageRounded(SrvToImTex(srv), cMin, cMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 6.0f);
+                        dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+                    } else {
+                        dl->AddImageRounded(SrvToImTex(srv), cMin, cMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 6.0f);
+                    }
+                } else {
+                    dl->AddRectFilled(cMin, cMax, IM_COL32(24, 32, 44, 255), 6.0f);
+                    DrawIconNote(dl, ImVec2(cMin.x + covSz * 0.5f, cMin.y + covSz * 0.5f), covSz * 0.45f, ToCol32(ColTextMuted));
+                }
+
+                // Type pill ("ТРЕК" / "АЛЬБОМ")
+                const char* typeLbl = item.isAlbum ? u8"АЛЬБОМ" : u8"ТРЕК";
+                const ImVec2 typeSz = fontSmall_->CalcTextSizeA(11.0f, 100.0f, 0.0f, typeLbl);
+                const float pillW = typeSz.x + 14.0f;
+                const float pillH = 20.0f;
+                const float pillX = badgeX - pillW - 12.0f;
+                const float pillY = rMin.y + (rowH - pillH) * 0.5f;
+                const ImU32 pillBg = item.isAlbum ? IM_COL32(37, 99, 235, 42) : IM_COL32(148, 163, 184, 28);
+                const ImU32 pillBrd = item.isAlbum ? IM_COL32(96, 165, 250, 110) : IM_COL32(148, 163, 184, 70);
+                const ImU32 pillTxt = item.isAlbum ? IM_COL32(147, 197, 253, 240) : IM_COL32(180, 194, 214, 230);
+                if (pillX > rMin.x + 220.0f) {
+                    dl->AddRectFilled(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + pillH), pillBg, 4.0f);
+                    dl->AddRect(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + pillH), pillBrd, 4.0f, 0, 1.0f);
+                    dl->AddText(fontSmall_, 11.0f, ImVec2(pillX + 7.0f, pillY + (pillH - typeSz.y) * 0.5f - 0.5f), pillTxt, typeLbl);
+                }
+
+                // Title & subtitle (artist + album for tracks, artist for albums)
+                const float textX = cMax.x + 12.0f;
+                const float textRightLimit = (pillX > rMin.x + 220.0f) ? (pillX - 12.0f) : (badgeX - 12.0f);
+                const float maxTextW = std::max(60.0f, textRightLimit - textX);
+                const ImVec4 titleClip(textX, rMin.y + 8.0f, textX + maxTextW, rMin.y + 30.0f);
+                dl->AddText(fontBold_, 15.5f, ImVec2(textX, rMin.y + 10.0f),
+                    isPlaying ? ToCol32(ColAccentHover) : ToCol32(ColTextPrimary),
+                    item.title.c_str(), nullptr, 0.0f, &titleClip);
+
+                std::string subtitle = item.artist;
+                if (!item.isAlbum && !item.album.empty()) {
+                    subtitle += u8"  •  " + item.album;
+                }
+                const ImVec4 subClip(textX, rMin.y + 31.0f, textX + maxTextW, rMin.y + 52.0f);
+                dl->AddText(fontSmall_, 13.0f, ImVec2(textX, rMin.y + 32.0f),
+                    ToCol32(ColTextSecond), subtitle.c_str(), nullptr, 0.0f, &subClip);
+
+                // Right rating badge with vector star (NO ★ glyph)
+                ImVec4 rbBg, rbHov, rbBrd, rbTxt;
+                GetRatingButtonColors(item.rating, true, rbBg, rbHov, rbBrd, rbTxt);
+                const ImVec2 bMin(badgeX, badgeY);
+                const ImVec2 bMax(badgeX + badgeW, badgeY + badgeH);
+                dl->AddRectFilled(bMin, bMax, ToCol32(badgeHov ? rbHov : rbBg), 6.0f);
+                dl->AddRect(bMin, bMax, ToCol32(rbBrd), 6.0f, 0, 1.0f);
+                DrawIconStar(dl, ImVec2(bMin.x + 14.0f, bMin.y + badgeH * 0.5f), 5.6f, ToCol32(rbTxt), true);
+                dl->AddText(fontBold_, fontBold_->FontSize,
+                    ImVec2(bMin.x + 25.0f, bMin.y + (badgeH - scoreSz.y) * 0.5f - 0.5f),
+                    ToCol32(rbTxt), scoreBuf);
+
+                // Advance cursor cleanly for ImGuiListClipper
+                ImGui::SetCursorScreenPos(ImVec2(rMin.x, rMax.y));
+                ImGui::Dummy(ImVec2(0.0f, rowGap));
+                ImGui::PopID();
+            }
+        }
+    }
+
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+    ImGui::EndChild();
 }
 
 void MusicPlayerUI::RenderDiscographyTab() {
@@ -5292,4 +5690,3 @@ void MusicPlayerUI::RenderListenLaterConfirmModal() {
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);
 }
-

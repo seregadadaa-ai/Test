@@ -329,9 +329,6 @@ void ArtistPage::Open(const std::string& artistName, const std::vector<TrackItem
         }
     } else {
         visualAlbumIndex_ = 0.0f;
-        blurActiveCoverPath_.clear();
-        blurPrevCoverPath_.clear();
-        blurFadeAlpha_ = 1.0f;
     }
 
     albumCardHoverAnim_.assign(albums_.size(), 0.0f);
@@ -465,7 +462,6 @@ void ArtistPage::Render(
     // Constant dark palette across main page, top banner, center carousel, and right info panel
     const ImVec4 colPanelDark = ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 27, 36, 255)); // #141B24
     const ImVec4 colPanelBorder = ImGui::ColorConvertU32ToFloat4(IM_COL32(36, 46, 61, 255));
-    const ImVec4 colLeftGlassBorder = ImGui::ColorConvertU32ToFloat4(IM_COL32(255, 255, 255, 25));
 
     // =========================================================================
     // 1. TOP HEADER BANNER
@@ -607,232 +603,182 @@ void ArtistPage::Render(
         }
     }
 
-    // ---- LEFT COLUMN: АЛЬБОМЫ — N (blurred cover strictly inside this column) ----
+    // ---- LEFT COLUMN: АЛЬБОМЫ — N (each album card has its own individual clipped blurred cover) ----
     ImGui::SetCursorPos(ImVec2(padX, bodyY));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, colPanelDark);
-    ImGui::PushStyleColor(ImGuiCol_Border, colLeftGlassBorder);
+    ImGui::PushStyleColor(ImGuiCol_Border, colPanelBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
     ImGui::BeginChild("##ArtistLeftCol", ImVec2(leftW, bodyH), ImGuiChildFlags_Border,
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    // Draw smooth crossfading blurred cover STRICTLY clipped inside ##ArtistLeftCol
-    {
-        ImDrawList* leftBgDl = ImGui::GetWindowDrawList();
-        const ImVec2 leftMin = ImGui::GetWindowPos();
-        const ImVec2 leftMax(leftMin.x + leftW, leftMin.y + bodyH);
-        const ImVec2 clipMin(leftMin.x + 1.0f, leftMin.y + 1.0f);
-        const ImVec2 clipMax(leftMax.x - 1.0f, leftMax.y - 1.0f);
-
-        std::string targetCoverPath;
-        if (!albums_.empty() && selectedAlbumIdx_ >= 0 && selectedAlbumIdx_ < nAlb) {
-            const auto& selAlb = albums_[static_cast<size_t>(selectedAlbumIdx_)];
-            targetCoverPath = selAlb.coverPath;
-            if (targetCoverPath.empty()) {
-                for (const auto& t : selAlb.tracks) {
-                    if (!t.coverPath.empty()) {
-                        targetCoverPath = t.coverPath;
-                        break;
-                    }
-                }
-            }
-        }
-
-        ID3D11ShaderResourceView* targetSrv = targetCoverPath.empty() ? nullptr : textures.GetBlurredTexture(targetCoverPath);
-        if (targetSrv && targetCoverPath != blurActiveCoverPath_) {
-            blurPrevCoverPath_ = blurActiveCoverPath_;
-            blurActiveCoverPath_ = targetCoverPath;
-            blurFadeAlpha_ = blurPrevCoverPath_.empty() ? 1.0f : 0.0f;
-        } else if (blurActiveCoverPath_.empty() && !targetCoverPath.empty() && targetSrv) {
-            blurActiveCoverPath_ = targetCoverPath;
-            blurFadeAlpha_ = 1.0f;
-        }
-
-        const float dtBlur = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
-        if (blurFadeAlpha_ < 1.0f) {
-            blurFadeAlpha_ = std::min(1.0f, blurFadeAlpha_ + dtBlur * 4.5f);
-            if (blurFadeAlpha_ >= 0.999f) {
-                blurFadeAlpha_ = 1.0f;
-                blurPrevCoverPath_.clear();
-            }
-        }
-
-        ID3D11ShaderResourceView* prevSrv = (blurFadeAlpha_ < 1.0f && !blurPrevCoverPath_.empty())
-            ? textures.GetBlurredTexture(blurPrevCoverPath_)
-            : nullptr;
-        ID3D11ShaderResourceView* activeSrv = !blurActiveCoverPath_.empty()
-            ? textures.GetBlurredTexture(blurActiveCoverPath_)
-            : targetSrv;
-
-        // When there are only a few albums, cap the atmospheric backdrop height so it dissolves
-        // gracefully into dark graphite instead of stretching one cover into a giant empty blob.
-        const bool isSparse = (nAlb <= 4);
-        const float bgSpanH = isSparse
-            ? std::min(bodyH, std::max(270.0f, 38.0f + static_cast<float>(nAlb) * 66.0f + 140.0f))
-            : bodyH;
-        const ImVec2 imgMax(leftMax.x, leftMin.y + bgSpanH);
-
-        auto drawBlurredFill = [&](ID3D11ShaderResourceView* srv, int alpha) {
-            if (!srv || alpha <= 0 || leftW <= 1.0f || bgSpanH <= 1.0f) return;
-            ImVec2 uv0(0.0f, 0.0f);
-            ImVec2 uv1(1.0f, 1.0f);
-            ComputeArtistAspectFillUv(srv, leftW, bgSpanH, uv0, uv1);
-            // Clamp extreme horizontal zoom on very tall columns so cover textures stay balanced
-            const float uSpan = uv1.x - uv0.x;
-            if (uSpan < 0.62f) {
-                const float cxUv = 0.5f * (uv0.x + uv1.x);
-                uv0.x = std::max(0.0f, cxUv - 0.31f);
-                uv1.x = std::min(1.0f, cxUv + 0.31f);
-            }
-            const ImU32 tint = IM_COL32(255, 255, 255, std::clamp(alpha, 0, 255));
-            const ImDrawFlags roundFlags = isSparse ? ImDrawFlags_RoundCornersTop : ImDrawFlags_RoundCornersAll;
-            if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
-                leftBgDl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
-                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, imgMax, uv0, uv1, tint, 10.0f, roundFlags);
-                leftBgDl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-            } else {
-                leftBgDl->AddImageRounded(ToImTex(srv), leftMin, imgMax, uv0, uv1, tint, 10.0f, roundFlags);
-            }
-        };
-
-        leftBgDl->PushClipRect(clipMin, clipMax, true);
-        if (prevSrv) {
-            drawBlurredFill(prevSrv, 210);
-        }
-        if (activeSrv) {
-            const float inv = 1.0f - blurFadeAlpha_;
-            const float eased = 1.0f - inv * inv;
-            drawBlurredFill(activeSrv, static_cast<int>(std::lround(eased * 210.0f)));
-        }
-        if (prevSrv || activeSrv) {
-            if (isSparse) {
-                // Smooth dissolve into #141B24 below the sparse album list
-                const float fadeStartY = leftMin.y + std::max(90.0f, bgSpanH * 0.42f);
-                leftBgDl->AddRectFilledMultiColor(
-                    leftMin, ImVec2(leftMax.x, fadeStartY),
-                    IM_COL32(12, 16, 23, 128), IM_COL32(12, 16, 23, 128),
-                    IM_COL32(14, 19, 26, 178), IM_COL32(14, 19, 26, 178));
-                leftBgDl->AddRectFilledMultiColor(
-                    ImVec2(leftMin.x, fadeStartY), imgMax,
-                    IM_COL32(14, 19, 26, 178), IM_COL32(14, 19, 26, 178),
-                    IM_COL32(20, 27, 36, 255), IM_COL32(20, 27, 36, 255));
-                if (imgMax.y < leftMax.y) {
-                    leftBgDl->AddRectFilled(ImVec2(leftMin.x, imgMax.y), leftMax, IM_COL32(20, 27, 36, 255));
-                }
-            } else {
-                leftBgDl->AddRectFilledMultiColor(
-                    leftMin, leftMax,
-                    IM_COL32(10, 14, 20, 128), IM_COL32(10, 14, 20, 128),
-                    IM_COL32(10, 14, 20, 182), IM_COL32(10, 14, 20, 182));
-            }
-        }
-        leftBgDl->PopClipRect();
-    }
-
-    ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
+    ImGui::SetCursorPos(ImVec2(12.0f, 9.0f));
     ImGui::PushFont(fSmall);
     ImGui::TextColored(ColTextSecond, "%s", albumsHeaderLabel_.c_str());
     ImGui::PopFont();
 
-    ImGui::SetCursorPos(ImVec2(6.0f, 28.0f));
+    ImGui::SetCursorPos(ImVec2(6.0f, 30.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::BeginChild("##ArtistAlbumsList", ImVec2(std::max(80.0f, leftW - 12.0f), std::max(60.0f, bodyH - 34.0f)), ImGuiChildFlags_None);
+    ImGui::BeginChild("##ArtistAlbumsList", ImVec2(std::max(80.0f, leftW - 12.0f), std::max(60.0f, bodyH - 36.0f)), ImGuiChildFlags_None);
     ImGui::PopStyleColor();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
 
     ImDrawList* ldl = ImGui::GetWindowDrawList();
     if (albumCardHoverAnim_.size() != albums_.size()) {
         albumCardHoverAnim_.assign(albums_.size(), 0.0f);
     }
 
-    const float cardH = 60.0f;
+    const float cardH = 62.0f;
     const float cardGap = 6.0f;
-    for (int i = 0; i < nAlb; ++i) {
-        const auto& grp = albums_[static_cast<size_t>(i)];
-        const bool isSelected = (i == selectedAlbumIdx_);
+    const float rowStep = cardH + cardGap;
 
-        ImGui::PushID(i);
-        const ImVec2 cMin = ImGui::GetCursorScreenPos();
-        const float cW = std::max(80.0f, ImGui::GetContentRegionAvail().x - 4.0f);
-        if (ImGui::InvisibleButton("##AlbCard", ImVec2(cW, cardH))) {
-            SelectAlbum(i);
-        }
-        const bool hovered = ImGui::IsItemHovered();
-        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGuiListClipper albClipper;
+    albClipper.Begin(nAlb, rowStep);
+    while (albClipper.Step()) {
+        for (int i = albClipper.DisplayStart; i < albClipper.DisplayEnd; ++i) {
+            const auto& grp = albums_[static_cast<size_t>(i)];
+            const bool isSelected = (i == selectedAlbumIdx_);
 
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
-            ArtistAlbumDragPayload payload{};
-            std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", grp.titleLower.c_str());
-            std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", artistLower_.c_str());
-            ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
+            ImGui::PushID(i);
+            const ImVec2 cMin = ImGui::GetCursorScreenPos();
+            const float cW = std::max(80.0f, ImGui::GetContentRegionAvail().x - 4.0f);
+            const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
 
-            // Sleek floating glass drag preview card
-            ImDrawList* fdl = ImGui::GetForegroundDrawList();
-            const ImVec2 mp = ImGui::GetIO().MousePos;
-            const float pw = 248.0f;
-            const float ph = 58.0f;
-            const ImVec2 pMin(std::floor(mp.x + 14.0f), std::floor(mp.y + 12.0f));
-            const ImVec2 pMax(pMin.x + pw, pMin.y + ph);
-            fdl->AddRectFilled(ImVec2(pMin.x + 2.0f, pMin.y + 5.0f), ImVec2(pMax.x + 2.0f, pMax.y + 5.0f), IM_COL32(0, 0, 0, 120), 10.0f);
-            fdl->AddRectFilled(pMin, pMax, IM_COL32(18, 25, 36, 240), 10.0f);
-            fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 220), 10.0f, 0, 1.6f);
+            if (ImGui::InvisibleButton("##AlbCard", ImVec2(cW, cardH))) {
+                SelectAlbum(i);
+            }
+            const bool hovered = ImGui::IsItemHovered();
+            if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-            const float covSz = 42.0f;
-            const ImVec2 cPMin(pMin.x + 8.0f, pMin.y + 8.0f);
-            const ImVec2 cPMax(cPMin.x + covSz, cPMin.y + covSz);
-            if (ID3D11ShaderResourceView* pSrv = textures.GetOrRequest(grp.coverPath)) {
-                fdl->AddImageRounded(ToImTex(pSrv), cPMin, cPMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 6.0f);
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                ArtistAlbumDragPayload payload{};
+                std::snprintf(payload.titleLower, sizeof(payload.titleLower), "%s", grp.titleLower.c_str());
+                std::snprintf(payload.artistLower, sizeof(payload.artistLower), "%s", artistLower_.c_str());
+                ImGui::SetDragDropPayload("ALBUM_KEY", &payload, sizeof(payload));
+
+                // Sleek floating glass drag preview card
+                ImDrawList* fdl = ImGui::GetForegroundDrawList();
+                const ImVec2 mp = ImGui::GetIO().MousePos;
+                const float pw = 248.0f;
+                const float ph = 58.0f;
+                const ImVec2 pMin(std::floor(mp.x + 14.0f), std::floor(mp.y + 12.0f));
+                const ImVec2 pMax(pMin.x + pw, pMin.y + ph);
+                fdl->AddRectFilled(ImVec2(pMin.x + 2.0f, pMin.y + 5.0f), ImVec2(pMax.x + 2.0f, pMax.y + 5.0f), IM_COL32(0, 0, 0, 120), 10.0f);
+                fdl->AddRectFilled(pMin, pMax, IM_COL32(18, 25, 36, 240), 10.0f);
+                fdl->AddRect(pMin, pMax, IM_COL32(59, 130, 246, 220), 10.0f, 0, 1.6f);
+
+                const float covSz = 42.0f;
+                const ImVec2 cPMin(pMin.x + 8.0f, pMin.y + 8.0f);
+                const ImVec2 cPMax(cPMin.x + covSz, cPMin.y + covSz);
+                if (ID3D11ShaderResourceView* pSrv = textures.GetOrRequest(grp.coverPath)) {
+                    fdl->AddImageRounded(ToImTex(pSrv), cPMin, cPMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 6.0f);
+                } else {
+                    fdl->AddRectFilled(cPMin, cPMax, IM_COL32(28, 38, 52, 255), 6.0f);
+                    DrawVectorNote(fdl, ImVec2(cPMin.x + covSz * 0.5f, cPMin.y + covSz * 0.5f), covSz * 0.45f, IM_COL32(107, 126, 151, 255));
+                }
+                AddClippedText(fdl, fBold, 13.5f, ImVec2(pMin.x + 58.0f, pMin.y + 11.0f), pw - 68.0f, ToU32(ColTextPrimary), grp.title.c_str());
+                const std::string subTxt = artistName_ + u8" • " + grp.countLabel;
+                AddClippedText(fdl, fSmall, 11.8f, ImVec2(pMin.x + 58.0f, pMin.y + 31.0f), pw - 68.0f, IM_COL32(148, 178, 218, 255), subTxt.c_str());
+                ImGui::EndDragDropSource();
+            }
+
+            if (ImGui::BeginPopupContextItem("##ArtistAlbumCtx")) {
+                if (ImGui::MenuItem(u8"Добавить альбом в „Слушать позже“") && callbacks.onAddAlbumListenLater) {
+                    SavedAlbumRef ref;
+                    ref.titleLower = grp.titleLower;
+                    ref.artistLower = artistLower_;
+                    ref.title = grp.title;
+                    ref.artist = artistName_;
+                    callbacks.onAddAlbumListenLater(ref);
+                }
+                if (ImGui::MenuItem(u8"Добавить альбом в плейлист") && callbacks.onEnqueueAll) {
+                    callbacks.onEnqueueAll(grp.trackPaths);
+                }
+                ImGui::EndPopup();
+            }
+
+            float& anim = albumCardHoverAnim_[static_cast<size_t>(i)];
+            anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
+
+            // Resolve this album's own cover for its individual blurred card background
+            std::string cardCoverPath = grp.coverPath;
+            if (cardCoverPath.empty()) {
+                for (const auto& t : grp.tracks) {
+                    if (!t.coverPath.empty()) {
+                        cardCoverPath = t.coverPath;
+                        break;
+                    }
+                }
+            }
+            ID3D11ShaderResourceView* cardBlurSrv = cardCoverPath.empty()
+                ? nullptr
+                : textures.GetBlurredTexture(cardCoverPath);
+
+            const float cardRounding = 8.0f;
+
+            // Strict per-card clipping so blurred image always moves & clips strictly inside this card
+            ldl->PushClipRect(cMin, cMax, true);
+
+            if (cardBlurSrv) {
+                ImVec2 uv0(0.0f, 0.0f);
+                ImVec2 uv1(1.0f, 1.0f);
+                ComputeArtistAspectFillUv(cardBlurSrv, cW, cardH, uv0, uv1);
+                const int imgAlpha = isSelected ? 235 : static_cast<int>(LerpFloat(185.0f, 220.0f, anim));
+                const ImU32 imgTint = IM_COL32(255, 255, 255, imgAlpha);
+                if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
+                    ldl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
+                    ldl->AddImageRounded(ToImTex(cardBlurSrv), cMin, cMax, uv0, uv1, imgTint, cardRounding);
+                    ldl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+                } else {
+                    ldl->AddImageRounded(ToImTex(cardBlurSrv), cMin, cMax, uv0, uv1, imgTint, cardRounding);
+                }
+
+                // Contrast scrim over blurred cover so white album title & count remain razor-sharp
+                const ImU32 scrimLeft = isSelected
+                    ? IM_COL32(14, 24, 42, 165)
+                    : IM_COL32(10, 14, 20, static_cast<int>(LerpFloat(176.0f, 146.0f, anim)));
+                const ImU32 scrimRight = isSelected
+                    ? IM_COL32(16, 28, 48, 128)
+                    : IM_COL32(10, 14, 20, static_cast<int>(LerpFloat(142.0f, 112.0f, anim)));
+                ldl->AddRectFilledMultiColor(cMin, cMax, scrimLeft, scrimRight, scrimRight, scrimLeft);
             } else {
-                fdl->AddRectFilled(cPMin, cPMax, IM_COL32(28, 38, 52, 255), 6.0f);
-                DrawVectorNote(fdl, ImVec2(cPMin.x + covSz * 0.5f, cPMin.y + covSz * 0.5f), covSz * 0.45f, IM_COL32(107, 126, 151, 255));
+                const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(22, 30, 42, 235));
+                const ImVec4 cardHov(30.0f / 255.0f, 41.0f / 255.0f, 56.0f / 255.0f, 245.0f / 255.0f);
+                const ImVec4 cardSel(24.0f / 255.0f, 40.0f / 255.0f, 64.0f / 255.0f, 250.0f / 255.0f);
+                const ImVec4 fillCol = isSelected
+                    ? LerpVec4(cardSel, cardHov, anim * 0.35f)
+                    : LerpVec4(cardBase, cardHov, anim);
+                ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), cardRounding);
             }
-            AddClippedText(fdl, fBold, 13.5f, ImVec2(pMin.x + 58.0f, pMin.y + 11.0f), pw - 68.0f, ToU32(ColTextPrimary), grp.title.c_str());
-            const std::string subTxt = artistName_ + u8" • " + grp.countLabel;
-            AddClippedText(fdl, fSmall, 11.8f, ImVec2(pMin.x + 58.0f, pMin.y + 31.0f), pw - 68.0f, IM_COL32(148, 178, 218, 255), subTxt.c_str());
-            ImGui::EndDragDropSource();
+
+            if (isSelected) {
+                ldl->AddRectFilled(
+                    ImVec2(cMin.x, cMin.y + 8.0f),
+                    ImVec2(cMin.x + 3.5f, cMax.y - 8.0f),
+                    ToU32(ColAccent), 2.0f);
+            }
+
+            DrawCover(textures, cardCoverPath, cMin.x + 9.0f, cMin.y + 9.0f, 44.0f, 6.0f,
+                IM_COL32_WHITE, IM_COL32(255, 255, 255, 36), 1.0f);
+            AddClippedText(ldl, fBold, 15.0f, ImVec2(cMin.x + 62.0f, cMin.y + 11.0f), std::max(40.0f, cW - 72.0f),
+                IM_COL32(250, 252, 255, 255), grp.title.c_str());
+            AddClippedText(ldl, fSmall, 12.8f, ImVec2(cMin.x + 62.0f, cMin.y + 34.0f), std::max(40.0f, cW - 72.0f),
+                isSelected ? IM_COL32(204, 222, 248, 245) : IM_COL32(190, 204, 222, 220), grp.countLabel.c_str());
+
+            ldl->PopClipRect();
+
+            const ImVec4 brdCol = isSelected
+                ? ColAccent
+                : LerpVec4(ImVec4(1.0f, 1.0f, 1.0f, 0.14f), ImVec4(1.0f, 1.0f, 1.0f, 0.36f), anim);
+            ldl->AddRect(cMin, cMax, ToU32(brdCol), cardRounding, 0, isSelected ? 1.8f : 1.0f);
+
+            ImGui::Dummy(ImVec2(0.0f, cardGap));
+            ImGui::PopID();
         }
-
-        if (ImGui::BeginPopupContextItem("##ArtistAlbumCtx")) {
-            if (ImGui::MenuItem(u8"Добавить альбом в „Слушать позже“") && callbacks.onAddAlbumListenLater) {
-                SavedAlbumRef ref;
-                ref.titleLower = grp.titleLower;
-                ref.artistLower = artistLower_;
-                ref.title = grp.title;
-                ref.artist = artistName_;
-                callbacks.onAddAlbumListenLater(ref);
-            }
-            if (ImGui::MenuItem(u8"Добавить альбом в плейлист") && callbacks.onEnqueueAll) {
-                callbacks.onEnqueueAll(grp.trackPaths);
-            }
-            ImGui::EndPopup();
-        }
-
-        float& anim = albumCardHoverAnim_[static_cast<size_t>(i)];
-        anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
-
-        const ImVec2 cMax(cMin.x + cW, cMin.y + cardH);
-        const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(14, 19, 26, 126));
-        const ImVec4 cardHov(26.0f / 255.0f, 36.0f / 255.0f, 50.0f / 255.0f, 168.0f / 255.0f);
-        const ImVec4 cardSel(20.0f / 255.0f, 34.0f / 255.0f, 52.0f / 255.0f, 178.0f / 255.0f);
-        const ImVec4 fillCol = isSelected
-            ? LerpVec4(cardSel, cardHov, anim * 0.35f)
-            : LerpVec4(cardBase, cardHov, anim);
-        const ImVec4 brdCol = isSelected
-            ? ColAccent
-            : LerpVec4(ImVec4(1.0f, 1.0f, 1.0f, 0.10f), ImVec4(1.0f, 1.0f, 1.0f, 0.28f), anim);
-        ldl->AddRectFilled(cMin, cMax, ToU32(fillCol), 8.0f);
-        ldl->AddRect(cMin, cMax, ToU32(brdCol), 8.0f, 0, isSelected ? 1.6f : 1.0f);
-
-        DrawCover(textures, grp.coverPath, cMin.x + 8.0f, cMin.y + 8.0f, 44.0f, 6.0f, IM_COL32_WHITE, 0, 0.0f);
-        AddClippedText(ldl, fBold, 15.5f, ImVec2(cMin.x + 60.0f, cMin.y + 10.0f), std::max(40.0f, cW - 68.0f),
-            ToU32(ColTextPrimary), grp.title.c_str());
-        AddClippedText(ldl, fSmall, 13.0f, ImVec2(cMin.x + 60.0f, cMin.y + 33.0f), std::max(40.0f, cW - 68.0f),
-            ToU32(ColTextMuted), grp.countLabel.c_str());
-
-        ImGui::Dummy(ImVec2(0.0f, cardGap - 2.0f));
-        ImGui::PopID();
     }
 
+    ImGui::PopStyleVar();
     ImGui::EndChild();
     ImGui::EndChild();
 
@@ -1300,4 +1246,3 @@ void ArtistPage::Render(
 
     ImGui::EndChild();
 }
-

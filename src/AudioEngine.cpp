@@ -371,7 +371,9 @@ bool AudioEngine::RestartCurrent() {
         prevOut_[1] = 0.0f;
         declickFadeInSamples_.store(kDeclickSampleCount, std::memory_order_release);
         if (ma_sound_seek_to_pcm_frame(cur, 0) == MA_SUCCESS) {
-            ok = (ma_sound_start(cur) == MA_SUCCESS);
+            if (ma_sound_start(cur) == MA_SUCCESS && !ma_sound_at_end(cur)) {
+                ok = true;
+            }
         }
     }
     mutedForSeek_.store(false, std::memory_order_release);

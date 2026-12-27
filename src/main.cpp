@@ -379,4 +379,3 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (SUCCEEDED(comHr)) CoUninitialize();
     return 0;
 }
-

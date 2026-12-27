@@ -412,7 +412,13 @@ void DrawBackArrowLeft(ImDrawList* dl, ImVec2 center, float size, ImU32 col) {
     dl->AddLine(ImVec2(center.x - size, center.y), ImVec2(center.x - size * 0.15f, center.y + size * 0.72f), col, 1.7f);
 }
 
-void RenderLastFmPeriodCombo(
+float CalcLastFmPeriodComboWidth(StatsPage::ChartPeriod period, ImFont* font) {
+    const char* curText = ChartPeriodLabel(period);
+    const ImVec2 txtSz = font->CalcTextSizeA(13.0f, 180.0f, 0.0f, curText);
+    return txtSz.x + 30.0f;
+}
+
+float RenderLastFmPeriodCombo(
     const char* btnId,
     const char* popupId,
     StatsPage::ChartPeriod& period,
@@ -485,6 +491,7 @@ void RenderLastFmPeriodCombo(
     }
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);
+    return btnW;
 }
 
 void ComputeAspectFillUv(ID3D11ShaderResourceView* srv, float boxW, float boxH, ImVec2& outUv0, ImVec2& outUv1) {
@@ -762,7 +769,7 @@ void StatsPage::Render(
         events.push_back(ev);
         const double realSec = eventListenedSec(ev);
         totalSeconds += realSec;
-        uniqueAlbums.insert(TextUtil::ToLowerUtf8(ev.artist) + "\n" + TextUtil::ToLowerUtf8(ev.album));
+        uniqueAlbums.insert(TextUtil::ToLowerUtf8(TextUtil::Trim(ev.artist)) + "\n" + TextUtil::ToLowerUtf8(TextUtil::Trim(ev.album)));
         const std::tm tmEv = ToLocalTm(ev.timestamp);
         activeDayIndices.insert(DayIndexFromTm(tmEv));
         sortedTimestamps.push_back(ev.timestamp);
@@ -1128,13 +1135,14 @@ void StatsPage::Render(
         std::unordered_map<std::string, RankedEntry> map;
         for (const auto& ev : allEvents) {
             if (cut > 0 && ev.timestamp < cut) continue;
-            if (ev.artist.empty()) continue;
-            const std::string aLower = TextUtil::ToLowerUtf8(ev.artist);
+            const std::string artistTrim = TextUtil::Trim(ev.artist);
+            if (artistTrim.empty()) continue;
+            const std::string aLower = TextUtil::ToLowerUtf8(artistTrim);
             auto& entry = map[aLower];
             if (entry.key.empty()) {
                 entry.key = aLower;
-                entry.title = ev.artist;
-                entry.artist = ev.artist;
+                entry.title = artistTrim;
+                entry.artist = artistTrim;
                 for (const auto& al : allAlbums) {
                     if (al.artistLower == aLower && !al.coverPath.empty()) {
                         entry.coverPath = al.coverPath;
@@ -1166,15 +1174,17 @@ void StatsPage::Render(
         std::unordered_map<std::string, RankedEntry> map;
         for (const auto& ev : allEvents) {
             if (cut > 0 && ev.timestamp < cut) continue;
-            const std::string aLower = TextUtil::ToLowerUtf8(ev.artist);
-            const std::string albLower = TextUtil::ToLowerUtf8(ev.album);
+            const std::string artistTrim = TextUtil::Trim(ev.artist);
+            const std::string albumTrim = TextUtil::Trim(ev.album);
+            const std::string aLower = TextUtil::ToLowerUtf8(artistTrim);
+            const std::string albLower = TextUtil::ToLowerUtf8(albumTrim);
             const std::string key = aLower + "\n" + albLower;
             auto& entry = map[key];
             if (entry.key.empty()) {
                 entry.key = key;
-                entry.title = ev.album.empty() ? u8"Неизвестный альбом" : ev.album;
-                entry.artist = ev.artist;
-                entry.album = ev.album;
+                entry.title = albumTrim.empty() ? u8"Неизвестный альбом" : albumTrim;
+                entry.artist = artistTrim;
+                entry.album = albumTrim;
                 entry.trackPath = ev.trackPath;
                 for (const auto& al : allAlbums) {
                     if (al.artistLower == aLower && al.titleLower == albLower) {
@@ -1241,9 +1251,19 @@ void StatsPage::Render(
     constexpr int kOverviewCols = 4;
     const float overviewTileSz = std::max(64.0f, std::floor((overviewColW - overviewTileGap * static_cast<float>(kOverviewCols - 1)) / static_cast<float>(kOverviewCols)));
 
-    const float subTileGap = 12.0f;
-    const int subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 172.0f)), 4, 10);
-    const float subTileSz = std::max(100.0f, std::floor((pageW - subTileGap * static_cast<float>(subTileCols - 1)) / static_cast<float>(subTileCols)));
+    // Dynamic card sizing for SubViews (Small / Medium / Large, persisted in AppSettings::statsCardSize)
+    AppSettings appSettings = library.GetSettings();
+    const int cardSizeMode = std::clamp(appSettings.statsCardSize, 0, 2);
+    const float subTileGap = (cardSizeMode == 0) ? 10.0f : ((cardSizeMode == 1) ? 12.0f : 16.0f);
+    int subTileCols = 5;
+    if (cardSizeMode == 0) {
+        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 128.0f)), 5, 12);
+    } else if (cardSizeMode == 1) {
+        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 172.0f)), 4, 9);
+    } else {
+        subTileCols = std::clamp(static_cast<int>(std::ceil((pageW + subTileGap) / 236.0f)), 3, 6);
+    }
+    const float subTileSz = std::max(84.0f, std::floor((pageW - subTileGap * static_cast<float>(subTileCols - 1)) / static_cast<float>(subTileCols)));
 
     auto renderTopTracksRows = [&](const std::vector<RankedEntry>& chartTracks, size_t maxShow, float& ioY) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1477,13 +1497,39 @@ void StatsPage::Render(
 
         curY += 44.0f;
 
+        auto renderCardSizeSwitcher = [&](float rightEdgeX, float posY) -> float {
+            const float wSm = CalcPillButtonWidth(fSmall, u8"Маленький##CardSzSm", 9.0f);
+            const float wMd = CalcPillButtonWidth(fSmall, u8"Средний##CardSzMd", 9.0f);
+            const float wLg = CalcPillButtonWidth(fSmall, u8"Большой##CardSzLg", 9.0f);
+            const float totalW = wSm + wMd + wLg + 8.0f;
+            const float startX = rightEdgeX - totalW;
+
+            ImGui::SetCursorPos(ImVec2(startX, posY));
+            if (RenderSegmentedPillButton(u8"Маленький##CardSzSm", cardSizeMode == 0, fSmall, 26.0f, 9.0f)) {
+                appSettings.statsCardSize = 0;
+                library.SetSettings(appSettings);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (RenderSegmentedPillButton(u8"Средний##CardSzMd", cardSizeMode == 1, fSmall, 26.0f, 9.0f)) {
+                appSettings.statsCardSize = 1;
+                library.SetSettings(appSettings);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (RenderSegmentedPillButton(u8"Большой##CardSzLg", cardSizeMode == 2, fSmall, 26.0f, 9.0f)) {
+                appSettings.statsCardSize = 2;
+                library.SetSettings(appSettings);
+            }
+            return totalW;
+        };
+
         if (subView_ == SubView::AllArtists) {
             const auto allTopArtists = buildTopArtists(artistsPeriod_);
-            ImGui::SetCursorPos(ImVec2(padX, curY));
+            const float comboW = RenderLastFmPeriodCombo("##SubArtistsPerBtn", "##SubArtistsPerPopup", artistsPeriod_, fSmall, padX + pageW, curY);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 14.0f, curY);
+            ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, pageW - 200.0f, U32(ColTextPrimary), u8"Все исполнители");
-            RenderLastFmPeriodCombo("##SubArtistsPerBtn", "##SubArtistsPerPopup", artistsPeriod_, fSmall, padX + pageW, curY);
-            curY += 36.0f;
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 30.0f), U32(ColTextPrimary), u8"Все исполнители");
+            curY += 38.0f;
             if (allTopArtists.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
@@ -1493,11 +1539,12 @@ void StatsPage::Render(
             }
         } else if (subView_ == SubView::AllAlbums) {
             const auto allTopAlbums = buildTopAlbumsChart(albumsPeriod_);
-            ImGui::SetCursorPos(ImVec2(padX, curY));
+            const float comboW = RenderLastFmPeriodCombo("##SubAlbumsPerBtn", "##SubAlbumsPerPopup", albumsPeriod_, fSmall, padX + pageW, curY);
+            const float sizeW = renderCardSizeSwitcher(padX + pageW - comboW - 14.0f, curY);
+            ImGui::SetCursorPos(ImVec2(padX, curY + 2.0f));
             const ImVec2 hPos = ImGui::GetCursorScreenPos();
-            AddClippedText(dl, fBold, 19.0f, hPos, pageW - 200.0f, U32(ColTextPrimary), u8"Все альбомы");
-            RenderLastFmPeriodCombo("##SubAlbumsPerBtn", "##SubAlbumsPerPopup", albumsPeriod_, fSmall, padX + pageW, curY);
-            curY += 36.0f;
+            AddClippedText(dl, fBold, 19.0f, hPos, std::max(100.0f, pageW - comboW - sizeW - 30.0f), U32(ColTextPrimary), u8"Все альбомы");
+            curY += 38.0f;
             if (allTopAlbums.empty()) {
                 ImGui::SetCursorPos(ImVec2(padX, curY));
                 ImGui::TextColored(ColTextMuted, u8"Нет прослушиваний за выбранный период.");
@@ -1540,16 +1587,23 @@ void StatsPage::Render(
         float leftY = curY;
         float rightY = curY;
 
-        // Column headers
+        // Column headers with guaranteed non-overlapping width for "Топ исполнителей" and "Топ альбомов"
+        const float artistsComboW = CalcLastFmPeriodComboWidth(artistsPeriod_, fSmall);
+        const float albumsComboW = CalcLastFmPeriodComboWidth(albumsPeriod_, fSmall);
+
         ImGui::SetCursorPos(ImVec2(leftColX, leftY));
-        AddClippedText(dl, fBold, 17.5f, ImGui::GetCursorScreenPos(), overviewColW - 150.0f, U32(ColTextPrimary), u8"Топ исполнителей");
+        AddClippedText(dl, fBold, 17.5f, ImGui::GetCursorScreenPos(),
+            std::max(100.0f, overviewColW - artistsComboW - 10.0f),
+            U32(ColTextPrimary), u8"Топ исполнителей");
         RenderLastFmPeriodCombo("##StatsArtistsPerBtn", "##StatsArtistsPerPopup", artistsPeriod_, fSmall, leftColX + overviewColW, leftY - 2.0f);
-        leftY += 34.0f;
+        leftY += 36.0f;
 
         ImGui::SetCursorPos(ImVec2(rightColX, rightY));
-        AddClippedText(dl, fBold, 17.5f, ImGui::GetCursorScreenPos(), overviewColW - 150.0f, U32(ColTextPrimary), u8"Топ альбомов");
+        AddClippedText(dl, fBold, 17.5f, ImGui::GetCursorScreenPos(),
+            std::max(100.0f, overviewColW - albumsComboW - 10.0f),
+            U32(ColTextPrimary), u8"Топ альбомов");
         RenderLastFmPeriodCombo("##StatsAlbumsPerBtn", "##StatsAlbumsPerPopup", albumsPeriod_, fSmall, rightColX + overviewColW, rightY - 2.0f);
-        rightY += 34.0f;
+        rightY += 36.0f;
 
         const size_t kShowMax = 8; // 4x2 compact grid per column
 
@@ -2529,4 +2583,3 @@ void StatsPage::Render(
     ImGui::Dummy(ImVec2(1.0f, 1.0f));
     ImGui::EndChild();
 }
-

@@ -1699,4 +1699,3 @@ void TagEditor::RenderPickerModal(ID3D11Device* device, TextureCache& textures, 
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(3);
 }
-

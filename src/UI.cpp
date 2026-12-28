@@ -6827,20 +6827,24 @@ void MusicPlayerUI::RenderSettingsTab() {
     ImGui::PushStyleColor(ImGuiCol_Button, ColAccent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColAccentHover);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-    if (ImGui::Button(u8"+ Сканировать папку с музыкой", ImVec2(236.0f, 32.0f))) {
+    if (ImGui::Button(u8"+ Сканировать папку с музыкой", ImVec2(230.0f, 32.0f))) {
         const std::string picked = PickFolderDialog();
         if (!picked.empty()) library_.StartScanFolder(picked);
     }
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, ColBgPanel);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
     ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    if (ImGui::Button(u8"Обновить кэш обложек (400px)", ImVec2(236.0f, 32.0f))) {
+    if (ImGui::Button(u8"Обновить библиотеку", ImVec2(186.0f, 32.0f))) {
+        library_.StartManualRefreshSavedFolders();
+    }
+    ImGui::SameLine(0.0f, 10.0f);
+    if (ImGui::Button(u8"Обновить кэш обложек (400px)", ImVec2(230.0f, 32.0f))) {
         textures_.Clear();
     }
     ImGui::PopStyleVar(2);

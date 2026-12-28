@@ -2031,7 +2031,7 @@ void Library::StartScanFolder(const std::string& utf8Folder) {
     scanThread_ = std::thread(&Library::ScanWorker, this, folderWide);
 }
 
-void Library::StartAutoRefreshSavedFolders() {
+void Library::StartManualRefreshSavedFolders() {
     if (!indexLoaded_.load() || scanning_.load()) return;
 
     std::vector<std::wstring> foldersWide;
@@ -2055,15 +2055,7 @@ void Library::StartAutoRefreshSavedFolders() {
     }
 
     if (foldersWide.empty()) {
-        // Still perform safe non-destructive missing-file check in background if library has tracks
-        bool hasTracks = false;
-        {
-            std::lock_guard<std::mutex> lock(dataMutex_);
-            hasTracks = !tracks_.empty();
-        }
-        if (hasTracks) {
-            RefreshLibraryMissingFiles(true);
-        }
+        SetStatusText(u8"Папка с музыкой не выбрана");
         return;
     }
 
@@ -2076,7 +2068,7 @@ void Library::StartAutoRefreshSavedFolders() {
     if (scanThread_.joinable()) {
         scanThread_.join();
     }
-    scanWorkerIsAutoRefresh_.store(true);
+    scanWorkerIsAutoRefresh_.store(false);
     cancelRequested_.store(false);
     scanning_.store(true);
     SetStatusText(u8"Обновление библиотеки...");

@@ -959,7 +959,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     Library library;
     library.LoadIndex();
     library.LoadStats();
-    library.StartAutoRefreshSavedFolders();
+    // No automatic disk scan on startup: library loads strictly from %LocalAppData%\MusicPlayer\library.json.
+    // Scanning runs only when the user manually picks a folder or clicks "Обновить библиотеку".
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);

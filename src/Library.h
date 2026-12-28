@@ -45,8 +45,8 @@ public:
 
     // Starts recursive background scan of utf8Folder (non-blocking).
     void StartScanFolder(const std::string& utf8Folder);
-    // Automatically refreshes all saved musicFolders in background after LoadIndex() (non-blocking).
-    void StartAutoRefreshSavedFolders();
+    // Manually refreshes all saved musicFolders (invoked strictly by user action, never at startup).
+    void StartManualRefreshSavedFolders();
     void GetMusicFoldersSnapshot(std::vector<std::string>& out) const;
     void CancelScan();
 

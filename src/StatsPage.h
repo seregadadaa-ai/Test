@@ -200,18 +200,21 @@ private:
     int artistsPage_ = 0;
     int albumsPage_ = 0;
 
-    // Year in Review ("Итоги года") - Spotify Wrapped presentation state
+    // Year in Review ("Итоги года") - Spotify Wrapped vertical step-by-step state
     int reviewYear_ = 0;
     int lastYearReviewYear_ = 0;
-    int yearReviewSlide_ = 0;
+    int yearReviewRevealedBlocks_ = 1;
     bool yearReviewPresenting_ = false;
     float yearReviewSlideAnim_ = 1.0f;
+    float yearReviewTargetScrollY_ = -1.0f;
+    float yearReviewWheelCooldown_ = 0.0f;
 
     // Library Addition & Removal History combined bar + line chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;
     LibHistoryMode libHistoryMode_ = LibHistoryMode::All;
     std::string selectedLibHistoryKey_;
     uint64_t libHistoryCacheLibVer_ = 0;
+    uint64_t libHistoryCacheStatsVer_ = 0;
     size_t libHistoryCacheTrackCount_ = 0;
     LibHistoryPeriod libHistoryCachePeriod_ = LibHistoryPeriod::Months12;
     LibHistoryMode libHistoryCacheMode_ = LibHistoryMode::All;
@@ -231,6 +234,7 @@ private:
     std::vector<AchSeriesState> achSeries_;
     int selectedAchIdx_ = -1;
     bool achModalOpen_ = false;
+    bool resetStatsModalOpen_ = false;
 
     // D3D11 textures for embedded achievement icons (Series #1)
     ID3D11ShaderResourceView* achTexSyringePurple_ = nullptr;

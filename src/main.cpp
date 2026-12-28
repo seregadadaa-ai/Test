@@ -45,6 +45,9 @@ constexpr const wchar_t* kWindowClassName = L"MusicPlayerDX11Class";
 constexpr const wchar_t* kSingleInstanceMutexName = L"Local\\MusicPlayerDX11_SingleInstanceMutex";
 constexpr float kClearColorFull[4] = { 0.059f, 0.090f, 0.141f, 1.00f }; // #0F1724
 bool g_IsMiniMode = false;
+bool g_IsMiniCompact = false;
+int g_MiniExpandedHeight = 340;
+constexpr int kMiniCompactHeight = 148;
 bool g_MiniAlwaysOnTop = true;
 RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMainMaximized = false;
@@ -222,7 +225,12 @@ void EnterMiniPlayerMode(HWND hwnd) {
     }
 
     g_IsMiniMode = true;
-    if (g_UI) g_UI->SetMiniModeActive(true);
+    g_IsMiniCompact = false;
+    g_MiniExpandedHeight = std::max(260, mh);
+    if (g_UI) {
+        g_UI->SetMiniModeActive(true);
+        g_UI->SetMiniCompactActive(false);
+    }
     SetWindowRoundedCorners(hwnd, true);
     SetWindowPos(
         hwnd,
@@ -243,7 +251,11 @@ void ExitMiniPlayerMode(HWND hwnd) {
     g_HasSavedMiniRect = true;
 
     g_IsMiniMode = false;
-    if (g_UI) g_UI->SetMiniModeActive(false);
+    g_IsMiniCompact = false;
+    if (g_UI) {
+        g_UI->SetMiniCompactActive(false);
+        g_UI->SetMiniModeActive(false);
+    }
     SetWindowLongPtrW(hwnd, GWL_STYLE, g_SavedMainStyle);
     SetWindowRoundedCorners(hwnd, true);
 
@@ -272,8 +284,43 @@ void ToggleMiniAlwaysOnTop(HWND hwnd) {
     }
 }
 
+void ToggleMiniCompactMode(HWND hwnd) {
+    if (!hwnd || !g_IsMiniMode) return;
+    RECT wr{};
+    GetWindowRect(hwnd, &wr);
+    const int curW = std::max(260, static_cast<int>(wr.right - wr.left));
+    const int curH = std::max(128, static_cast<int>(wr.bottom - wr.top));
+    int targetH = kMiniCompactHeight;
+    if (!g_IsMiniCompact) {
+        g_MiniExpandedHeight = std::max(260, curH);
+        g_IsMiniCompact = true;
+        targetH = kMiniCompactHeight;
+    } else {
+        g_IsMiniCompact = false;
+        targetH = std::max(260, g_MiniExpandedHeight);
+    }
+    int nx = wr.left;
+    int ny = wr.top;
+    RECT wa{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+        nx = std::clamp(nx, static_cast<int>(wa.left), std::max(static_cast<int>(wa.left), static_cast<int>(wa.right) - curW));
+        ny = std::clamp(ny, static_cast<int>(wa.top), std::max(static_cast<int>(wa.top), static_cast<int>(wa.bottom) - targetH));
+    }
+    if (g_UI) g_UI->SetMiniCompactActive(g_IsMiniCompact);
+    SetWindowPos(
+        hwnd,
+        g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+        nx, ny, curW, targetH,
+        SWP_NOACTIVATE);
+    GetWindowRect(hwnd, &g_SavedMiniRect);
+    g_HasSavedMiniRect = true;
+}
+
 void ResetMiniPlayerSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
+    g_IsMiniCompact = false;
+    g_MiniExpandedHeight = 340;
+    if (g_UI) g_UI->SetMiniCompactActive(false);
     constexpr int kDefaultSize = 340;
     RECT wr{};
     GetWindowRect(hwnd, &wr);
@@ -515,8 +562,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
         if (g_IsMiniMode) {
-            mmi->ptMinTrackSize.x = 240;
-            mmi->ptMinTrackSize.y = 260;
+            mmi->ptMinTrackSize.x = 260;
+            mmi->ptMinTrackSize.y = 128;
         } else {
             mmi->ptMinTrackSize.x = 760;
             mmi->ptMinTrackSize.y = 480;
@@ -650,12 +697,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.SetMiniPlayerCallbacks(
         []() { if (g_MainHwnd) EnterMiniPlayerMode(g_MainHwnd); },
         []() { if (g_MainHwnd) ExitMiniPlayerMode(g_MainHwnd); },
+        []() { if (g_MainHwnd) ToggleMiniCompactMode(g_MainHwnd); },
         []() { if (g_MainHwnd) ToggleMiniAlwaysOnTop(g_MainHwnd); },
         []() { return g_MiniAlwaysOnTop; },
         []() {
             if (g_MainHwnd && g_IsMiniMode) {
                 ReleaseCapture();
                 SendMessageW(g_MainHwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+                if (ImGui::GetCurrentContext()) {
+                    ImGui::GetIO().AddMouseButtonEvent(0, false);
+                }
             }
         },
         []() { if (g_MainHwnd) ResetMiniPlayerSize(g_MainHwnd); });

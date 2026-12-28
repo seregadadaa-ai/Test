@@ -672,6 +672,274 @@ std::string FormatNumberSpaced(size_t v) {
 
 } // namespace
 
+static void DrawAchievementVectorIcon(ImDrawList* dl, ImVec2 c, float r, int seriesNumber, ImU32 col) {
+    switch (seriesNumber) {
+    case 2: case 3: case 4: case 5: case 6: case 7: {
+        // Minimalist vinyl record for decade series
+        dl->AddCircle(c, r * 0.92f, col, 24, 1.5f);
+        dl->AddCircle(c, r * 0.56f, col, 20, 1.0f);
+        dl->AddCircleFilled(c, r * 0.20f, col, 12);
+        break;
+    }
+    case 8: {
+        // Pulse waveform for modern music
+        dl->AddLine(ImVec2(c.x - r * 0.85f, c.y + r * 0.1f), ImVec2(c.x - r * 0.4f, c.y + r * 0.1f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - r * 0.4f, c.y + r * 0.1f), ImVec2(c.x - r * 0.15f, c.y - r * 0.7f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - r * 0.15f, c.y - r * 0.7f), ImVec2(c.x + r * 0.15f, c.y + r * 0.7f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x + r * 0.15f, c.y + r * 0.7f), ImVec2(c.x + r * 0.4f, c.y - r * 0.25f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x + r * 0.4f, c.y - r * 0.25f), ImVec2(c.x + r * 0.85f, c.y - r * 0.25f), col, 1.6f);
+        break;
+    }
+    case 9: {
+        // 4-point diamond compass for gourmet / genres
+        dl->AddQuad(ImVec2(c.x, c.y - r * 0.9f), ImVec2(c.x + r * 0.72f, c.y),
+                    ImVec2(c.x, c.y + r * 0.9f), ImVec2(c.x - r * 0.72f, c.y), col, 1.5f);
+        dl->AddCircleFilled(c, r * 0.20f, col, 12);
+        break;
+    }
+    case 10: {
+        // Film clapper / frame for OST
+        dl->AddRect(ImVec2(c.x - r * 0.85f, c.y - r * 0.62f), ImVec2(c.x + r * 0.85f, c.y + r * 0.62f), col, 2.0f, 0, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.48f, c.y - r * 0.62f), ImVec2(c.x - r * 0.48f, c.y + r * 0.62f), col, 1.2f);
+        dl->AddLine(ImVec2(c.x + r * 0.48f, c.y - r * 0.62f), ImVec2(c.x + r * 0.48f, c.y + r * 0.62f), col, 1.2f);
+        dl->AddLine(ImVec2(c.x - r * 0.85f, c.y), ImVec2(c.x - r * 0.48f, c.y), col, 1.2f);
+        dl->AddLine(ImVec2(c.x + r * 0.48f, c.y), ImVec2(c.x + r * 0.85f, c.y), col, 1.2f);
+        break;
+    }
+    case 11: {
+        // Musical bars / note for classical
+        dl->AddLine(ImVec2(c.x - r * 0.3f, c.y + r * 0.55f), ImVec2(c.x - r * 0.3f, c.y - r * 0.7f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x + r * 0.45f, c.y + r * 0.4f), ImVec2(c.x + r * 0.45f, c.y - r * 0.8f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - r * 0.3f, c.y - r * 0.7f), ImVec2(c.x + r * 0.45f, c.y - r * 0.8f), col, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x - r * 0.52f, c.y + r * 0.58f), r * 0.26f, col, 12);
+        dl->AddCircleFilled(ImVec2(c.x + r * 0.23f, c.y + r * 0.43f), r * 0.26f, col, 12);
+        break;
+    }
+    case 12: {
+        // Hourglass for marathon / long tracks
+        dl->AddLine(ImVec2(c.x - r * 0.6f, c.y - r * 0.8f), ImVec2(c.x + r * 0.6f, c.y - r * 0.8f), col, 1.7f);
+        dl->AddLine(ImVec2(c.x - r * 0.6f, c.y + r * 0.8f), ImVec2(c.x + r * 0.6f, c.y + r * 0.8f), col, 1.7f);
+        dl->AddLine(ImVec2(c.x - r * 0.55f, c.y - r * 0.8f), ImVec2(c.x + r * 0.55f, c.y + r * 0.8f), col, 1.4f);
+        dl->AddLine(ImVec2(c.x + r * 0.55f, c.y - r * 0.8f), ImVec2(c.x - r * 0.55f, c.y + r * 0.8f), col, 1.4f);
+        break;
+    }
+    case 13: {
+        // Lightning bolt for sprinter / short tracks
+        ImVec2 pts[6] = {
+            ImVec2(c.x + r * 0.15f, c.y - r * 0.9f),
+            ImVec2(c.x - r * 0.55f, c.y + r * 0.05f),
+            ImVec2(c.x + r * 0.02f, c.y + r * 0.05f),
+            ImVec2(c.x - r * 0.15f, c.y + r * 0.9f),
+            ImVec2(c.x + r * 0.55f, c.y - r * 0.05f),
+            ImVec2(c.x - r * 0.02f, c.y - r * 0.05f)
+        };
+        dl->AddPolyline(pts, 6, col, ImDrawFlags_Closed, 1.5f);
+        break;
+    }
+    case 14: {
+        // Sun rays for day lover
+        dl->AddCircle(c, r * 0.44f, col, 18, 1.5f);
+        for (int a = 0; a < 8; ++a) {
+            const float ang = a * 0.78539816f;
+            dl->AddLine(
+                ImVec2(c.x + std::cos(ang) * r * 0.65f, c.y + std::sin(ang) * r * 0.65f),
+                ImVec2(c.x + std::cos(ang) * r * 0.92f, c.y + std::sin(ang) * r * 0.92f), col, 1.4f);
+        }
+        break;
+    }
+    case 15: case 27: {
+        // Crescent moon for night owl & night marathon
+        dl->PathClear();
+        dl->PathArcTo(c, r * 0.8f, 0.55f, 5.1f, 20);
+        dl->PathArcTo(ImVec2(c.x + r * 0.34f, c.y - r * 0.18f), r * 0.62f, 4.75f, 0.95f, 16);
+        dl->PathStroke(col, ImDrawFlags_Closed, 1.5f);
+        break;
+    }
+    case 16: {
+        // Repeat loop arrows
+        dl->AddRect(ImVec2(c.x - r * 0.78f, c.y - r * 0.48f), ImVec2(c.x + r * 0.78f, c.y + r * 0.48f), col, 5.0f, 0, 1.5f);
+        dl->AddLine(ImVec2(c.x + r * 0.42f, c.y - r * 0.75f), ImVec2(c.x + r * 0.72f, c.y - r * 0.48f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.42f, c.y + r * 0.75f), ImVec2(c.x - r * 0.72f, c.y + r * 0.48f), col, 1.5f);
+        break;
+    }
+    case 17: {
+        // Compass needle for explorer
+        dl->AddCircle(c, r * 0.85f, col, 24, 1.4f);
+        dl->AddTriangleFilled(
+            ImVec2(c.x + r * 0.45f, c.y - r * 0.45f),
+            ImVec2(c.x - r * 0.15f, c.y - r * 0.15f),
+            ImVec2(c.x + r * 0.15f, c.y + r * 0.15f), col);
+        dl->AddTriangle(
+            ImVec2(c.x - r * 0.45f, c.y + r * 0.45f),
+            ImVec2(c.x - r * 0.15f, c.y - r * 0.15f),
+            ImVec2(c.x + r * 0.15f, c.y + r * 0.15f), col, 1.2f);
+        break;
+    }
+    case 18: {
+        // Clean crown for perfectionist (10/10)
+        ImVec2 pts[5] = {
+            ImVec2(c.x - r * 0.82f, c.y + r * 0.52f),
+            ImVec2(c.x - r * 0.65f, c.y - r * 0.45f),
+            ImVec2(c.x, c.y + r * 0.02f),
+            ImVec2(c.x + r * 0.65f, c.y - r * 0.45f),
+            ImVec2(c.x + r * 0.82f, c.y + r * 0.52f)
+        };
+        dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, 1.6f);
+        break;
+    }
+    case 19: case 28: {
+        // Stacked album sleeves
+        dl->AddRect(ImVec2(c.x - r * 0.62f, c.y - r * 0.42f), ImVec2(c.x + r * 0.58f, c.y + r * 0.78f), col, 2.0f, 0, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.35f, c.y - r * 0.74f), ImVec2(c.x + r * 0.82f, c.y - r * 0.74f), col, 1.4f);
+        dl->AddLine(ImVec2(c.x + r * 0.82f, c.y - r * 0.74f), ImVec2(c.x + r * 0.82f, c.y + r * 0.46f), col, 1.4f);
+        break;
+    }
+    case 20: {
+        // Library shelves / bars
+        dl->AddRect(ImVec2(c.x - r * 0.78f, c.y - r * 0.72f), ImVec2(c.x - r * 0.36f, c.y + r * 0.72f), col, 1.5f, 0, 1.4f);
+        dl->AddRect(ImVec2(c.x - r * 0.18f, c.y - r * 0.42f), ImVec2(c.x + r * 0.24f, c.y + r * 0.72f), col, 1.5f, 0, 1.4f);
+        dl->AddRect(ImVec2(c.x + r * 0.42f, c.y - r * 0.62f), ImVec2(c.x + r * 0.82f, c.y + r * 0.72f), col, 1.5f, 0, 1.4f);
+        break;
+    }
+    case 21: {
+        // Balance scales for strict judge
+        dl->AddLine(ImVec2(c.x - r * 0.75f, c.y + r * 0.72f), ImVec2(c.x + r * 0.75f, c.y + r * 0.72f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x, c.y - r * 0.78f), ImVec2(c.x, c.y + r * 0.72f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.7f, c.y - r * 0.38f), ImVec2(c.x + r * 0.7f, c.y - r * 0.38f), col, 1.5f);
+        dl->AddCircle(ImVec2(c.x - r * 0.6f, c.y + r * 0.08f), r * 0.26f, col, 12, 1.3f);
+        dl->AddCircle(ImVec2(c.x + r * 0.6f, c.y + r * 0.08f), r * 0.26f, col, 12, 1.3f);
+        break;
+    }
+    case 22: {
+        // Playlist lines
+        for (int row = -1; row <= 1; ++row) {
+            const float y = c.y + row * r * 0.48f;
+            dl->AddCircleFilled(ImVec2(c.x - r * 0.68f, y), r * 0.14f, col, 10);
+            dl->AddLine(ImVec2(c.x - r * 0.34f, y), ImVec2(c.x + r * 0.78f, y), col, 1.7f);
+        }
+        break;
+    }
+    case 23: {
+        // Bookmark ribbon for Listen Later
+        ImVec2 pts[5] = {
+            ImVec2(c.x - r * 0.56f, c.y - r * 0.82f),
+            ImVec2(c.x + r * 0.56f, c.y - r * 0.82f),
+            ImVec2(c.x + r * 0.56f, c.y + r * 0.82f),
+            ImVec2(c.x, c.y + r * 0.34f),
+            ImVec2(c.x - r * 0.56f, c.y + r * 0.82f)
+        };
+        dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, 1.5f);
+        break;
+    }
+    case 24: {
+        // Overlapping circles for collabs
+        dl->AddCircle(ImVec2(c.x - r * 0.32f, c.y), r * 0.56f, col, 20, 1.5f);
+        dl->AddCircle(ImVec2(c.x + r * 0.32f, c.y), r * 0.56f, col, 20, 1.5f);
+        break;
+    }
+    case 25: {
+        // Circular arrow arc for second life
+        dl->PathClear();
+        dl->PathArcTo(c, r * 0.74f, 0.35f, 5.45f, 22);
+        dl->PathStroke(col, false, 1.6f);
+        dl->AddLine(ImVec2(c.x + r * 0.32f, c.y - r * 0.92f), ImVec2(c.x + r * 0.58f, c.y - r * 0.44f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x + r * 0.06f, c.y - r * 0.52f), ImVec2(c.x + r * 0.58f, c.y - r * 0.44f), col, 1.6f);
+        break;
+    }
+    case 26: {
+        // Faceted gem for hidden gem
+        ImVec2 pts[5] = {
+            ImVec2(c.x - r * 0.5f, c.y - r * 0.65f),
+            ImVec2(c.x + r * 0.5f, c.y - r * 0.65f),
+            ImVec2(c.x + r * 0.86f, c.y - r * 0.12f),
+            ImVec2(c.x, c.y + r * 0.82f),
+            ImVec2(c.x - r * 0.86f, c.y - r * 0.12f)
+        };
+        dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.86f, c.y - r * 0.12f), ImVec2(c.x + r * 0.86f, c.y - r * 0.12f), col, 1.2f);
+        break;
+    }
+    case 29: {
+        // Live microphone icon
+        dl->AddRect(ImVec2(c.x - r * 0.32f, c.y - r * 0.82f), ImVec2(c.x + r * 0.32f, c.y + r * 0.16f), col, r * 0.32f, 0, 1.5f);
+        dl->PathClear();
+        dl->PathArcTo(ImVec2(c.x, c.y + r * 0.04f), r * 0.58f, 0.15f, 2.99f, 16);
+        dl->PathStroke(col, false, 1.4f);
+        dl->AddLine(ImVec2(c.x, c.y + r * 0.62f), ImVec2(c.x, c.y + r * 0.88f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.36f, c.y + r * 0.88f), ImVec2(c.x + r * 0.36f, c.y + r * 0.88f), col, 1.5f);
+        break;
+    }
+    case 30:
+    default: {
+        // Minimalist trophy cup for discography master
+        ImVec2 cup[4] = {
+            ImVec2(c.x - r * 0.62f, c.y - r * 0.72f),
+            ImVec2(c.x + r * 0.62f, c.y - r * 0.72f),
+            ImVec2(c.x + r * 0.36f, c.y + r * 0.12f),
+            ImVec2(c.x - r * 0.36f, c.y + r * 0.12f)
+        };
+        dl->AddPolyline(cup, 4, col, ImDrawFlags_Closed, 1.5f);
+        dl->AddLine(ImVec2(c.x, c.y + r * 0.12f), ImVec2(c.x, c.y + r * 0.72f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x - r * 0.42f, c.y + r * 0.72f), ImVec2(c.x + r * 0.42f, c.y + r * 0.72f), col, 1.6f);
+        break;
+    }
+    }
+}
+
+static std::string BuildAchievementConditionText(int seriesNumber, size_t target) {
+    const std::string n = FormatNumberSpaced(target);
+    switch (seriesNumber) {
+    case 1:  return u8"Послушать " + n + u8" треков за всё время";
+    case 2:  return u8"Послушать " + n + u8" треков 50-х годов";
+    case 3:  return u8"Послушать " + n + u8" треков 60-х годов";
+    case 4:  return u8"Послушать " + n + u8" треков 70-х годов";
+    case 5:  return u8"Послушать " + n + u8" треков 80-х годов";
+    case 6:  return u8"Послушать " + n + u8" треков 90-х годов";
+    case 7:  return u8"Послушать " + n + u8" треков 2000-х годов";
+    case 8:  return u8"Послушать " + n + u8" треков новее 2015 года";
+    case 9:  return u8"Послушать " + n + u8" уникальных жанров";
+    case 10: return u8"Послушать " + n + u8" саундтреков (OST)";
+    case 11: return u8"Послушать " + n + u8" классических треков";
+    case 12: return u8"Послушать " + n + u8" треков длиннее 10 мин";
+    case 13: return u8"Послушать " + n + u8" треков короче 90 сек";
+    case 14: return u8"Послушать " + n + u8" треков за один день";
+    case 15: return u8"Послушать " + n + u8" треков ночью (00-05)";
+    case 16: return u8"Повторить один трек " + n + u8" раз";
+    case 17: return u8"Открыть " + n + u8" уникальных исполнителей";
+    case 18: return u8"Поставить 10/10 " + n + u8" трекам/альбомам";
+    case 19: return u8"Полностью послушать " + n + u8" альбомов";
+    case 20: return u8"Собрать " + n + u8" треков в библиотеке";
+    case 21: return u8"Поставить оценку 1-3 " + n + u8" релизам";
+    case 22: return u8"Создать " + n + u8" пользовательских вкладок";
+    case 23: return u8"Послушать " + n + u8" из «Слушать позже»";
+    case 24: return u8"Послушать " + n + u8" совместных треков";
+    case 25: return u8"Дослушать " + n + u8" ранее пропущенных треков";
+    case 26: return u8"Включить " + n + u8" треков спустя >30 дней";
+    case 27: return u8"Провести " + n + u8" ночей с музыкой (>=2 ч)";
+    case 28: return u8"За " + n + u8" дн. послушать 3+ альбома за день";
+    case 29: return u8"Послушать " + n + u8" уникальных лайвов";
+    case 30: return u8"Завершить " + n + u8" дискографий и OST";
+    default: return u8"Цель: " + n;
+    }
+}
+
+static ImU32 LerpColorU32(ImU32 a, ImU32 b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const int ar = (a >> IM_COL32_R_SHIFT) & 0xFF;
+    const int ag = (a >> IM_COL32_G_SHIFT) & 0xFF;
+    const int ab = (a >> IM_COL32_B_SHIFT) & 0xFF;
+    const int aa = (a >> IM_COL32_A_SHIFT) & 0xFF;
+    const int br = (b >> IM_COL32_R_SHIFT) & 0xFF;
+    const int bg = (b >> IM_COL32_G_SHIFT) & 0xFF;
+    const int bb = (b >> IM_COL32_B_SHIFT) & 0xFF;
+    const int ba = (b >> IM_COL32_A_SHIFT) & 0xFF;
+    return IM_COL32(
+        static_cast<int>(ar + (br - ar) * t),
+        static_cast<int>(ag + (bg - ag) * t),
+        static_cast<int>(ab + (bb - ab) * t),
+        static_cast<int>(aa + (ba - aa) * t));
+}
+
 void StatsPage::Shutdown() {
     if (achTexSyringePurple_) {
         achTexSyringePurple_->Release();
@@ -1832,10 +2100,15 @@ void StatsPage::Render(
             if (lastYearReviewYear_ != reviewYear_) {
                 lastYearReviewYear_ = reviewYear_;
                 yearReviewPresenting_ = !TextUtil::IsYearReviewCompleted(appSettings, reviewYear_);
-                yearReviewSlide_ = 0;
+                yearReviewRevealedBlocks_ = 1;
                 yearReviewSlideAnim_ = 0.0f;
+                yearReviewTargetScrollY_ = 0.0f;
+                yearReviewWheelCooldown_ = 0.0f;
             }
-            yearReviewSlideAnim_ = std::min(1.0f, yearReviewSlideAnim_ + dt * 4.2f);
+            yearReviewSlideAnim_ = std::min(1.0f, yearReviewSlideAnim_ + dt * 4.0f);
+            if (yearReviewWheelCooldown_ > 0.0f) {
+                yearReviewWheelCooldown_ = std::max(0.0f, yearReviewWheelCooldown_ - dt);
+            }
             const float slideAlpha = yearReviewSlideAnim_;
 
             std::set<int> availYears;
@@ -1868,8 +2141,9 @@ void StatsPage::Render(
                         reviewYear_ = yr;
                         lastYearReviewYear_ = yr;
                         yearReviewPresenting_ = !TextUtil::IsYearReviewCompleted(appSettings, yr);
-                        yearReviewSlide_ = 0;
+                        yearReviewRevealedBlocks_ = 1;
                         yearReviewSlideAnim_ = 0.0f;
+                        yearReviewTargetScrollY_ = 0.0f;
                     }
                     ImGui::PopFont();
                     ImGui::PopStyleVar();
@@ -2002,64 +2276,111 @@ void StatsPage::Render(
             const std::string clockStr = FormatDaysHoursMinsClock(yrTotalSec);
 
             ImDrawList* ydl = ImGui::GetWindowDrawList();
-            const float cw = std::max(360.0f, ImGui::GetWindowWidth() - padX * 2.0f - 18.0f);
+            const float cw = std::max(380.0f, ImGui::GetWindowWidth() - padX * 2.0f - 18.0f);
             const ImVec2 winOrig = ImGui::GetWindowPos();
             auto winToScr = [&](float x, float y) { return ImVec2(winOrig.x + x, winOrig.y + y - ImGui::GetScrollY()); };
 
+            // Spotify Wrapped 2-column Top-10 slide (1-5 left, 6-10 right, glowing neon year top-right)
             auto drawTopListSlide = [&](const char* heading, const std::vector<RankedEntry>& items, bool isArtist, bool isAlbum) {
-                const float cardH = std::max(340.0f, 96.0f + std::min<size_t>(10, items.size()) * 42.0f);
+                const size_t cnt = std::min<size_t>(10, items.size());
+                const float colGap = 24.0f;
+                const float innerPad = 26.0f;
+                const float colW = std::max(160.0f, (cw - innerPad * 2.0f - colGap) * 0.5f);
+                const float rowH = 62.0f;
+                const float rowGap = 10.0f;
+                const size_t leftCnt = std::min<size_t>(5, cnt);
+                const size_t rightCnt = (cnt > 5) ? (cnt - 5) : 0;
+                const size_t rowsShown = std::max(leftCnt, rightCnt);
+                const float cardH = items.empty()
+                    ? 170.0f
+                    : (96.0f + static_cast<float>(rowsShown) * rowH + static_cast<float>(std::max<size_t>(0, rowsShown - 1)) * rowGap + 24.0f);
+
                 const ImVec2 p0 = winToScr(padX, curY);
                 const ImVec2 p1(p0.x + cw, p0.y + cardH);
-                ydl->AddRectFilled(p0, p1, U32(ColBgCard), 14.0f);
-                ydl->AddRect(p0, p1, IM_COL32(250, 204, 65, static_cast<int>(110 * slideAlpha)), 14.0f, 0, 1.2f);
-                ydl->AddText(fHeader, 22.0f, ImVec2(p0.x + 24.0f, p0.y + 18.0f), IM_COL32(250, 204, 65, 255), heading);
+                ydl->AddRectFilledMultiColor(p0, p1,
+                    IM_COL32(18, 25, 38, 255), IM_COL32(14, 21, 34, 255),
+                    IM_COL32(11, 16, 26, 255), IM_COL32(14, 20, 31, 255));
+                ydl->AddRect(p0, p1, IM_COL32(56, 189, 248, 72), 16.0f, 0, 1.1f);
+
+                // Heading left + Large glowing neon year top-right
+                ydl->AddText(fHeader, 23.0f, ImVec2(p0.x + innerPad, p0.y + 24.0f), IM_COL32(248, 250, 252, 255), heading);
+                const std::string yrStr = std::to_string(reviewYear_);
+                const float yrFontSz = 38.0f;
+                const ImVec2 yrSz = fStat->CalcTextSizeA(yrFontSz, 200.0f, 0.0f, yrStr.c_str());
+                const ImVec2 yrPos(p1.x - innerPad - yrSz.x, p0.y + 16.0f);
+                ydl->AddText(fStat, yrFontSz, ImVec2(yrPos.x - 1.5f, yrPos.y), IM_COL32(56, 189, 248, 52), yrStr.c_str());
+                ydl->AddText(fStat, yrFontSz, ImVec2(yrPos.x + 1.5f, yrPos.y), IM_COL32(56, 189, 248, 52), yrStr.c_str());
+                ydl->AddText(fStat, yrFontSz, ImVec2(yrPos.x, yrPos.y - 1.5f), IM_COL32(34, 211, 238, 52), yrStr.c_str());
+                ydl->AddText(fStat, yrFontSz, ImVec2(yrPos.x, yrPos.y + 1.5f), IM_COL32(34, 211, 238, 52), yrStr.c_str());
+                ydl->AddText(fStat, yrFontSz, yrPos, IM_COL32(125, 211, 252, 255), yrStr.c_str());
+
                 if (items.empty()) {
-                    ydl->AddText(fBody, 14.0f, ImVec2(p0.x + 24.0f, p0.y + 72.0f), U32(ColTextMuted), u8"Недостаточно данных за выбранный год.");
+                    ydl->AddText(fBody, 14.0f, ImVec2(p0.x + innerPad, p0.y + 92.0f), U32(ColTextMuted), u8"Недостаточно данных за выбранный год.");
                 } else {
-                    const size_t cnt = std::min<size_t>(10, items.size());
                     for (size_t i = 0; i < cnt; ++i) {
                         const auto& it = items[i];
-                        const float ry = p0.y + 62.0f + static_cast<float>(i) * 42.0f;
-                        const bool isPodium = (i < 3);
-                        const ImU32 rowBg = isPodium ? IM_COL32(42, 54, 78, 170) : IM_COL32(28, 39, 58, 100);
-                        ydl->AddRectFilled(ImVec2(p0.x + 20.0f, ry), ImVec2(p1.x - 20.0f, ry + 36.0f), rowBg, 7.0f);
+                        const bool isRightCol = (i >= 5);
+                        const size_t rowIdx = isRightCol ? (i - 5) : i;
+                        const float rxRel = innerPad + (isRightCol ? (colW + colGap) : 0.0f);
+                        const float ryRel = 84.0f + static_cast<float>(rowIdx) * (rowH + rowGap);
+                        const ImVec2 r0 = winToScr(padX + rxRel, curY + ryRel);
+                        const ImVec2 r1(r0.x + colW, r0.y + rowH);
+
+                        ImGui::SetCursorPos(ImVec2(padX + rxRel, curY + ryRel));
+                        ImGui::PushID(static_cast<int>((isArtist ? 91000 : (isAlbum ? 92000 : 93000)) + i));
+                        const bool clicked = ImGui::InvisibleButton("##YrTop2ColRow", ImVec2(colW, rowH));
+                        const bool hov = ImGui::IsItemHovered();
+                        ImGui::PopID();
+                        if (hov && ((isAlbum && onOpenAlbum) || (isArtist && onOpenArtist) || (!isArtist && !isAlbum && onPlayTrack && !it.trackPath.empty()))) {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        }
+                        if (clicked) {
+                            if (isAlbum && onOpenAlbum) onOpenAlbum(it.title, it.artist);
+                            else if (isArtist && onOpenArtist) onOpenArtist(it.artist);
+                            else if (!isArtist && !isAlbum && onPlayTrack && !it.trackPath.empty()) onPlayTrack(it.trackPath);
+                        }
+
+                        const ImU32 rowBg = hov ? IM_COL32(28, 38, 54, 240) : IM_COL32(20, 26, 36, 235);
+                        const ImU32 rowBorder = (i == 0)
+                            ? IM_COL32(250, 204, 21, 165)
+                            : (hov ? IM_COL32(56, 189, 248, 160) : IM_COL32(36, 48, 68, 220));
+                        ydl->AddRectFilled(r0, r1, rowBg, 10.0f);
+                        ydl->AddRect(r0, r1, rowBorder, 10.0f, 0, 1.0f);
+
+                        // Big bold position numeral (1..10)
                         const ImU32 rankCol = (i == 0) ? IM_COL32(250, 204, 21, 255)
-                            : (i == 1 ? IM_COL32(203, 213, 225, 255)
-                            : (i == 2 ? IM_COL32(217, 119, 6, 255) : U32(ColTextMuted)));
+                            : (i == 1 ? IM_COL32(226, 232, 240, 255)
+                            : (i == 2 ? IM_COL32(217, 119, 6, 255) : IM_COL32(148, 163, 184, 230)));
                         char rBuf[12];
-                        std::snprintf(rBuf, sizeof(rBuf), "#%d", static_cast<int>(i + 1));
-                        ydl->AddText(fBold, 14.0f, ImVec2(p0.x + 32.0f, ry + 10.0f), rankCol, rBuf);
+                        std::snprintf(rBuf, sizeof(rBuf), "%d", static_cast<int>(i + 1));
+                        const ImVec2 rnSz = fStat->CalcTextSizeA(26.0f, 52.0f, 0.0f, rBuf);
+                        ydl->AddText(fStat, 26.0f, ImVec2(r0.x + 12.0f + (28.0f - rnSz.x) * 0.5f, r0.y + (rowH - rnSz.y) * 0.5f), rankCol, rBuf);
+
+                        // Square cover / artist photo
+                        const ImVec2 img0(r0.x + 48.0f, r0.y + 8.0f);
+                        const ImVec2 img1(img0.x + 46.0f, img0.y + 46.0f);
                         if (!isArtist) {
-                            DrawCoverRounded(textures, ydl, it.coverPath, ImVec2(p0.x + 70.0f, ry + 4.0f), ImVec2(p0.x + 98.0f, ry + 32.0f), 4.0f, it.trackPath);
+                            DrawCoverRounded(textures, ydl, it.coverPath, img0, img1, 6.0f, it.trackPath);
                         } else {
                             std::string onlinePath = artistPhotos.GetOrRequestPhotoPath(it.artist);
                             if (!onlinePath.empty()) {
-                                DrawCoverRounded(textures, ydl, onlinePath, ImVec2(p0.x + 70.0f, ry + 4.0f), ImVec2(p0.x + 98.0f, ry + 32.0f), 14.0f);
+                                DrawCoverRounded(textures, ydl, onlinePath, img0, img1, 6.0f);
                             } else {
-                                DrawCoverRounded(textures, ydl, it.coverPath, ImVec2(p0.x + 70.0f, ry + 4.0f), ImVec2(p0.x + 98.0f, ry + 32.0f), 14.0f);
+                                DrawCoverRounded(textures, ydl, it.coverPath, img0, img1, 6.0f);
                             }
                         }
-                        std::string line = it.title;
-                        if (!isArtist && !it.artist.empty()) line += u8"  -  " + it.artist;
-                        AddClippedText(ydl, fBold, 13.5f, ImVec2(p0.x + 110.0f, ry + 10.0f), cw - 240.0f, U32(ColTextPrimary), line.c_str());
+
+                        // Bold white title + muted subtitle + play count right
+                        const float textX = r0.x + 106.0f;
                         const std::string pTxt = std::to_string(it.playCount) + u8" просл.";
-                        AddClippedText(ydl, fSmall, 12.0f, ImVec2(p1.x - 108.0f, ry + 11.0f), 84.0f, U32(ColAccentHover), pTxt.c_str());
-                        if (isAlbum && onOpenAlbum) {
-                            ImGui::SetCursorPos(ImVec2(padX + 20.0f, curY + 62.0f + static_cast<float>(i) * 42.0f));
-                            ImGui::PushID(static_cast<int>(92000 + i));
-                            if (ImGui::InvisibleButton("##YrAlbRow", ImVec2(cw - 40.0f, 36.0f))) onOpenAlbum(it.title, it.artist);
-                            ImGui::PopID();
-                        } else if (isArtist && onOpenArtist) {
-                            ImGui::SetCursorPos(ImVec2(padX + 20.0f, curY + 62.0f + static_cast<float>(i) * 42.0f));
-                            ImGui::PushID(static_cast<int>(91000 + i));
-                            if (ImGui::InvisibleButton("##YrArtRow", ImVec2(cw - 40.0f, 36.0f))) onOpenArtist(it.artist);
-                            ImGui::PopID();
-                        } else if (!isArtist && !isAlbum && onPlayTrack && !it.trackPath.empty()) {
-                            ImGui::SetCursorPos(ImVec2(padX + 20.0f, curY + 62.0f + static_cast<float>(i) * 42.0f));
-                            ImGui::PushID(static_cast<int>(93000 + i));
-                            if (ImGui::InvisibleButton("##YrTrkRow", ImVec2(cw - 40.0f, 36.0f))) onPlayTrack(it.trackPath);
-                            ImGui::PopID();
+                        const ImVec2 pSz = fSmall->CalcTextSizeA(11.5f, 96.0f, 0.0f, pTxt.c_str());
+                        const float textMaxW = std::max(50.0f, (r1.x - 14.0f - pSz.x - 8.0f) - textX);
+                        AddClippedText(ydl, fBold, 14.5f, ImVec2(textX, r0.y + 12.0f), textMaxW, IM_COL32(255, 255, 255, 255), it.title.c_str());
+                        const std::string sub = isArtist ? u8"Исполнитель" : (it.artist.empty() ? std::string() : it.artist);
+                        if (!sub.empty()) {
+                            AddClippedText(ydl, fSmall, 12.0f, ImVec2(textX, r0.y + 34.0f), textMaxW, IM_COL32(148, 163, 184, 225), sub.c_str());
                         }
+                        ydl->AddText(fSmall, 11.5f, ImVec2(r1.x - 14.0f - pSz.x, r0.y + (rowH - pSz.y) * 0.5f), IM_COL32(125, 211, 252, 235), pTxt.c_str());
                     }
                 }
                 curY += cardH + 20.0f;
@@ -2069,9 +2390,9 @@ void StatsPage::Render(
                 const float dH = 190.0f;
                 const ImVec2 p0 = winToScr(padX, curY);
                 const ImVec2 p1(p0.x + cw, p0.y + dH);
-                ydl->AddRectFilled(p0, p1, U32(ColBgCard), 14.0f);
-                ydl->AddRect(p0, p1, IM_COL32(168, 85, 247, 130), 14.0f, 0, 1.2f);
-                ydl->AddText(fHeader, 20.0f, ImVec2(p0.x + 24.0f, p0.y + 18.0f), IM_COL32(192, 132, 252, 255), u8"Дискографии и саундтреки (OST)");
+                ydl->AddRectFilled(p0, p1, IM_COL32(20, 26, 36, 255), 14.0f);
+                ydl->AddRect(p0, p1, IM_COL32(56, 189, 248, 95), 14.0f, 0, 1.0f);
+                ydl->AddText(fHeader, 20.0f, ImVec2(p0.x + 24.0f, p0.y + 18.0f), IM_COL32(125, 211, 252, 255), u8"Дискографии и саундтреки (OST)");
                 char statBuf[160];
                 std::snprintf(statBuf, sizeof(statBuf), u8"Завершено дискографий: %zu  |  Завершено OST: %zu  |  Общий прогресс: %d%%  |  Прослушиваний OST за год: %d",
                     yrDiscos.size(), yrOsts.size(), discoPct, yrOstPlays);
@@ -2084,8 +2405,8 @@ void StatsPage::Render(
                     if (cx + 184.0f > p1.x - 16.0f) break;
                     const ImVec2 c0(cx, p0.y + 80.0f);
                     const ImVec2 c1(cx + 174.0f, p0.y + 166.0f);
-                    ydl->AddRectFilled(c0, c1, IM_COL32(28, 39, 58, 220), 9.0f);
-                    ydl->AddRect(c0, c1, d.isSoundtrack ? IM_COL32(245, 168, 34, 170) : IM_COL32(59, 130, 246, 170), 9.0f, 0, 1.0f);
+                    ydl->AddRectFilled(c0, c1, IM_COL32(24, 32, 46, 240), 9.0f);
+                    ydl->AddRect(c0, c1, IM_COL32(56, 189, 248, 125), 9.0f, 0, 1.0f);
                     DrawCoverRounded(textures, ydl, d.coverPath, ImVec2(c0.x + 8.0f, c0.y + 12.0f), ImVec2(c0.x + 62.0f, c0.y + 66.0f), 6.0f);
                     AddClippedText(ydl, fBold, 12.5f, ImVec2(c0.x + 70.0f, c0.y + 18.0f), 96.0f, U32(ColTextPrimary), d.artist.c_str());
                     AddClippedText(ydl, fSmall, 11.0f, ImVec2(c0.x + 70.0f, c0.y + 38.0f), 96.0f, d.isSoundtrack ? U32(ColAmber) : U32(ColAccentHover), d.isSoundtrack ? u8"OST / Саундтрек" : u8"Дискография");
@@ -2099,6 +2420,7 @@ void StatsPage::Render(
                 curY += dH + 20.0f;
             };
 
+            // Unified dark premium achievement cards in Year Review matching Stats section
             auto drawYearAchievementsCard = [&]() {
                 std::vector<AchievementRecord> achRecs;
                 library.GetAchievementsSnapshot(achRecs);
@@ -2107,178 +2429,233 @@ void StatsPage::Render(
                     const std::tm tmA = ToLocalTm(ar.unlockedAt);
                     if (tmA.tm_year + 1900 == reviewYear_) yrAchs.push_back(ar);
                 }
-                const float aH = 148.0f;
+                const int cols = (cw >= 860.0f) ? 3 : ((cw >= 560.0f) ? 2 : 1);
+                const float tileGap = 12.0f;
+                const float tileW = (cw - 48.0f - tileGap * (cols - 1)) / static_cast<float>(cols);
+                const float tileH = 90.0f;
+                const size_t showCnt = std::min<size_t>(12, yrAchs.size());
+                const int rows = yrAchs.empty() ? 0 : static_cast<int>((showCnt + cols - 1) / cols);
+                const float aH = yrAchs.empty() ? 132.0f : (76.0f + rows * tileH + std::max(0, rows - 1) * tileGap);
                 const ImVec2 p0 = winToScr(padX, curY);
                 const ImVec2 p1(p0.x + cw, p0.y + aH);
-                ydl->AddRectFilled(p0, p1, U32(ColBgCard), 14.0f);
-                ydl->AddRect(p0, p1, U32(ColBorder), 14.0f, 0, 1.0f);
+                ydl->AddRectFilled(p0, p1, IM_COL32(16, 21, 30, 255), 14.0f);
+                ydl->AddRect(p0, p1, IM_COL32(36, 48, 68, 255), 14.0f, 0, 1.0f);
                 const std::string hdr = u8"ДОСТИЖЕНИЯ " + std::to_string(reviewYear_) + u8" ГОДА: " + std::to_string(yrAchs.size());
-                ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 24.0f, p0.y + 18.0f), U32(ColAmber), hdr.c_str());
+                ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 24.0f, p0.y + 18.0f), IM_COL32(125, 211, 252, 255), hdr.c_str());
                 if (yrAchs.empty()) {
                     ydl->AddText(fBody, 13.5f, ImVec2(p0.x + 24.0f, p0.y + 62.0f), U32(ColTextSecond), u8"Слушайте альбомы, ставьте оценки и завершайте дискографии, чтобы открыть достижения.");
                 } else {
-                    float bx = p0.x + 24.0f;
-                    for (size_t i = 0; i < yrAchs.size() && bx + 178.0f < p1.x - 16.0f; ++i) {
-                        const ImVec2 b0(bx, p0.y + 54.0f);
-                        const ImVec2 b1(bx + 168.0f, p0.y + 124.0f);
-                        ydl->AddRectFilled(b0, b1, IM_COL32(28, 39, 58, 225), 9.0f);
-                        ydl->AddRect(b0, b1, IM_COL32(245, 168, 34, 150), 9.0f, 0, 1.0f);
+                    for (size_t i = 0; i < showCnt; ++i) {
+                        const int c = static_cast<int>(i % cols);
+                        const int r = static_cast<int>(i / cols);
+                        const ImVec2 b0(p0.x + 24.0f + c * (tileW + tileGap), p0.y + 52.0f + r * (tileH + tileGap));
+                        const ImVec2 b1(b0.x + tileW, b0.y + tileH);
+                        ydl->AddRectFilled(b0, b1, IM_COL32(20, 26, 36, 255), 10.0f);
+                        ydl->AddRect(b0, b1, IM_COL32(56, 189, 248, 135), 10.0f, 0, 1.0f);
+
                         std::string title = yrAchs[i].id;
+                        std::string condText;
+                        int serNum = 30;
+                        bool isSpecial = false;
+                        size_t curCnt = 0;
                         for (const auto& s : achSeries_) {
                             if (yrAchs[i].id.rfind(s.id, 0) == 0) {
                                 title = s.title;
+                                serNum = s.seriesNumber;
+                                isSpecial = s.isSpecialEnlightened;
+                                curCnt = s.current;
+                                size_t targetTier = s.tiers.empty() ? 0 : s.tiers.front();
+                                const size_t us = yrAchs[i].id.rfind('_');
+                                if (us != std::string::npos) {
+                                    targetTier = static_cast<size_t>(std::strtoull(yrAchs[i].id.c_str() + us + 1, nullptr, 10));
+                                }
+                                condText = BuildAchievementConditionText(serNum, targetTier);
                                 break;
                             }
                         }
-                        AddClippedText(ydl, fBold, 12.5f, ImVec2(b0.x + 12.0f, b0.y + 14.0f), 144.0f, U32(ColTextPrimary), title.c_str());
-                        AddClippedText(ydl, fSmall, 11.0f, ImVec2(b0.x + 12.0f, b0.y + 40.0f), 144.0f, U32(ColAmber), FormatUnlockDateShort(yrAchs[i].unlockedAt).c_str());
-                        bx += 178.0f;
+
+                        const ImVec2 ic0(b0.x + 12.0f, b0.y + 17.0f);
+                        const ImVec2 ic1(ic0.x + 54.0f, ic0.y + 54.0f);
+                        if (isSpecial) {
+                            ID3D11ShaderResourceView* tex = (curCnt >= 250 && achTexEnlightenedEye_)
+                                ? achTexEnlightenedEye_
+                                : achTexSyringePurple_;
+                            if (tex) {
+                                ydl->AddImageRounded(reinterpret_cast<ImTextureID>(tex), ic0, ic1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
+                                ydl->AddRect(ic0, ic1, IM_COL32(56, 189, 248, 160), 8.0f, 0, 1.0f);
+                            } else {
+                                ydl->AddRectFilled(ic0, ic1, IM_COL32(27, 36, 51, 255), 8.0f);
+                            }
+                        } else {
+                            ydl->AddRectFilled(ic0, ic1, IM_COL32(27, 36, 51, 255), 10.0f);
+                            ydl->AddRect(ic0, ic1, IM_COL32(56, 189, 248, 95), 10.0f, 0, 1.0f);
+                            DrawAchievementVectorIcon(ydl, ImVec2(ic0.x + 27.0f, ic0.y + 27.0f), 14.0f, serNum, IM_COL32(125, 211, 252, 240));
+                        }
+
+                        const float tx = b0.x + 78.0f;
+                        const float tw = std::max(70.0f, tileW - 92.0f);
+                        AddClippedText(ydl, fBold, 13.5f, ImVec2(tx, b0.y + 14.0f), tw, IM_COL32(248, 250, 252, 255), title.c_str());
+                        if (!condText.empty()) {
+                            AddClippedText(ydl, fSmall, 11.2f, ImVec2(tx, b0.y + 36.0f), tw, IM_COL32(148, 163, 184, 235), condText.c_str());
+                        }
+                        AddClippedText(ydl, fSmall, 11.0f, ImVec2(tx, b0.y + 57.0f), tw, IM_COL32(56, 189, 248, 220), FormatUnlockDateShort(yrAchs[i].unlockedAt).c_str());
                     }
                 }
                 curY += aH + 20.0f;
             };
 
-            if (yearReviewPresenting_) {
-                constexpr int kTotalSlides = 8;
-                yearReviewSlide_ = std::clamp(yearReviewSlide_, 0, kTotalSlides - 1);
+            auto drawHeroBlock = [&](bool showReplayBtn) {
+                const float hCard = showReplayBtn ? 196.0f : 272.0f;
+                const ImVec2 p0 = winToScr(padX, curY);
+                const ImVec2 p1(p0.x + cw, p0.y + hCard);
+                ydl->AddRectFilledMultiColor(p0, p1,
+                    IM_COL32(20, 28, 46, 255), IM_COL32(36, 30, 20, 255),
+                    IM_COL32(22, 20, 18, 255), IM_COL32(14, 20, 34, 255));
+                ydl->AddRect(p0, p1, IM_COL32(250, 204, 65, static_cast<int>(155 * (showReplayBtn ? 1.0f : slideAlpha))), 16.0f, 0, 1.3f);
+                const std::string hero = showReplayBtn
+                    ? (u8"Итоги года " + std::to_string(reviewYear_))
+                    : (u8"Ваш музыкальный " + std::to_string(reviewYear_) + u8" год");
+                ydl->AddText(fStat, showReplayBtn ? 32.0f : 34.0f, ImVec2(p0.x + 28.0f, p0.y + (showReplayBtn ? 22.0f : 32.0f)), IM_COL32(250, 204, 65, 255), hero.c_str());
+                ydl->AddText(fSmall, 12.5f, ImVec2(p0.x + 30.0f, p0.y + (showReplayBtn ? 72.0f : 92.0f)), U32(ColTextSecond), u8"ДД : ЧЧ : ММ С МУЗЫКОЙ");
+                ydl->AddText(fStat, showReplayBtn ? 34.0f : 44.0f, ImVec2(p0.x + 28.0f, p0.y + (showReplayBtn ? 92.0f : 118.0f)), U32(ColTextPrimary), clockStr.c_str());
+                char subBuf[160];
+                std::snprintf(subBuf, sizeof(subBuf), u8"Прослушиваний: %zu  |  Уникальных треков: %zu  |  Исполнителей: %zu  |  Открытий: %d%%",
+                    yearEvents.size(), yrTracks.size(), yrArtists.size(), discoveryPct);
+                ydl->AddText(fBody, 14.0f, ImVec2(p0.x + 30.0f, p0.y + (showReplayBtn ? 148.0f : 204.0f)), U32(ColAccentHover), subBuf);
 
+                if (showReplayBtn) {
+                    ImGui::SetCursorPos(ImVec2(padX + cw - 256.0f, curY + 24.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(20, 26, 36, 255));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(28, 36, 50, 255));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+                    ImGui::PushFont(fSmall);
+                    if (ImGui::Button(u8"Посмотреть презентацию заново##YrReplayBtn", ImVec2(236.0f, 34.0f))) {
+                        yearReviewPresenting_ = true;
+                        yearReviewRevealedBlocks_ = 1;
+                        yearReviewSlideAnim_ = 0.0f;
+                        yearReviewTargetScrollY_ = 0.0f;
+                        scrollResetPending_ = true;
+                    }
+                    ImGui::PopFont();
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(2);
+                }
+                curY += hCard + 20.0f;
+            };
+
+            auto drawDiscoveriesBlock = [&]() {
+                const float hCard = 216.0f;
+                const ImVec2 p0 = winToScr(padX, curY);
+                const ImVec2 p1(p0.x + cw, p0.y + hCard);
+                ydl->AddRectFilled(p0, p1, IM_COL32(20, 26, 36, 255), 16.0f);
+                ydl->AddRect(p0, p1, IM_COL32(34, 197, 94, 125), 16.0f, 0, 1.1f);
+                ydl->AddText(fHeader, 22.0f, ImVec2(p0.x + 28.0f, p0.y + 22.0f), IM_COL32(74, 222, 128, 255), u8"Главные открытия года");
+                char d1[96], d2[96], d3[96];
+                std::snprintf(d1, sizeof(d1), u8"%d%% новых исполнителей (%d из %zu)", discoveryPct, newArtists, yrArtists.size());
+                std::snprintf(d2, sizeof(d2), u8"Новых треков открыто: %d из %zu", newTracks, yrTracks.size());
+                std::snprintf(d3, sizeof(d3), u8"Уникальных альбомов прослушано: %zu", yrAlbums.size());
+                ydl->AddText(fStat, 28.0f, ImVec2(p0.x + 28.0f, p0.y + 72.0f), U32(ColTextPrimary), d1);
+                ydl->AddText(fBold, 15.5f, ImVec2(p0.x + 28.0f, p0.y + 124.0f), U32(ColTextSecond), d2);
+                ydl->AddText(fBold, 15.5f, ImVec2(p0.x + 28.0f, p0.y + 156.0f), U32(ColTextSecond), d3);
+                curY += hCard + 20.0f;
+            };
+
+            constexpr int kTotalBlocks = 8;
+            if (yearReviewPresenting_) {
+                yearReviewRevealedBlocks_ = std::clamp(yearReviewRevealedBlocks_, 1, kTotalBlocks);
+
+                // Vertical step progress bar at top
                 const float segGap = 6.0f;
-                const float segW = (cw - segGap * (kTotalSlides - 1)) / static_cast<float>(kTotalSlides);
-                for (int s = 0; s < kTotalSlides; ++s) {
+                const float segW = (cw - segGap * (kTotalBlocks - 1)) / static_cast<float>(kTotalBlocks);
+                for (int s = 0; s < kTotalBlocks; ++s) {
                     const ImVec2 s0 = winToScr(padX + s * (segW + segGap), curY);
                     const ImVec2 s1(s0.x + segW, s0.y + 5.0f);
-                    ydl->AddRectFilled(s0, s1, (s <= yearReviewSlide_) ? IM_COL32(250, 204, 65, 255) : IM_COL32(52, 70, 98, 170), 3.0f);
+                    ydl->AddRectFilled(s0, s1, (s < yearReviewRevealedBlocks_) ? IM_COL32(250, 204, 65, 255) : IM_COL32(36, 48, 68, 190), 3.0f);
                 }
                 curY += 16.0f;
-
-                char stepTxt[64];
-                std::snprintf(stepTxt, sizeof(stepTxt), u8"Слайд %d из %d  |  Итоги %d года", yearReviewSlide_ + 1, kTotalSlides, reviewYear_);
-                ydl->AddText(fSmall, 12.5f, winToScr(padX, curY), U32(ColTextMuted), stepTxt);
+                char stepTxt[128];
+                std::snprintf(stepTxt, sizeof(stepTxt), u8"Показано %d из %d  |  Итоги %d года (крутите колесо вниз или нажмите «Далее»)",
+                    yearReviewRevealedBlocks_, kTotalBlocks, reviewYear_);
+                ydl->AddText(fSmall, 12.0f, winToScr(padX, curY), U32(ColTextMuted), stepTxt);
                 curY += 26.0f;
 
-                if (yearReviewSlide_ == 0) {
-                    const float hCard = 290.0f;
-                    const ImVec2 p0 = winToScr(padX, curY);
-                    const ImVec2 p1(p0.x + cw, p0.y + hCard);
-                    ydl->AddRectFilledMultiColor(p0, p1,
-                        IM_COL32(24, 34, 58, 255), IM_COL32(56, 36, 18, 255),
-                        IM_COL32(36, 26, 16, 255), IM_COL32(16, 24, 42, 255));
-                    ydl->AddRect(p0, p1, IM_COL32(250, 204, 65, 160), 16.0f, 0, 1.4f);
-                    const std::string hero = u8"Ваш музыкальный " + std::to_string(reviewYear_) + u8" год";
-                    ydl->AddText(fStat, 34.0f, ImVec2(p0.x + 32.0f, p0.y + 36.0f), IM_COL32(250, 204, 65, 255), hero.c_str());
-                    ydl->AddText(fBold, 14.0f, ImVec2(p0.x + 34.0f, p0.y + 98.0f), U32(ColTextSecond), u8"ВРЕМЯ С МУЗЫКОЙ (ДД : ЧЧ : ММ)");
-                    ydl->AddText(fStat, 46.0f, ImVec2(p0.x + 32.0f, p0.y + 124.0f), U32(ColTextPrimary), clockStr.c_str());
-                    char subBuf[160];
-                    std::snprintf(subBuf, sizeof(subBuf), u8"Прослушиваний: %zu  |  Уникальных треков: %zu  |  Исполнителей: %zu  |  Открытий: %d%%",
-                        yearEvents.size(), yrTracks.size(), yrArtists.size(), discoveryPct);
-                    ydl->AddText(fBody, 15.0f, ImVec2(p0.x + 34.0f, p0.y + 216.0f), U32(ColAccentHover), subBuf);
-                    curY += hCard + 20.0f;
-                } else if (yearReviewSlide_ == 1) {
-                    const float hCard = 240.0f;
-                    const ImVec2 p0 = winToScr(padX, curY);
-                    const ImVec2 p1(p0.x + cw, p0.y + hCard);
-                    ydl->AddRectFilled(p0, p1, U32(ColBgCard), 16.0f);
-                    ydl->AddRect(p0, p1, IM_COL32(34, 197, 94, 140), 16.0f, 0, 1.2f);
-                    ydl->AddText(fHeader, 24.0f, ImVec2(p0.x + 28.0f, p0.y + 24.0f), IM_COL32(74, 222, 128, 255), u8"Главные открытия года");
-                    char d1[96], d2[96], d3[96];
-                    std::snprintf(d1, sizeof(d1), u8"%d%% новых исполнителей (%d из %zu)", discoveryPct, newArtists, yrArtists.size());
-                    std::snprintf(d2, sizeof(d2), u8"Новых треков открыто: %d из %zu", newTracks, yrTracks.size());
-                    std::snprintf(d3, sizeof(d3), u8"Уникальных альбомов прослушано: %zu", yrAlbums.size());
-                    ydl->AddText(fStat, 28.0f, ImVec2(p0.x + 28.0f, p0.y + 80.0f), U32(ColTextPrimary), d1);
-                    ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 28.0f, p0.y + 132.0f), U32(ColTextSecond), d2);
-                    ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 28.0f, p0.y + 166.0f), U32(ColTextSecond), d3);
-                    curY += hCard + 20.0f;
-                } else if (yearReviewSlide_ == 2) {
-                    drawTopListSlide(u8"ТОП-10 исполнителей года", topArt, true, false);
-                } else if (yearReviewSlide_ == 3) {
-                    drawTopListSlide(u8"ТОП-10 альбомов года", topAlb, false, true);
-                } else if (yearReviewSlide_ == 4) {
-                    drawTopListSlide(u8"ТОП-10 треков года", topTrk, false, false);
-                } else if (yearReviewSlide_ == 5) {
-                    drawDiscoAndOstCard();
-                } else if (yearReviewSlide_ == 6) {
+                // Reveal cards strictly vertically downward
+                if (yearReviewRevealedBlocks_ >= 1) drawHeroBlock(false);
+                if (yearReviewRevealedBlocks_ >= 2) drawDiscoveriesBlock();
+                if (yearReviewRevealedBlocks_ >= 3) drawTopListSlide(u8"Топ-10 исполнителей", topArt, true, false);
+                if (yearReviewRevealedBlocks_ >= 4) drawTopListSlide(u8"Топ-10 альбомов", topAlb, false, true);
+                if (yearReviewRevealedBlocks_ >= 5) drawTopListSlide(u8"Топ-10 треков", topTrk, false, false);
+                if (yearReviewRevealedBlocks_ >= 6) drawDiscoAndOstCard();
+                if (yearReviewRevealedBlocks_ >= 7) {
                     const ImVec2 p0 = winToScr(padX, curY);
                     curY += drawRatingSummaryCard(ydl, p0, cw, u8"Средний балл оценок за год (макс. 10)", yrRatings) + 20.0f;
-                } else if (yearReviewSlide_ == 7) {
-                    drawYearAchievementsCard();
                 }
+                if (yearReviewRevealedBlocks_ >= 8) drawYearAchievementsCard();
 
-                ImGui::SetCursorPos(ImVec2(padX, curY + 6.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+                // Bottom action button: "Далее v" or finish
+                const bool isAllShown = (yearReviewRevealedBlocks_ >= kTotalBlocks);
+                const char* nextLbl = isAllShown ? u8"Открыть все итоги##YrFinish" : u8"Далее v##YrNext";
+                const float nextW = isAllShown ? 228.0f : 164.0f;
+                ImGui::SetCursorPos(ImVec2(padX + (cw - nextW) * 0.5f, curY + 4.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
                 ImGui::PushFont(fBold);
-                ImGui::BeginDisabled(yearReviewSlide_ == 0);
-                ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
-                if (ImGui::Button(u8"< Назад##YrPrev", ImVec2(140.0f, 38.0f))) {
-                    yearReviewSlide_ = std::max(0, yearReviewSlide_ - 1);
-                    yearReviewSlideAnim_ = 0.0f;
-                }
-                ImGui::PopStyleColor(2);
-                ImGui::EndDisabled();
-
-                const bool isLast = (yearReviewSlide_ + 1 >= kTotalSlides);
-                const char* nextLbl = isLast ? u8"Открыть все итоги##YrFinish" : u8"Далее >##YrNext";
-                const float nextW = isLast ? 220.0f : 140.0f;
-                ImGui::SetCursorPos(ImVec2(padX + cw - nextW, curY + 6.0f));
                 ImGui::PushStyleColor(ImGuiCol_Button, ColAmber);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.72f, 0.22f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.08f, 0.10f, 1.0f));
-                if (ImGui::Button(nextLbl, ImVec2(nextW, 38.0f))) {
-                    if (isLast) {
+                if (ImGui::Button(nextLbl, ImVec2(nextW, 42.0f))) {
+                    if (isAllShown) {
                         library.MarkYearReviewCompleted(reviewYear_, true);
                         yearReviewPresenting_ = false;
-                        scrollResetPending_ = true;
+                        yearReviewTargetScrollY_ = -1.0f;
                     } else {
-                        yearReviewSlide_ = std::min(kTotalSlides - 1, yearReviewSlide_ + 1);
+                        yearReviewRevealedBlocks_ = std::min(kTotalBlocks, yearReviewRevealedBlocks_ + 1);
                         yearReviewSlideAnim_ = 0.0f;
+                        yearReviewTargetScrollY_ = std::max(0.0f, curY - 40.0f);
+                        yearReviewWheelCooldown_ = 0.35f;
                     }
                 }
                 ImGui::PopStyleColor(3);
                 ImGui::PopFont();
                 ImGui::PopStyleVar();
-                curY += 66.0f;
-            } else {
-                const float hCard = 196.0f;
-                const ImVec2 p0 = winToScr(padX, curY);
-                const ImVec2 p1(p0.x + cw, p0.y + hCard);
-                ydl->AddRectFilledMultiColor(p0, p1,
-                    IM_COL32(24, 34, 58, 255), IM_COL32(56, 36, 18, 255),
-                    IM_COL32(36, 26, 16, 255), IM_COL32(16, 24, 42, 255));
-                ydl->AddRect(p0, p1, IM_COL32(250, 204, 65, 160), 16.0f, 0, 1.4f);
-                const std::string hero = u8"Итоги года " + std::to_string(reviewYear_);
-                ydl->AddText(fStat, 32.0f, ImVec2(p0.x + 26.0f, p0.y + 22.0f), IM_COL32(250, 204, 65, 255), hero.c_str());
-                ydl->AddText(fSmall, 12.5f, ImVec2(p0.x + 28.0f, p0.y + 72.0f), U32(ColTextSecond), u8"ДД : ЧЧ : ММ С МУЗЫКОЙ");
-                ydl->AddText(fStat, 34.0f, ImVec2(p0.x + 26.0f, p0.y + 92.0f), U32(ColTextPrimary), clockStr.c_str());
-                char subBuf[160];
-                std::snprintf(subBuf, sizeof(subBuf), u8"Прослушиваний: %zu  |  Треков: %zu  |  Исполнителей: %zu  |  Открытий: %d%%",
-                    yearEvents.size(), yrTracks.size(), yrArtists.size(), discoveryPct);
-                ydl->AddText(fBody, 13.5f, ImVec2(p0.x + 28.0f, p0.y + 148.0f), U32(ColAccentHover), subBuf);
+                curY += 68.0f;
 
-                ImGui::SetCursorPos(ImVec2(padX + cw - 252.0f, curY + 24.0f));
-                ImGui::PushStyleColor(ImGuiCol_Button, ColBgCard);
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColBgCardHover);
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
-                ImGui::PushFont(fSmall);
-                if (ImGui::Button(u8"Посмотреть презентацию заново##YrReplayBtn", ImVec2(232.0f, 34.0f))) {
-                    yearReviewPresenting_ = true;
-                    yearReviewSlide_ = 0;
+                // Scrolling mouse wheel down at the bottom also reveals the next card smoothly
+                const float wheel = ImGui::GetIO().MouseWheel;
+                if (!isAllShown && wheel < -0.15f && yearReviewWheelCooldown_ <= 0.0f &&
+                    ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 32.0f) {
+                    yearReviewRevealedBlocks_ = std::min(kTotalBlocks, yearReviewRevealedBlocks_ + 1);
                     yearReviewSlideAnim_ = 0.0f;
-                    scrollResetPending_ = true;
+                    yearReviewTargetScrollY_ = std::max(0.0f, curY - 120.0f);
+                    yearReviewWheelCooldown_ = 0.45f;
                 }
-                ImGui::PopFont();
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor(2);
-                curY += hCard + 20.0f;
 
-                curY += drawRatingSummaryCard(ydl, winToScr(padX, curY), cw, u8"Средний балл оценок за год (макс. 10)", yrRatings) + 20.0f;
+                // Smooth scroll animation toward newly revealed card
+                if (yearReviewTargetScrollY_ >= 0.0f) {
+                    if (wheel > 0.15f) {
+                        yearReviewTargetScrollY_ = -1.0f;
+                    } else {
+                        const float maxS = std::max(0.0f, curY - ImGui::GetWindowHeight() + 12.0f);
+                        const float dest = std::clamp(yearReviewTargetScrollY_, 0.0f, maxS);
+                        const float curS = ImGui::GetScrollY();
+                        const float nextS = curS + (dest - curS) * std::min(1.0f, dt * 8.5f);
+                        ImGui::SetScrollY(nextS);
+                        if (std::abs(dest - nextS) < 2.0f) {
+                            yearReviewTargetScrollY_ = -1.0f;
+                        }
+                    }
+                }
+            } else {
+                drawHeroBlock(true);
+                drawDiscoveriesBlock();
+                drawTopListSlide(u8"Топ-10 исполнителей", topArt, true, false);
+                drawTopListSlide(u8"Топ-10 альбомов", topAlb, false, true);
+                drawTopListSlide(u8"Топ-10 треков", topTrk, false, false);
                 drawDiscoAndOstCard();
-                drawTopListSlide(u8"ТОП-10 исполнителей года", topArt, true, false);
-                drawTopListSlide(u8"ТОП-10 альбомов года", topAlb, false, true);
-                drawTopListSlide(u8"ТОП-10 треков года", topTrk, false, false);
+                curY += drawRatingSummaryCard(ydl, winToScr(padX, curY), cw, u8"Средний балл оценок за год (макс. 10)", yrRatings) + 20.0f;
                 drawYearAchievementsCard();
             }
 
-            ImGui::SetCursorPosY(curY + 12.0f);
+            ImGui::SetCursorPosY(curY + 24.0f);
             ImGui::Dummy(ImVec2(1.0f, 1.0f));
             ImGui::EndChild();
             return;
@@ -2535,6 +2912,95 @@ void StatsPage::Render(
     }
 
     // =========================================================================
+    // Overview top utility bar with "Сбросить статистику" button
+    {
+        const float barW = std::max(320.0f, ImGui::GetWindowWidth() - padX * 2.0f - 18.0f);
+        const float rstW = 186.0f;
+        ImGui::SetCursorPos(ImVec2(padX + barW - rstW, curY - 4.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(28, 22, 28, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(127, 29, 29, 230));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(153, 27, 27, 255));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(239, 68, 68, 125));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(252, 165, 165, 255));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushFont(fSmall);
+        if (ImGui::Button(u8"Сбросить статистику##ResetStatsBtn", ImVec2(rstW, 28.0f))) {
+            resetStatsModalOpen_ = true;
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(5);
+        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+        if (resetStatsModalOpen_) {
+            ImGui::OpenPopup("ResetStatsConfirmModal");
+            resetStatsModalOpen_ = false;
+        }
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(20, 26, 36, 255));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(56, 70, 96, 255));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 20.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+        if (ImGui::BeginPopupModal("ResetStatsConfirmModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+            ImGui::PushFont(fHeader);
+            ImGui::TextColored(ColTextPrimary, u8"Вы действительно хотите удалить?");
+            ImGui::PopFont();
+            ImGui::Spacing();
+            ImGui::PushFont(fBody);
+            ImGui::TextWrapped(u8"Будут очищены все прослушивания, время с музыкой, история пополнения и удаления библиотеки, статус просмотра «Итогов года» и прогресс достижений.");
+            ImGui::Spacing();
+            ImGui::TextColored(ColGreen, u8"Треки библиотеки, оценки треков и оценки альбомов останутся без изменений.");
+            ImGui::PopFont();
+            ImGui::Spacing();
+            ImGui::Spacing();
+
+            const float btnW = 132.0f;
+            ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - btnW * 2.0f - 10.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(220, 38, 38, 255));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(239, 68, 68, 255));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
+            ImGui::PushFont(fBold);
+            if (ImGui::Button(u8"Удалить##ConfirmResetStats", ImVec2(btnW, 34.0f))) {
+                library.ResetStatistics();
+                selectedDayKey_.clear();
+                selectedLibHistoryKey_.clear();
+                libHistoryCacheStatsVer_ = 0;
+                libHistoryCacheLibVer_ = 0;
+                achCacheDirty_ = true;
+                dirty_ = true;
+                yearReviewPresenting_ = true;
+                yearReviewRevealedBlocks_ = 1;
+                yearReviewTargetScrollY_ = 0.0f;
+                statusBannerText_ = u8"Статистика очищена";
+                statusBannerTimer_ = 3.0f;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopFont();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(36, 48, 68, 255));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(51, 65, 85, 255));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.0f);
+            ImGui::PushFont(fBold);
+            if (ImGui::Button(u8"Отмена##CancelResetStats", ImVec2(btnW, 34.0f))) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopFont();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+
+        curY += 32.0f;
+    }
+
     // 1 & 2. TOP ARTISTS (LEFT) + TOP ALBUMS (RIGHT) — 2 COLUMNS, EACH 4x2 (8 CARDS)
     // =========================================================================
     {
@@ -3659,11 +4125,13 @@ void StatsPage::Render(
     {
         const uint64_t curLibVer = library.GetVersion();
         const bool needRebuild = (libHistoryCacheLibVer_ != curLibVer ||
+                                  libHistoryCacheStatsVer_ != curStatsVersion ||
                                   libHistoryCacheTrackCount_ != allTracks.size() ||
                                   libHistoryCachePeriod_ != libHistoryPeriod_ ||
                                   libHistoryCacheMode_ != libHistoryMode_);
         if (needRebuild) {
             libHistoryCacheLibVer_ = curLibVer;
+            libHistoryCacheStatsVer_ = curStatsVersion;
             libHistoryCacheTrackCount_ = allTracks.size();
             libHistoryCachePeriod_ = libHistoryPeriod_;
             libHistoryCacheMode_ = libHistoryMode_;
@@ -3812,9 +4280,10 @@ void StatsPage::Render(
             std::snprintf(pctBuf, sizeof(pctBuf), "%s%.1f%%", pct >= 0.0 ? "+" : "", pct);
             const ImU32 valCol = (net >= 0) ? IM_COL32(34, 197, 94, 255) : IM_COL32(239, 68, 68, 255);
             hdl->AddText(fBold, 20.0f, ImVec2(hWin.x + ox, hWin.y + 42.0f), valCol, valBuf);
-            const float vw = fBold->CalcTextSizeA(20.0f, 120.0f, 0.0f, valBuf).x;
-            hdl->AddRectFilled(ImVec2(hWin.x + ox + vw + 8.0f, hWin.y + 44.0f), ImVec2(hWin.x + ox + vw + 64.0f, hWin.y + 62.0f),
-                (net >= 0) ? IM_COL32(22, 101, 52, 200) : IM_COL32(127, 29, 29, 200), 6.0f);
+            const float vw = fBold->CalcTextSizeA(20.0f, 140.0f, 0.0f, valBuf).x;
+            const float pw = fSmall->CalcTextSizeA(10.5f, 100.0f, 0.0f, pctBuf).x;
+            hdl->AddRectFilled(ImVec2(hWin.x + ox + vw + 8.0f, hWin.y + 44.0f), ImVec2(hWin.x + ox + vw + 8.0f + pw + 12.0f, hWin.y + 62.0f),
+                (net >= 0) ? IM_COL32(22, 101, 52, 210) : IM_COL32(127, 29, 29, 210), 6.0f);
             hdl->AddText(fSmall, 10.5f, ImVec2(hWin.x + ox + vw + 14.0f, hWin.y + 47.0f),
                 (net >= 0) ? IM_COL32(134, 239, 172, 255) : IM_COL32(252, 165, 165, 255), pctBuf);
             hdl->AddText(fSmall, 11.5f, ImVec2(hWin.x + ox, hWin.y + 66.0f), U32(ColTextMuted), lbl);
@@ -3878,9 +4347,14 @@ void StatsPage::Render(
             linePts.reserve(n);
             cumVals.reserve(n);
 
+            const int midCum = cumBase + (maxCum - cumBase) / 2;
+            const int midBar = maxBar / 2;
             hdl->AddText(fSmall, 10.5f, ImVec2(hWin.x + 8.0f, plotY - 6.0f), U32(ColTextMuted), std::to_string(maxCum).c_str());
-            hdl->AddText(fSmall, 10.5f, ImVec2(hWin.x + 8.0f, plotY + plotH - 8.0f), U32(ColTextMuted), "0");
-            hdl->AddText(fSmall, 10.5f, ImVec2(plotX + plotW + 8.0f, plotY - 6.0f), IM_COL32(74, 222, 128, 220), std::to_string(maxBar).c_str());
+            hdl->AddText(fSmall, 10.5f, ImVec2(hWin.x + 8.0f, plotY + plotH * 0.5f - 6.0f), U32(ColTextMuted), std::to_string(midCum).c_str());
+            hdl->AddText(fSmall, 10.5f, ImVec2(hWin.x + 8.0f, plotY + plotH - 8.0f), U32(ColTextMuted), std::to_string(cumBase).c_str());
+            hdl->AddText(fSmall, 10.5f, ImVec2(plotX + plotW + 8.0f, plotY - 6.0f), IM_COL32(74, 222, 128, 225), std::to_string(maxBar).c_str());
+            hdl->AddText(fSmall, 10.5f, ImVec2(plotX + plotW + 8.0f, plotY + plotH * 0.5f - 6.0f), IM_COL32(148, 163, 184, 190), std::to_string(midBar).c_str());
+            hdl->AddText(fSmall, 10.5f, ImVec2(plotX + plotW + 8.0f, plotY + plotH - 8.0f), U32(ColTextMuted), "0");
 
             for (size_t i = 0; i < n; ++i) {
                 const auto& b = libHistoryBuckets_[i];
@@ -3933,15 +4407,37 @@ void StatsPage::Render(
                 }
             }
 
+            // Dynamic green-to-red gradient trend line interpolated smoothly by height and direction
+            const ImU32 kColHighGreen = IM_COL32(34, 197, 94, 255);
+            const ImU32 kColMidAmber  = IM_COL32(234, 179, 8, 255);
+            const ImU32 kColLowRed    = IM_COL32(239, 68, 68, 255);
+            auto evalTrendColor = [&](float yPos, int delta) -> ImU32 {
+                const float heightScore = std::clamp((plotY + plotH - yPos) / std::max(1.0f, plotH * 0.88f), 0.0f, 1.0f);
+                const float dirBias = (delta < 0) ? -0.32f : ((delta > 0) ? 0.22f : 0.0f);
+                const float t = std::clamp(heightScore + dirBias, 0.0f, 1.0f);
+                return (t >= 0.5f)
+                    ? LerpColorU32(kColMidAmber, kColHighGreen, (t - 0.5f) * 2.0f)
+                    : LerpColorU32(kColLowRed, kColMidAmber, t * 2.0f);
+            };
+            constexpr int kSubSegs = 8;
             for (size_t i = 1; i < linePts.size(); ++i) {
-                const bool down = (cumVals[i] < cumVals[i - 1]);
-                const ImU32 segCol = down ? IM_COL32(239, 68, 68, 255) : IM_COL32(22, 163, 74, 255);
-                hdl->AddLine(linePts[i - 1], linePts[i], segCol, 2.5f);
+                const ImVec2 a = linePts[i - 1];
+                const ImVec2 b = linePts[i];
+                const int d = cumVals[i] - cumVals[i - 1];
+                for (int s = 0; s < kSubSegs; ++s) {
+                    const float t0 = static_cast<float>(s) / kSubSegs;
+                    const float t1 = static_cast<float>(s + 1) / kSubSegs;
+                    const ImVec2 pA(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0);
+                    const ImVec2 pB(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1);
+                    const ImU32 col = evalTrendColor((pA.y + pB.y) * 0.5f, d);
+                    hdl->AddLine(pA, pB, col, 2.7f);
+                }
             }
             for (size_t i = 0; i < linePts.size(); ++i) {
-                const bool down = (i > 0 && cumVals[i] < cumVals[i - 1]);
-                hdl->AddCircleFilled(linePts[i], 3.3f, down ? IM_COL32(239, 68, 68, 255) : IM_COL32(34, 197, 94, 255), 12);
-                hdl->AddCircle(linePts[i], 3.3f, IM_COL32(15, 23, 36, 255), 12, 1.0f);
+                const int d = (i > 0) ? (cumVals[i] - cumVals[i - 1]) : 0;
+                const ImU32 dotCol = evalTrendColor(linePts[i].y, d);
+                hdl->AddCircleFilled(linePts[i], 3.5f, dotCol, 12);
+                hdl->AddCircle(linePts[i], 3.5f, IM_COL32(15, 23, 36, 255), 12, 1.0f);
             }
         }
         ImGui::EndChild();
@@ -4163,10 +4659,10 @@ void StatsPage::Render(
                 return st;
             };
 
-            const std::string mainTitle = (totalListens >= 1000) ? u8"Просвещённый" : u8"Большая доза";
+            const std::string mainTitle = (totalListens >= 250) ? u8"Просвященный" : u8"Большая доза";
             achSeries_.clear();
             achSeries_.reserve(30);
-            achSeries_.push_back(makeSeries(1,  "enlightened", mainTitle.c_str(), u8"Общее число прослушиваний за всё время", totalListens, { 100, 500, 1000, 2000, 3000, 5000, 10000, 20000, 50000, 100000 }, IM_COL32(34, 197, 94, 255), {}, true));
+            achSeries_.push_back(makeSeries(1,  "enlightened", mainTitle.c_str(), u8"Общее число прослушиваний за всё время", totalListens, { 100, 250, 500, 1000, 5000, 10000, 15000, 20000 }, IM_COL32(56, 189, 248, 255), {}, true));
             achSeries_.push_back(makeSeries(2,  "retro_50s",   u8"Ретро 50-х", u8"Треки 1950–1959 гг.", cnt50s, { 25, 50, 100 }, IM_COL32(217, 119, 6, 255), d50s));
             achSeries_.push_back(makeSeries(3,  "classic_60s", u8"Классика 60-х", u8"Треки 1960–1969 гг.", cnt60s, { 25, 50, 100 }, IM_COL32(245, 158, 11, 255), d60s));
             achSeries_.push_back(makeSeries(4,  "spirit_70s",  u8"Дух 70-х", u8"Треки 1970–1979 гг.", cnt70s, { 25, 50, 100 }, IM_COL32(234, 88, 12, 255), d70s));
@@ -4243,33 +4739,31 @@ void StatsPage::Render(
 
             const bool unlocked = (st.unlockedTierIdx >= 0);
             const ImU32 borderCol = st.isGoldGlow
-                ? IM_COL32(250, 204, 21, 240)
-                : (unlocked ? st.accentColor : U32(ColBorderSoft));
-            const ImU32 bgCol = hov ? U32(ColBgCardHover) : (unlocked ? IM_COL32(24, 38, 58, 255) : IM_COL32(18, 26, 40, 220));
+                ? IM_COL32(234, 179, 8, 185)
+                : (unlocked ? IM_COL32(56, 189, 248, 165) : IM_COL32(36, 48, 68, 220));
+            const ImU32 bgCol = hov ? IM_COL32(26, 34, 48, 255) : IM_COL32(20, 26, 36, 255);
             adl->AddRectFilled(t0, t1, bgCol, 10.0f);
-            adl->AddRect(t0, t1, borderCol, 10.0f, 0, st.isGoldGlow ? 2.0f : 1.0f);
+            adl->AddRect(t0, t1, borderCol, 10.0f, 0, st.isGoldGlow ? 1.5f : 1.0f);
 
             const ImVec2 ic0(t0.x + 12.0f, t0.y + 18.0f);
             const ImVec2 ic1(ic0.x + 56.0f, ic0.y + 56.0f);
             if (st.isSpecialEnlightened) {
                 ID3D11ShaderResourceView* tex = nullptr;
-                if (st.current >= 1000 && achTexEnlightenedEye_) tex = achTexEnlightenedEye_;
-                else if (st.current >= 500 && achTexSyringeBlue_) tex = achTexSyringeBlue_;
+                if (st.current >= 250 && achTexEnlightenedEye_) tex = achTexEnlightenedEye_;
                 else if (achTexSyringePurple_) tex = achTexSyringePurple_;
                 if (tex) {
                     adl->AddImageRounded(reinterpret_cast<ImTextureID>(tex), ic0, ic1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
-                    adl->AddRect(ic0, ic1, borderCol, 8.0f, 0, st.isGoldGlow ? 2.0f : 1.2f);
+                    adl->AddRect(ic0, ic1, borderCol, 8.0f, 0, 1.0f);
                 } else {
-                    adl->AddRectFilled(ic0, ic1, st.accentColor, 8.0f);
+                    adl->AddRectFilled(ic0, ic1, IM_COL32(27, 36, 51, 255), 8.0f);
                 }
             } else {
-                const ImU32 badgeBg = unlocked ? st.accentColor : IM_COL32(46, 62, 86, 175);
+                const ImU32 badgeBg = IM_COL32(27, 36, 51, 255);
+                const ImU32 badgeBorder = unlocked ? IM_COL32(56, 189, 248, 120) : IM_COL32(42, 54, 74, 210);
+                const ImU32 iconCol = unlocked ? IM_COL32(125, 211, 252, 245) : IM_COL32(100, 116, 139, 220);
                 adl->AddRectFilled(ic0, ic1, badgeBg, 10.0f);
-                char numBuf[12];
-                std::snprintf(numBuf, sizeof(numBuf), "%d", st.seriesNumber);
-                const ImVec2 nsz = fBold->CalcTextSizeA(18.0f, 40.0f, 0.0f, numBuf);
-                adl->AddText(fBold, 18.0f, ImVec2(ic0.x + (56.0f - nsz.x) * 0.5f, ic0.y + (56.0f - nsz.y) * 0.5f),
-                    unlocked ? IM_COL32(10, 14, 22, 255) : U32(ColTextMuted), numBuf);
+                adl->AddRect(ic0, ic1, badgeBorder, 10.0f, 0, 1.0f);
+                DrawAchievementVectorIcon(adl, ImVec2(ic0.x + 28.0f, ic0.y + 28.0f), 14.5f, st.seriesNumber, iconCol);
             }
 
             const size_t nextTarget = (st.unlockedTierIdx + 1 < static_cast<int>(st.tiers.size()))
@@ -4279,20 +4773,24 @@ void StatsPage::Render(
 
             const float textX = t0.x + 80.0f;
             const float textW = std::max(80.0f, tileW - 94.0f);
-            AddClippedText(adl, fBold, 13.5f, ImVec2(textX, t0.y + 14.0f), textW, unlocked ? U32(ColTextPrimary) : U32(ColTextSecond), st.title.c_str());
+            AddClippedText(adl, fBold, 13.5f, ImVec2(textX, t0.y + 11.0f), textW, unlocked ? IM_COL32(248, 250, 252, 255) : IM_COL32(190, 202, 218, 235), st.title.c_str());
+            const std::string condLine = BuildAchievementConditionText(st.seriesNumber, nextTarget);
+            AddClippedText(adl, fSmall, 11.0f, ImVec2(textX, t0.y + 30.0f), textW, IM_COL32(148, 163, 184, 225), condLine.c_str());
+
             char progBuf[96];
             std::snprintf(progBuf, sizeof(progBuf), "%s / %s  (Ур. %d/%zu)",
                 FormatNumberSpaced(st.current).c_str(),
                 FormatNumberSpaced(nextTarget).c_str(),
                 st.unlockedTierIdx + 1,
                 st.tiers.size());
-            AddClippedText(adl, fSmall, 11.5f, ImVec2(textX, t0.y + 36.0f), textW, U32(ColTextMuted), progBuf);
+            AddClippedText(adl, fSmall, 10.5f, ImVec2(textX, t0.y + 47.0f), textW, unlocked ? IM_COL32(125, 211, 252, 220) : IM_COL32(100, 116, 139, 220), progBuf);
 
-            const ImVec2 pb0(textX, t0.y + 62.0f);
-            const ImVec2 pb1(t1.x - 14.0f, pb0.y + 8.0f);
-            adl->AddRectFilled(pb0, pb1, IM_COL32(36, 48, 68, 220), 4.0f);
+            const ImVec2 pb0(textX, t0.y + 66.0f);
+            const ImVec2 pb1(t1.x - 14.0f, pb0.y + 6.0f);
+            adl->AddRectFilled(pb0, pb1, IM_COL32(15, 20, 29, 255), 3.0f);
             if (prog > 0.005f) {
-                adl->AddRectFilled(pb0, ImVec2(pb0.x + (pb1.x - pb0.x) * prog, pb1.y), borderCol, 4.0f);
+                const ImU32 fillCol = unlocked ? IM_COL32(56, 189, 248, 215) : IM_COL32(59, 82, 110, 215);
+                adl->AddRectFilled(pb0, ImVec2(pb0.x + (pb1.x - pb0.x) * prog, pb1.y), fillCol, 3.0f);
             }
         }
         ImGui::EndChild();
@@ -4373,7 +4871,7 @@ void StatsPage::Render(
             IM_COL32(42, 30, 14, 255), IM_COL32(20, 28, 44, 255));
         const std::string yrBannerTitle = u8"Итоги года " + std::to_string(reviewYear_);
         bdl->AddText(fStat, 28.0f, ImVec2(bWin.x + 22.0f, bWin.y + 18.0f), IM_COL32(250, 204, 65, 255), yrBannerTitle.c_str());
-        bdl->AddText(fBody, 13.5f, ImVec2(bWin.x + 24.0f, bWin.y + 54.0f), U32(ColTextSecond), u8"Пошаговая презентация Wrapped, дискографии, OST, таймер ДД:ЧЧ:ММ и ТОП-10");
+        bdl->AddText(fBody, 13.5f, ImVec2(bWin.x + 24.0f, bWin.y + 54.0f), U32(ColTextSecond), u8"Вертикальная презентация Wrapped, дискографии, OST, таймер ДД:ЧЧ:ММ и ТОП-10");
 
         const float openBtnW = 148.0f;
         const float testBtnW = 90.0f;
@@ -4386,7 +4884,8 @@ void StatsPage::Render(
             subView_ = SubView::YearReview;
             lastYearReviewYear_ = reviewYear_;
             yearReviewPresenting_ = true;
-            yearReviewSlide_ = 0;
+            yearReviewRevealedBlocks_ = 1;
+            yearReviewTargetScrollY_ = 0.0f;
             yearReviewSlideAnim_ = 0.0f;
             scrollResetPending_ = true;
         }
@@ -4404,7 +4903,8 @@ void StatsPage::Render(
             subView_ = SubView::YearReview;
             lastYearReviewYear_ = reviewYear_;
             yearReviewPresenting_ = !TextUtil::IsYearReviewCompleted(appSettings, reviewYear_);
-            yearReviewSlide_ = 0;
+            yearReviewRevealedBlocks_ = 1;
+            yearReviewTargetScrollY_ = 0.0f;
             yearReviewSlideAnim_ = 0.0f;
             scrollResetPending_ = true;
         }

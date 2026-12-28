@@ -34,6 +34,7 @@ public:
     bool RecordAchievementUnlocked(const std::string& id, int64_t unixTimestampSec);
     void GetLibraryHistorySnapshot(std::vector<LibraryHistoryEvent>& out) const;
     void RecordLibraryHistoryEvent(const std::string& action, const TrackItem& track, int64_t unixTimestampSec = 0);
+    void ResetStatistics();
     uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).

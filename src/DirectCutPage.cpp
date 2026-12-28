@@ -1640,19 +1640,37 @@ void DirectCutPage::Render(
                     scrollFrac_ = 0.0f;
                 }
             }
+        }
 
-            // Left click: seek (in ringtone mode strictly clamp inside the 30s segment without moving selection)
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                double clickSec = xToSec(mousePos.x);
-                if (ringtoneMode_) {
-                    const double rEnd = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
-                    clickSec = std::clamp(clickSec, ringtoneStartSec_, rEnd);
-                }
-                playheadSec_ = clickSec;
-                if (callbacks.onPreviewRange && TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath)) {
+        // Left click or drag scrub: clickless seek via AudioEngine 10.9 ms declick fade-out/fade-in
+        const bool activeWave = ImGui::IsItemActive();
+        const bool leftClicked = hovWave && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        const bool leftDragging = activeWave && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f);
+        const bool leftReleased = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+        if (leftClicked || leftDragging || leftReleased) {
+            static double sLastDragSeekWall = 0.0;
+            static double sLastDragSeekSec = -1.0;
+            double clickSec = xToSec(mousePos.x);
+            if (ringtoneMode_) {
+                const double rEnd = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
+                clickSec = std::clamp(clickSec, ringtoneStartSec_, rEnd);
+            }
+            playheadSec_ = clickSec;
+            const bool sameTrack = !currentPlayingPath.empty() &&
+                TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath);
+            if (sameTrack) {
+                const double nowWall = ImGui::GetTime();
+                const bool movedEnough = (sLastDragSeekSec < 0.0) || (std::fabs(clickSec - sLastDragSeekSec) >= 0.04);
+                const bool timeReady = (nowWall - sLastDragSeekWall) >= 0.045;
+                if (leftClicked || leftReleased || (movedEnough && timeReady)) {
                     audio.SeekSeconds(clickSec);
+                    sLastDragSeekWall = nowWall;
+                    sLastDragSeekSec = clickSec;
                 }
             }
+        }
+
+        if (hovWave) {
 
             // Right click: drag select region OR move 30s ringtone window and play
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {

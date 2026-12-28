@@ -231,8 +231,8 @@ void BoxBlur3PassesAndBoostSaturation(std::vector<unsigned char>& rgba, int w, i
     const int safeRadius = std::clamp(radius, 1, std::max(1, std::min(w, h) / 4));
     std::vector<unsigned char> tmp(rgba.size());
 
-    // 4 separable running-sum box passes approximate a silky-smooth Gaussian blur without banding
-    for (int pass = 0; pass < 4; ++pass) {
+    // 2 separable running-sum box passes yield a gentle, soft blur while keeping cover artwork recognizable
+    for (int pass = 0; pass < 2; ++pass) {
         SeparableBoxBlur1DHorizontal(rgba.data(), tmp.data(), w, h, safeRadius);
         SeparableBoxBlur1DVertical(tmp.data(), rgba.data(), w, h, safeRadius);
     }
@@ -644,9 +644,9 @@ void TextureCache::WorkerLoop() {
 
             if (pixels && w > 0 && h > 0 && w <= kMaxSourceDim && h <= kMaxSourceDim) {
                 if (req.variant == Variant::Blurred) {
-                    constexpr int kBlurDim = 160;
+                    constexpr int kBlurDim = 200;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.28f, 8);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.18f, 3);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;
@@ -702,9 +702,9 @@ void TextureCache::WorkerLoop() {
                     &ow, &oh, &ocomp, 4);
                 if (origPixels && ow > 0 && oh > 0 && ow <= kMaxSourceDim && oh <= kMaxSourceDim) {
                     if (req.variant == Variant::Blurred) {
-                        constexpr int kBlurDim = 160;
+                        constexpr int kBlurDim = 200;
                         ResizeExactRgbaBilinear(origPixels, ow, oh, result.rgba, kBlurDim, kBlurDim);
-                        BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.28f, 8);
+                        BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.18f, 3);
                         result.width = kBlurDim;
                         result.height = kBlurDim;
                         decodedOk = true;

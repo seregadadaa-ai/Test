@@ -167,7 +167,10 @@ private:
     std::unordered_map<std::string, int> albumRatings_;
     std::unordered_map<std::string, ListeningProgressItem> listeningProgress_;
     std::vector<YearBattleChampion> yearBattleChampions_;
+    std::vector<std::string> musicFolders_;
     AppSettings settings_;
+
+    mutable std::mutex fileWriteMutex_;
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;

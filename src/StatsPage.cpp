@@ -293,45 +293,53 @@ void DrawVectorTrophy(ImDrawList* dl, ImVec2 center, float size, ImU32 goldCol, 
         return (c & ~(0xFFu << IM_COL32_A_SHIFT)) | (newA << IM_COL32_A_SHIFT);
     };
     const ImU32 col = mulA(goldCol);
-    const ImU32 hi = mulA(IM_COL32(254, 240, 138, 255));
-    const ImU32 dark = mulA(IM_COL32(180, 130, 12, 255));
+    const ImU32 hi = mulA(IM_COL32(254, 243, 199, 255));
+    const ImU32 dark = mulA(IM_COL32(180, 130, 18, 255));
     const float s = size * 0.5f;
+    const float stroke = std::max(1.8f, s * 0.13f);
 
-    // Handles (left & right rings behind cup)
-    dl->AddCircle(ImVec2(center.x - s * 0.66f, center.y - s * 0.28f), s * 0.30f, col, 16, std::max(1.8f, s * 0.14f));
-    dl->AddCircle(ImVec2(center.x + s * 0.66f, center.y - s * 0.28f), s * 0.30f, col, 16, std::max(1.8f, s * 0.14f));
+    // Subtle soft glow behind minimalist cup
+    dl->AddCircleFilled(ImVec2(center.x, center.y - s * 0.24f), s * 0.92f, mulA(IM_COL32(250, 204, 21, 28)), 24);
 
-    // Cup bowl (tapered rounded polygon)
+    // Minimalist rounded handles (open outer arcs)
+    dl->PathClear();
+    dl->PathArcTo(ImVec2(center.x - s * 0.50f, center.y - s * 0.34f), s * 0.30f, 1.57f, 4.71f, 14);
+    dl->PathStroke(col, ImDrawFlags_None, stroke);
+    dl->PathClear();
+    dl->PathArcTo(ImVec2(center.x + s * 0.50f, center.y - s * 0.34f), s * 0.30f, -1.57f, 1.57f, 14);
+    dl->PathStroke(col, ImDrawFlags_None, stroke);
+
+    // Sleek chalice bowl
     const ImVec2 cupPts[8] = {
-        ImVec2(center.x - s * 0.58f, center.y - s * 0.72f),
-        ImVec2(center.x + s * 0.58f, center.y - s * 0.72f),
-        ImVec2(center.x + s * 0.50f, center.y - s * 0.05f),
-        ImVec2(center.x + s * 0.32f, center.y + s * 0.22f),
-        ImVec2(center.x + s * 0.14f, center.y + s * 0.30f),
-        ImVec2(center.x - s * 0.14f, center.y + s * 0.30f),
-        ImVec2(center.x - s * 0.32f, center.y + s * 0.22f),
-        ImVec2(center.x - s * 0.50f, center.y - s * 0.05f)
+        ImVec2(center.x - s * 0.54f, center.y - s * 0.72f),
+        ImVec2(center.x + s * 0.54f, center.y - s * 0.72f),
+        ImVec2(center.x + s * 0.46f, center.y - s * 0.08f),
+        ImVec2(center.x + s * 0.26f, center.y + s * 0.20f),
+        ImVec2(center.x + s * 0.11f, center.y + s * 0.28f),
+        ImVec2(center.x - s * 0.11f, center.y + s * 0.28f),
+        ImVec2(center.x - s * 0.26f, center.y + s * 0.20f),
+        ImVec2(center.x - s * 0.46f, center.y - s * 0.08f)
     };
     dl->AddConvexPolyFilled(cupPts, 8, col);
-    // Rim highlight bar
+    dl->AddPolyline(cupPts, 8, hi, ImDrawFlags_Closed, std::max(1.0f, s * 0.06f));
+
+    // Top rim highlight
     dl->AddRectFilled(
-        ImVec2(center.x - s * 0.64f, center.y - s * 0.78f),
-        ImVec2(center.x + s * 0.64f, center.y - s * 0.64f), hi, s * 0.07f);
-    // Vertical shine stripe on bowl
-    dl->AddLine(
-        ImVec2(center.x - s * 0.26f, center.y - s * 0.56f),
-        ImVec2(center.x - s * 0.18f, center.y + s * 0.08f), hi, std::max(1.4f, s * 0.10f));
-    // Stem
+        ImVec2(center.x - s * 0.58f, center.y - s * 0.77f),
+        ImVec2(center.x + s * 0.58f, center.y - s * 0.65f), hi, s * 0.06f);
+
+    // Slender stem
     dl->AddRectFilled(
-        ImVec2(center.x - s * 0.11f, center.y + s * 0.28f),
-        ImVec2(center.x + s * 0.11f, center.y + s * 0.62f), dark, 1.0f);
-    // Base collar & plinth
+        ImVec2(center.x - s * 0.09f, center.y + s * 0.26f),
+        ImVec2(center.x + s * 0.09f, center.y + s * 0.62f), dark, 1.0f);
+
+    // Tiered minimalist base
     dl->AddRectFilled(
-        ImVec2(center.x - s * 0.32f, center.y + s * 0.58f),
-        ImVec2(center.x + s * 0.32f, center.y + s * 0.70f), col, 2.0f);
+        ImVec2(center.x - s * 0.28f, center.y + s * 0.58f),
+        ImVec2(center.x + s * 0.28f, center.y + s * 0.69f), col, 2.0f);
     dl->AddRectFilled(
-        ImVec2(center.x - s * 0.48f, center.y + s * 0.70f),
-        ImVec2(center.x + s * 0.48f, center.y + s * 0.88f), dark, 3.0f);
+        ImVec2(center.x - s * 0.44f, center.y + s * 0.69f),
+        ImVec2(center.x + s * 0.44f, center.y + s * 0.85f), dark, 3.0f);
 }
 
 struct ExportRowItem {
@@ -2393,7 +2401,7 @@ void StatsPage::Render(
             battlePairAnim_ = std::min(1.0f, battlePairAnim_ + dt * 4.5f);
             for (int b = 0; b < 16; ++b) {
                 if (!yearReviewPresenting_ || b < yearReviewRevealedBlocks_) {
-                    yearReviewBlockAnim_[b] = std::min(6.0f, yearReviewBlockAnim_[b] + dt);
+                    yearReviewBlockAnim_[b] = std::min(12.0f, yearReviewBlockAnim_[b] + dt);
                 }
             }
             if (yearReviewWheelCooldown_ > 0.0f) {
@@ -2416,8 +2424,8 @@ void StatsPage::Render(
                     return CardLandingAnim{ 1.0f, 0.0f, 1.0f };
                 }
                 const int bi = std::clamp(blockIdx, 0, 15);
-                const float delay = static_cast<float>(cardIdx) * 0.22f;
-                const float t = std::clamp((yearReviewBlockAnim_[bi] - delay) / 0.42f, 0.0f, 1.0f);
+                const float delay = static_cast<float>(cardIdx) * 0.30f;
+                const float t = std::clamp((yearReviewBlockAnim_[bi] - delay) / 0.35f, 0.0f, 1.0f);
                 const float e = easeOutCubic(t);
                 CardLandingAnim ca;
                 ca.alpha = e;
@@ -2937,10 +2945,10 @@ void StatsPage::Render(
             };
 
             // Block 1: Dark Bento Hero Card (muted slate-blue #556280) + 3 Highlight Bento Cards
-            auto drawHeroBlock = [&](bool showReplayBtn) {
+            auto drawHeroBlock = [&](bool /*showReplayBtn*/) {
                 const CardLandingAnim heroA = calcCardAnim(0, 0);
                 const float animOff = heroA.offsetY;
-                const float heroH = showReplayBtn ? 202.0f : 238.0f;
+                const float heroH = 216.0f;
                 const ImVec2 baseP0 = winToScr(padX, curY + animOff);
                 const ImVec2 baseP1(baseP0.x + cw, baseP0.y + heroH);
                 ImVec2 p0, p1;
@@ -2958,9 +2966,9 @@ void StatsPage::Render(
                     const double animMins = std::round((yrTotalSec / 60.0) * (yearReviewPresenting_ ? heroA.alpha : heroEase));
                     char minsBuf[48];
                     std::snprintf(minsBuf, sizeof(minsBuf), "%.0f", animMins);
-                    ydl->AddText(fStat, showReplayBtn ? 48.0f : 56.0f, ImVec2(p0.x + 28.0f, p0.y + (showReplayBtn ? 48.0f : 54.0f)), applyAlphaCol(IM_COL32(255, 255, 255, 255), heroA.alpha), minsBuf);
-                    const float mw = fStat->CalcTextSizeA(showReplayBtn ? 48.0f : 56.0f, 400.0f, 0.0f, minsBuf).x;
-                    ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 36.0f + mw, p0.y + (showReplayBtn ? 78.0f : 90.0f)), applyAlphaCol(IM_COL32(226, 232, 245, 230), heroA.alpha), u8"МИН");
+                    ydl->AddText(fStat, 54.0f, ImVec2(p0.x + 28.0f, p0.y + 52.0f), applyAlphaCol(IM_COL32(255, 255, 255, 255), heroA.alpha), minsBuf);
+                    const float mw = fStat->CalcTextSizeA(54.0f, 400.0f, 0.0f, minsBuf).x;
+                    ydl->AddText(fBold, 16.0f, ImVec2(p0.x + 36.0f + mw, p0.y + 84.0f), applyAlphaCol(IM_COL32(226, 232, 245, 230), heroA.alpha), u8"МИН");
 
                     // Right side DD : HH : MM clock readout
                     const ImVec2 clkSz = fStat->CalcTextSizeA(32.0f, 340.0f, 0.0f, clockStr.c_str());
@@ -2968,49 +2976,26 @@ void StatsPage::Render(
                     if (clkX > p0.x + 260.0f) {
                         const char* clkLbl = u8"ДД : ЧЧ : ММ С МУЗЫКОЙ";
                         const ImVec2 clSz = fSmall->CalcTextSizeA(10.5f, 260.0f, 0.0f, clkLbl);
-                        ydl->AddText(fSmall, 10.5f, ImVec2(p1.x - 28.0f - clSz.x, p0.y + (showReplayBtn ? 72.0f : 62.0f)), applyAlphaCol(IM_COL32(218, 226, 244, 195), heroA.alpha), clkLbl);
-                        ydl->AddText(fStat, 32.0f, ImVec2(clkX, p0.y + (showReplayBtn ? 90.0f : 82.0f)), applyAlphaCol(IM_COL32(255, 255, 255, 245), heroA.alpha), clockStr.c_str());
+                        ydl->AddText(fSmall, 10.5f, ImVec2(p1.x - 28.0f - clSz.x, p0.y + 56.0f), applyAlphaCol(IM_COL32(218, 226, 244, 195), heroA.alpha), clkLbl);
+                        ydl->AddText(fStat, 32.0f, ImVec2(clkX, p0.y + 76.0f), applyAlphaCol(IM_COL32(255, 255, 255, 245), heroA.alpha), clockStr.c_str());
                     }
 
-                    // Bottom 4 crisp uppercase metric columns
+                    // Bottom 3 crisp uppercase metric columns
                     const float divY = p1.y - 68.0f;
                     ydl->AddLine(ImVec2(p0.x + 28.0f, divY), ImVec2(p1.x - 28.0f, divY), applyAlphaCol(IM_COL32(255, 255, 255, 36), heroA.alpha), 1.0f);
-                    const float mColW = (cw - 56.0f) / 4.0f;
+                    const float mColW = (cw - 56.0f) / 3.0f;
                     const double metricFactor = yearReviewPresenting_ ? heroA.alpha : heroEase;
-                    const struct { int val; const char* lbl; } kHeroStats[4] = {
+                    const struct { int val; const char* lbl; } kHeroStats[3] = {
                         { static_cast<int>(std::round(static_cast<double>(yearEvents.size()) * metricFactor)), u8"ПРОСЛУШИВАНИЙ" },
-                        { static_cast<int>(std::round(static_cast<double>(yrTracks.size()) * metricFactor)),   u8"УНИКАЛЬНЫХ ТРЕКОВ" },
                         { static_cast<int>(std::round(static_cast<double>(yrArtists.size()) * metricFactor)),  u8"ИСПОЛНИТЕЛЕЙ" },
                         { static_cast<int>(std::round(static_cast<double>(yrAlbums.size()) * metricFactor)),   u8"АЛЬБОМОВ" }
                     };
-                    for (int i = 0; i < 4; ++i) {
+                    for (int i = 0; i < 3; ++i) {
                         const float mx = p0.x + 28.0f + i * mColW;
                         const std::string vs = std::to_string(kHeroStats[i].val);
                         ydl->AddText(fBold, 22.0f, ImVec2(mx, divY + 12.0f), applyAlphaCol(IM_COL32(255, 255, 255, 255), heroA.alpha), vs.c_str());
                         ydl->AddText(fSmall, 10.0f, ImVec2(mx, divY + 38.0f), applyAlphaCol(IM_COL32(218, 226, 244, 210), heroA.alpha), kHeroStats[i].lbl);
                     }
-                }
-
-                if (showReplayBtn) {
-                    ImGui::SetCursorPos(ImVec2(padX + cw - 236.0f, curY + 18.0f));
-                    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(21, 24, 30, 195));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(34, 39, 49, 230));
-                    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(255, 255, 255, 58));
-                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
-                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-                    ImGui::PushFont(fSmall);
-                    if (ImGui::Button(u8"Повторить презентацию##YrReplayBtn", ImVec2(210.0f, 30.0f))) {
-                        yearReviewPresenting_ = true;
-                        yearReviewRevealedBlocks_ = 1;
-                        yearReviewSlideAnim_ = 0.0f;
-                        yearReviewHeroAnim_ = 0.0f;
-                        yearReviewScrollFrames_ = 0;
-                        for (float& a : yearReviewBlockAnim_) a = 0.0f;
-                        scrollResetPending_ = true;
-                    }
-                    ImGui::PopFont();
-                    ImGui::PopStyleVar(2);
-                    ImGui::PopStyleColor(3);
                 }
                 curY += heroH + 14.0f;
 
@@ -4013,7 +3998,59 @@ void StatsPage::Render(
 
                 // Track Battle Lobby / Winners Podium (1st, 2nd, 3rd place)
                 const bool showChamp = hasSavedChamp || (battleJustWon_ && battleLastChampion_.year == reviewYear_);
-                const YearBattleChampion champToShow = hasSavedChamp ? savedChamp : battleLastChampion_;
+                YearBattleChampion champToShow = hasSavedChamp ? savedChamp : battleLastChampion_;
+                // Guarantee 2nd & 3rd podium slots are populated in both test and normal modes whenever tracks exist
+                if (showChamp && (champToShow.secondTitle.empty() || champToShow.thirdTitle.empty())) {
+                    auto isSamePodiumTrack = [](const std::string& pA, const std::string& tA,
+                                                const std::string& pB, const std::string& tB) -> bool {
+                        if (!pA.empty() && !pB.empty()) {
+                            return TextUtil::NormalizePathForCompare(pA) == TextUtil::NormalizePathForCompare(pB);
+                        }
+                        return !tA.empty() && TextUtil::ToLowerUtf8(tA) == TextUtil::ToLowerUtf8(tB);
+                    };
+                    auto assignPodiumFallback = [&](const std::string& title, const std::string& artist,
+                                                    const std::string& album, const std::string& filePath,
+                                                    const std::string& coverPath) {
+                        if (title.empty()) return;
+                        if (isSamePodiumTrack(filePath, title, champToShow.filePath, champToShow.title)) return;
+                        if (champToShow.secondTitle.empty()) {
+                            champToShow.secondTitle = title;
+                            champToShow.secondArtist = artist;
+                            champToShow.secondAlbum = album;
+                            champToShow.secondFilePath = filePath;
+                            champToShow.secondCoverPath = coverPath;
+                            return;
+                        }
+                        if (isSamePodiumTrack(filePath, title, champToShow.secondFilePath, champToShow.secondTitle)) return;
+                        if (champToShow.thirdTitle.empty()) {
+                            champToShow.thirdTitle = title;
+                            champToShow.thirdArtist = artist;
+                            champToShow.thirdAlbum = album;
+                            champToShow.thirdFilePath = filePath;
+                            champToShow.thirdCoverPath = coverPath;
+                        }
+                    };
+                    if (battleHasRunnerUp_) {
+                        assignPodiumFallback(battleRunnerUp_.title, battleRunnerUp_.artist,
+                                             battleRunnerUp_.album, battleRunnerUp_.filePath, battleRunnerUp_.coverPath);
+                    }
+                    if (battleHasThirdPlace_) {
+                        assignPodiumFallback(battleThirdPlace_.title, battleThirdPlace_.artist,
+                                             battleThirdPlace_.album, battleThirdPlace_.filePath, battleThirdPlace_.coverPath);
+                    }
+                    for (const auto& ep : eligibleBattlePool) {
+                        if (!champToShow.secondTitle.empty() && !champToShow.thirdTitle.empty()) break;
+                        assignPodiumFallback(ep.title, ep.artist, ep.album, ep.filePath, ep.coverPath);
+                    }
+                    for (const auto& tr : topTrk) {
+                        if (!champToShow.secondTitle.empty() && !champToShow.thirdTitle.empty()) break;
+                        assignPodiumFallback(tr.title, tr.artist, tr.album, tr.trackPath, tr.coverPath);
+                    }
+                    for (const auto& t : allTracks) {
+                        if (!champToShow.secondTitle.empty() && !champToShow.thirdTitle.empty()) break;
+                        assignPodiumFallback(t.title, t.artist, t.album, t.filePath, t.coverPath);
+                    }
+                }
                 const CardLandingAnim batCardA = calcCardAnim(10, 0);
                 if (batCardA.alpha <= 0.01f) {
                     curY += (showChamp ? 430.0f : 204.0f) + 20.0f;
@@ -4350,6 +4387,42 @@ void StatsPage::Render(
                 ImGui::PopStyleVar();
                 curY += 58.0f;
                 if (isAllShown) {
+                    const float retakeW = 248.0f;
+                    const float retakeH = 38.0f;
+                    ImGui::SetCursorPos(ImVec2(padX + (cw - retakeW) * 0.5f, curY + 4.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(28, 32, 42, 235));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(44, 52, 68, 255));
+                    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 165, 250, 120));
+                    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(246, 248, 252, 255));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                    ImGui::PushFont(fBold);
+                    if (ImGui::Button(u8"Пройти тест заново##YrRetakeAllBtn", ImVec2(retakeW, retakeH))) {
+                        yearReviewPresenting_ = true;
+                        yearReviewRevealedBlocks_ = 1;
+                        yearReviewSlideAnim_ = 0.0f;
+                        yearReviewHeroAnim_ = 0.0f;
+                        yearReviewScrollFrames_ = 0;
+                        for (float& a : yearReviewBlockAnim_) a = 0.0f;
+                        battleActive_ = false;
+                        battleJustWon_ = false;
+                        battleHistory_.clear();
+                        battleRoundTracks_.clear();
+                        battleNextRound_.clear();
+                        battleSemifinalLosers_.clear();
+                        battleHasRunnerUp_ = false;
+                        battleHasThirdPlace_ = false;
+                        battleThirdPlaceMatchActive_ = false;
+                        battlePairIndex_ = 0;
+                        if (battleHoverAutoStarted_ && onPauseAudio) onPauseAudio();
+                        battleHoveredPath_.clear();
+                        battleHoverAutoStarted_ = false;
+                        scrollResetPending_ = true;
+                    }
+                    ImGui::PopFont();
+                    ImGui::PopStyleVar(2);
+                    ImGui::PopStyleColor(4);
+                    curY += retakeH + 14.0f;
                     drawSavePngButton();
                 }
 
@@ -4366,7 +4439,7 @@ void StatsPage::Render(
                     yearReviewWheelCooldown_ = 0.45f;
                 }
             } else {
-                drawHeroBlock(true);
+                drawHeroBlock(false);
                 drawStartEndOfYearBlock();
                 drawGenresAndDiscoveriesBlock();
                 drawTopListSlide(u8"Топ-10 исполнителей", topArt, true, false);
@@ -4379,6 +4452,44 @@ void StatsPage::Render(
                 drawYearAchievementsCard();
                 if (yearBattleEnabled_) {
                     drawYearBattleBlock();
+                }
+                {
+                    const float retakeW = 248.0f;
+                    const float retakeH = 38.0f;
+                    ImGui::SetCursorPos(ImVec2(padX + (cw - retakeW) * 0.5f, curY + 4.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(28, 32, 42, 235));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(44, 52, 68, 255));
+                    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 165, 250, 120));
+                    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(246, 248, 252, 255));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                    ImGui::PushFont(fBold);
+                    if (ImGui::Button(u8"Пройти тест заново##YrRetakeAllBtn", ImVec2(retakeW, retakeH))) {
+                        yearReviewPresenting_ = true;
+                        yearReviewRevealedBlocks_ = 1;
+                        yearReviewSlideAnim_ = 0.0f;
+                        yearReviewHeroAnim_ = 0.0f;
+                        yearReviewScrollFrames_ = 0;
+                        for (float& a : yearReviewBlockAnim_) a = 0.0f;
+                        battleActive_ = false;
+                        battleJustWon_ = false;
+                        battleHistory_.clear();
+                        battleRoundTracks_.clear();
+                        battleNextRound_.clear();
+                        battleSemifinalLosers_.clear();
+                        battleHasRunnerUp_ = false;
+                        battleHasThirdPlace_ = false;
+                        battleThirdPlaceMatchActive_ = false;
+                        battlePairIndex_ = 0;
+                        if (battleHoverAutoStarted_ && onPauseAudio) onPauseAudio();
+                        battleHoveredPath_.clear();
+                        battleHoverAutoStarted_ = false;
+                        scrollResetPending_ = true;
+                    }
+                    ImGui::PopFont();
+                    ImGui::PopStyleVar(2);
+                    ImGui::PopStyleColor(4);
+                    curY += retakeH + 14.0f;
                 }
                 drawSavePngButton();
             }
@@ -5656,15 +5767,25 @@ void StatsPage::Render(
     // =========================================================================
     {
         const uint64_t curLibVer = library.GetVersion();
+        std::vector<LibraryHistoryEvent> histEventsSnapshot;
+        library.GetLibraryHistorySnapshot(histEventsSnapshot);
+        int64_t latestHistTs = 0;
+        for (const auto& ev : histEventsSnapshot) {
+            if (ev.timestamp > latestHistTs) latestHistTs = ev.timestamp;
+        }
         const bool needRebuild = (libHistoryCacheLibVer_ != curLibVer ||
                                   libHistoryCacheStatsVer_ != curStatsVersion ||
                                   libHistoryCacheTrackCount_ != allTracks.size() ||
+                                  libHistoryCacheEventCount_ != histEventsSnapshot.size() ||
+                                  libHistoryCacheLastTs_ != latestHistTs ||
                                   libHistoryCachePeriod_ != libHistoryPeriod_ ||
                                   libHistoryCacheMode_ != libHistoryMode_);
         if (needRebuild) {
             libHistoryCacheLibVer_ = curLibVer;
             libHistoryCacheStatsVer_ = curStatsVersion;
             libHistoryCacheTrackCount_ = allTracks.size();
+            libHistoryCacheEventCount_ = histEventsSnapshot.size();
+            libHistoryCacheLastTs_ = latestHistTs;
             libHistoryCachePeriod_ = libHistoryPeriod_;
             libHistoryCacheMode_ = libHistoryMode_;
             libHistoryBuckets_.clear();
@@ -5672,8 +5793,7 @@ void StatsPage::Render(
             libHistoryAdded30d_ = libHistoryRemoved30d_ = 0;
             libHistoryAddedAll_ = libHistoryRemovedAll_ = 0;
 
-            std::vector<LibraryHistoryEvent> histEvents;
-            library.GetLibraryHistorySnapshot(histEvents);
+            std::vector<LibraryHistoryEvent> histEvents = std::move(histEventsSnapshot);
 
             std::unordered_set<std::string> seenAddedPaths;
             for (const auto& ev : histEvents) {

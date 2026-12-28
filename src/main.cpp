@@ -40,7 +40,8 @@ constexpr COLORREF kDarkBgColorRef = RGB(15, 23, 36); // #0F1724
 enum class PendingModeAction {
     None,
     EnterMini,
-    ExitMini
+    ExitMini,
+    ResetMini
 };
 
 ID3D11Device* g_pd3dDevice = nullptr;
@@ -486,6 +487,30 @@ void ProcessPendingModeAction(HWND hwnd) {
         EnterMiniPlayerMode(hwnd);
     } else if (action == PendingModeAction::ExitMini) {
         ExitMiniPlayerMode(hwnd);
+    } else if (action == PendingModeAction::ResetMini) {
+        if (!g_IsMiniMode) return;
+        EnsureDwmLoaded();
+        g_InModeTransition = true;
+        SetDwmTransitionsDisabled(hwnd, true);
+        SetDwmCloak(hwnd, true);
+        SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+
+        SetWindowPos(
+            hwnd,
+            g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, kMiniDefaultW, kMiniDefaultH,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        GetWindowRect(hwnd, &g_SavedMiniRect);
+        g_HasSavedMiniRect = true;
+
+        g_ResizeWidth = 0;
+        g_ResizeHeight = 0;
+        ResizeSwapChainToClient(hwnd);
+        SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
+        RenderSingleFrame(true);
+        SetDwmCloak(hwnd, false);
+        SetDwmTransitionsDisabled(hwnd, false);
+        g_InModeTransition = false;
     }
 }
 
@@ -507,13 +532,7 @@ void MinimizeMiniPlayer(HWND hwnd) {
 
 void ResetMiniPlayerSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
-    SetWindowPos(
-        hwnd,
-        g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
-        0, 0, kMiniDefaultW, kMiniDefaultH,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    GetWindowRect(hwnd, &g_SavedMiniRect);
-    g_HasSavedMiniRect = true;
+    g_PendingModeAction = PendingModeAction::ResetMini;
 }
 
 void EnablePerMonitorDpiAwareness() {

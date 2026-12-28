@@ -265,6 +265,8 @@ private:
     uint64_t libHistoryCacheLibVer_ = 0;
     uint64_t libHistoryCacheStatsVer_ = 0;
     size_t libHistoryCacheTrackCount_ = 0;
+    size_t libHistoryCacheEventCount_ = 0;
+    int64_t libHistoryCacheLastTs_ = 0;
     LibHistoryPeriod libHistoryCachePeriod_ = LibHistoryPeriod::Months12;
     LibHistoryMode libHistoryCacheMode_ = LibHistoryMode::All;
     int libHistoryAdded7d_ = 0;

@@ -770,13 +770,13 @@ void ArtistPage::Render(
                     ldl->AddImageRounded(ToImTex(cardBlurSrv), cMin, cMax, uv0, uv1, imgTint, cardRounding);
                 }
 
-                // Balanced contrast scrim so the individual blurred cover shines visibly while keeping text crisp
+                // Soft translucent scrim so the lightly blurred album cover stays clearly recognizable behind crisp white text
                 const ImU32 scrimLeft = isSelected
-                    ? IM_COL32(10, 18, 34, 132)
-                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(142.0f, 112.0f, anim)));
+                    ? IM_COL32(10, 18, 34, 118)
+                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(122.0f, 92.0f, anim)));
                 const ImU32 scrimRight = isSelected
-                    ? IM_COL32(12, 24, 46, 86)
-                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(96.0f, 70.0f, anim)));
+                    ? IM_COL32(12, 24, 46, 68)
+                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(72.0f, 48.0f, anim)));
                 ldl->AddRectFilledMultiColor(cMin, cMax, scrimLeft, scrimRight, scrimRight, scrimLeft);
             } else {
                 const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(22, 30, 42, 235));

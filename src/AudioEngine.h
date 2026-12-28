@@ -92,15 +92,16 @@ private:
         Restart = 6
     };
 
-    static constexpr int kFadeOutFrames = 384;    // ~8.7 ms snappy declick fade-out at 44.1 kHz
-    static constexpr int kSilenceFrames = 64;     // ~1.45 ms pure zero-silence bridge after seek/switch
-    static constexpr int kFadeInFrames = 384;     // ~8.7 ms snappy declick fade-in at 44.1 kHz
+    static constexpr int kFadeOutFrames = 480;    // ~10.9 ms smooth declick fade-out at 44.1 kHz
+    static constexpr int kSilenceFrames = 88;     // ~2.0 ms pure zero-silence bridge after seek/switch
+    static constexpr int kFadeInFrames = 480;     // ~10.9 ms smooth declick fade-in at 44.1 kHz
     static constexpr size_t kFftRingSize = 4096;  // Power of two lock-free PCM ring buffer
 
     void DestroySlotLocked(int slot);
     void ExecutePendingActionInCallback();
     void ResetAgcState();
     void ArmFadeOutLocked(PendingAction action);
+    void ArmFadeInLocked();
 
     mutable std::mutex mutex_;
     std::mutex audioCbMutex_;

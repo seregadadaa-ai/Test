@@ -449,12 +449,12 @@ void DirectCutPage::PollAsyncLoad() {
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Тишина < -42 дБ найдена: " + std::to_string(lastSilenceCount_) +
                     u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
                 pendingSilenceSaveModal_ = true;
             } else {
-                statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
+                statusMessage_ = u8"Участков тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 5.0f;
@@ -699,9 +699,9 @@ void DirectCutPage::AnalyzeWaveformAndSilence(Mp3Document& doc) {
         smooth[i] = (cnt > 0) ? (sum / static_cast<float>(cnt)) : 0.0f;
     }
 
-    // Silence threshold: exact -45.0 dBFS when decoded PCM RMS is available, fallback to envelope otherwise.
-    constexpr float kSilenceDbThreshold = -45.0f;
-    const float fallbackThresh = 0.145f;
+    // Silence threshold: exact -42.0 dBFS when decoded PCM RMS is available, fallback to envelope otherwise.
+    constexpr float kSilenceDbThreshold = -42.0f;
+    const float fallbackThresh = 0.16f;
     for (size_t i = 0; i < n; ++i) {
         if (doc.frames[i].isXingHeader) {
             doc.frames[i].energy = 0.0f;
@@ -731,10 +731,9 @@ void DirectCutPage::ApplySilenceDetection() {
     if (!doc_.validMp3) return;
 
     const size_t n = doc_.frames.size();
-    // Minimum silent run: trim leading/trailing edges >= 0.08 s and internal pauses >= 0.35 s,
-    // leaving strictly 1 transition MP3 frame (~26 ms) at every music boundary.
-    constexpr double kMinEdgeSilenceSec = 0.08;
-    constexpr double kMinInternalSilenceSec = 0.35;
+    // Strict silence detector: pauses below -42 dB lasting >= 0.3 s at start, middle, and end.
+    // Keeps strictly 1 transition MP3 frame (~26 ms) adjacent to useful audio to avoid clicks.
+    constexpr double kMinSilenceSec = 0.30;
 
     size_t i = 0;
     while (i < n) {
@@ -751,12 +750,11 @@ void DirectCutPage::ApplySilenceDetection() {
         const double runStart = doc_.frames[i].startSec;
         const double runEnd = doc_.frames[j - 1].endSec;
         const double runDur = runEnd - runStart;
-        const double minRun = (isLeading || isTrailing) ? kMinEdgeSilenceSec : kMinInternalSilenceSec;
 
-        if (runDur >= minRun && j > i) {
+        if (runDur >= kMinSilenceSec && j > i) {
             size_t cutStart = i;
             size_t cutEnd = j;
-            // Leave exactly 1 transition frame (~26 ms) adjacent to music so attacks/tails stay clean
+            // Preserve exactly 1 transition frame (~26 ms) at every music boundary to prevent clicks
             if (!isLeading) cutStart = std::min(cutEnd, cutStart + 1);
             if (!isTrailing && cutEnd > cutStart) cutEnd -= 1;
 
@@ -775,6 +773,18 @@ void DirectCutPage::ApplySilenceDetection() {
             }
         }
         i = j;
+    }
+
+    // Refresh waveform peak cache immediately so trimmed zones redraw cleanly in the same frame
+    constexpr size_t kBins = 2048;
+    doc_.waveformPeaks.assign(kBins, 0.0f);
+    const double dur = std::max(0.01, doc_.totalDuration);
+    for (const auto& f : doc_.frames) {
+        if (f.isXingHeader) continue;
+        const size_t bin = std::min(kBins - 1, static_cast<size_t>((f.startSec / dur) * static_cast<double>(kBins)));
+        if (f.energy > doc_.waveformPeaks[bin]) {
+            doc_.waveformPeaks[bin] = f.energy;
+        }
     }
 
     size_t cutFrames = 0;
@@ -1240,7 +1250,7 @@ void DirectCutPage::Render(
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Тишина < -42 дБ найдена: " + std::to_string(lastSilenceCount_) +
                     u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
                 saveModalIsRingtone_ = false;
@@ -1250,13 +1260,13 @@ void DirectCutPage::Render(
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
             } else {
-                statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
+                statusMessage_ = u8"Участков тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 5.0f;
         } else {
             autoSilenceAfterLoad_ = true;
-            statusMessage_ = u8"Загрузка текущего трека и анализ тишины (-45 дБ)...";
+            statusMessage_ = u8"Загрузка текущего трека и анализ тишины (-42 дБ)...";
             statusIsError_ = false;
             statusTimer_ = 8.0f;
             StartAsyncLoad(
@@ -1273,7 +1283,7 @@ void DirectCutPage::Render(
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Найдено пауз (< -45 дБ): " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Найдено пауз (< -42 дБ): " + std::to_string(lastSilenceCount_) +
                     u8" (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
                 saveModalIsRingtone_ = false;
@@ -1283,7 +1293,7 @@ void DirectCutPage::Render(
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
             } else {
-                statusMessage_ = u8"Длинных пауз тишины ниже -45 дБ не обнаружено.";
+                statusMessage_ = u8"Длинных пауз тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 4.5f;
@@ -1303,11 +1313,19 @@ void DirectCutPage::Render(
                 hasSelection_ = true;
                 selBeginSec_ = ringtoneStartSec_;
                 selEndSec_ = std::min(doc_.totalDuration, ringtoneStartSec_ + kRingtoneDurationSec);
-                statusMessage_ = u8"Режим рингтона: ПКМ переносит начало 30 с и запускает прослушивание, ЛКМ перематывает внутри фрагмента.";
+                playheadSec_ = ringtoneStartSec_;
+                previewActive_ = true;
+                previewStopSec_ = selEndSec_;
+                if (callbacks.onPreviewRange) {
+                    callbacks.onPreviewRange(doc_.filePath, ringtoneStartSec_, selEndSec_);
+                }
+                statusMessage_ = u8"Режим рингтона: прослушивание запущено. ПКМ переносит начало 30 с, ЛКМ перематывает внутри фрагмента.";
                 statusIsError_ = false;
                 statusTimer_ = 5.0f;
             } else {
                 hasSelection_ = false;
+                previewActive_ = false;
+                previewStopSec_ = -1.0;
             }
         }
     }

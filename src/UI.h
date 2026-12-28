@@ -39,7 +39,7 @@ public:
     void SetMiniPlayerCallbacks(
         std::function<void()> onEnterMiniMode,
         std::function<void()> onExitMiniMode,
-        std::function<void()> onToggleMiniCompact,
+        std::function<void()> onMinimizeMini,
         std::function<void()> onToggleAlwaysOnTop,
         std::function<bool()> onIsAlwaysOnTop,
         std::function<void()> onResetMiniSize);
@@ -49,9 +49,8 @@ public:
     // Window / OS integration entry points (called from main.cpp)
     void HandleDroppedPaths(const std::vector<std::wstring>& pathsWide, POINT clientPt);
     void OpenStartupFile(const std::wstring& filePathWide);
-    void SetMiniModeActive(bool active) { miniModeActive_ = active; if (!active) { miniQueuePopupOpen_ = false; miniVolumePopupOpen_ = false; miniCompactMode_ = false; } }
-    void SetMiniCompactActive(bool compact) { miniCompactMode_ = compact; if (compact) { miniQueuePopupOpen_ = false; } }
-    bool IsMiniQueueOpen() const { return miniModeActive_ && !miniCompactMode_ && miniQueuePopupOpen_; }
+    void SetMiniModeActive(bool active) { miniModeActive_ = active; if (!active) { miniQueuePopupOpen_ = false; miniVolumePopupOpen_ = false; } }
+    bool IsMiniQueueOpen() const { return miniModeActive_ && miniQueuePopupOpen_; }
     RECT GetMiniQueueRect() const { return miniQueueClientRect_; }
     bool IsMiniVolumeOpen() const { return miniModeActive_ && miniVolumePopupOpen_; }
     RECT GetMiniVolumeRect() const { return miniVolumeClientRect_; }
@@ -166,12 +165,11 @@ private:
     std::function<void()> onCloseWindow_;
     std::function<void()> onEnterMiniMode_;
     std::function<void()> onExitMiniMode_;
-    std::function<void()> onToggleMiniCompact_;
+    std::function<void()> onMinimizeMini_;
     std::function<void()> onToggleAlwaysOnTop_;
     std::function<bool()> onIsAlwaysOnTop_;
     std::function<void()> onResetMiniSize_;
     bool miniModeActive_ = false;
-    bool miniCompactMode_ = false;
     bool miniVolumePopupOpen_ = false;
     bool miniQueuePopupOpen_ = false;
     RECT miniQueueClientRect_{ 0, 0, 0, 0 };

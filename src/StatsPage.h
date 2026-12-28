@@ -51,11 +51,6 @@ public:
         Rated
     };
 
-    enum class CollageMode {
-        Albums,
-        Tracks
-    };
-
     enum class SubView {
         Overview,
         AllArtists,
@@ -100,7 +95,10 @@ public:
         const std::function<void(const std::string& artistName)>& onOpenArtist = nullptr,
         const std::function<void(const std::string& filePath, bool openPopup)>& onTrackContextMenu = nullptr,
         size_t completedDiscographiesCount = 0,
-        const std::function<void(std::vector<CompletedDiscographyInfo>&)>& getCompletedDiscographies = nullptr);
+        const std::function<void(std::vector<CompletedDiscographyInfo>&)>& getCompletedDiscographies = nullptr,
+        const std::function<void()>& onPauseAudio = nullptr,
+        const std::function<void(double seconds)>& onSeekAudio = nullptr,
+        const std::function<void(std::string& outPath, bool& outPlaying, double& outPosSec, double& outDurSec)>& getPlaybackState = nullptr);
 
 private:
     struct RankedEntry {
@@ -197,9 +195,26 @@ private:
         std::string roundTitle;
     };
 
+    struct AlbumBattleEntry {
+        std::string albumKey;
+        std::string title;
+        std::string artist;
+        std::string coverPath;
+        double rating = 0.0;
+        int playCount = 0;
+        std::vector<YearBattleEntry> tracks;
+    };
+
+    struct AlbumBattleSnapshot {
+        std::vector<AlbumBattleEntry> roundAlbums;
+        std::vector<AlbumBattleEntry> nextRound;
+        std::vector<AlbumBattleEntry> reserve;
+        size_t pairIndex = 0;
+        size_t duelIdxA = 0;
+        size_t duelIdxB = 0;
+    };
+
     void EnsureAchievementTextures(ID3D11Device* device);
-    void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
-    bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
 
     bool dirty_ = true;
     uint64_t lastStatsVersion_ = 0;
@@ -227,7 +242,8 @@ private:
     float yearReviewTargetScrollY_ = -1.0f;
     float yearReviewWheelCooldown_ = 0.0f;
 
-    // Interactive VS Battle tournament ("Битва года")
+    // Interactive VS Battle tournament ("Битва года": Tracks & Albums)
+    int battleMode_ = 0; // 0 = Битва треков, 1 = Битва альбомов
     bool battleActive_ = false;
     int battleYear_ = 0;
     int battleBracketSize_ = 16;
@@ -238,8 +254,25 @@ private:
     bool battleJustWon_ = false;
     YearBattleChampion battleLastChampion_;
     std::string battlePreviewPath_;
+    std::string battleHoveredPath_;
+    bool battleHoverAutoStarted_ = false;
     float battlePairAnim_ = 1.0f;
     uint64_t battleRngSeed_ = 0x9E3779B97F4A7C15ULL;
+
+    // Album Battle (track-by-track elimination between top-rated albums)
+    bool albBattleActive_ = false;
+    int albBattleYear_ = 0;
+    int albBattleBracketSize_ = 8;
+    std::vector<AlbumBattleEntry> albBattleRound_;
+    std::vector<AlbumBattleEntry> albBattleNextRound_;
+    std::vector<AlbumBattleEntry> albBattleReserve_;
+    size_t albBattlePairIndex_ = 0;
+    size_t albBattleDuelIdxA_ = 0;
+    size_t albBattleDuelIdxB_ = 0;
+    std::vector<AlbumBattleSnapshot> albBattleHistory_;
+    bool albBattleJustWon_ = false;
+    AlbumBattleEntry albBattleChampion_;
+    float albBattlePairAnim_ = 1.0f;
 
     // Library Addition & Removal History continuous curve chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;
@@ -275,16 +308,9 @@ private:
     bool achTexturesAttempted_ = false;
 
     ActivityFilter activityFilter_ = ActivityFilter::All;
-    CollageMode collageMode_ = CollageMode::Albums;
-    bool collageShowLabels_ = true;
-    bool collageShowPlays_ = true;
     std::string selectedDayKey_;
     std::string statusBannerText_;
     float statusBannerTimer_ = 0.0f;
 
-    // Preserved user drag-and-drop tile ordering (up to 9 tiles)
-    std::vector<std::string> albumCollageKeys_;
-    std::vector<std::string> trackCollageKeys_;
-    int collageClickSwapIdx_ = -1;
     std::unordered_map<unsigned int, float> hoverAnim_;
 };

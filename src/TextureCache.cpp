@@ -497,23 +497,24 @@ ID3D11ShaderResourceView* TextureCache::GetOriginalCoverTexture(const std::strin
     return nullptr;
 }
 
-ID3D11ShaderResourceView* TextureCache::GetBlurredTexture(const std::string& utf8Path) {
-    if (!device_ || utf8Path.empty()) return nullptr;
+ID3D11ShaderResourceView* TextureCache::GetBlurredTexture(const std::string& utf8Path, const std::string& fallbackAudioPath) {
+    if (!device_ || (utf8Path.empty() && fallbackAudioPath.empty())) return nullptr;
+    const std::string cacheKey = utf8Path.empty() ? fallbackAudioPath : utf8Path;
 
-    auto it = blurredSrvs_.find(utf8Path);
+    auto it = blurredSrvs_.find(cacheKey);
     if (it != blurredSrvs_.end()) {
         return it->second;
     }
 
-    if (blurredFailedPaths_.find(utf8Path) != blurredFailedPaths_.end()) {
+    if (blurredFailedPaths_.find(cacheKey) != blurredFailedPaths_.end()) {
         return nullptr;
     }
 
-    if (blurredPendingPaths_.find(utf8Path) == blurredPendingPaths_.end()) {
-        blurredPendingPaths_.insert(utf8Path);
+    if (blurredPendingPaths_.find(cacheKey) == blurredPendingPaths_.end()) {
+        blurredPendingPaths_.insert(cacheKey);
         {
             std::lock_guard<std::mutex> lock(reqMutex_);
-            requests_.push({ utf8Path, {}, Variant::Blurred });
+            requests_.push({ cacheKey, fallbackAudioPath, Variant::Blurred });
         }
         reqCv_.notify_one();
     }
@@ -645,7 +646,7 @@ void TextureCache::WorkerLoop() {
                 if (req.variant == Variant::Blurred) {
                     constexpr int kBlurDim = 160;
                     ResizeExactRgbaBilinear(pixels, w, h, result.rgba, kBlurDim, kBlurDim);
-                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.18f, 10);
+                    BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.28f, 8);
                     result.width = kBlurDim;
                     result.height = kBlurDim;
                     decodedOk = true;
@@ -688,7 +689,7 @@ void TextureCache::WorkerLoop() {
         }
 
         // If cached file was missing/corrupt on disk, try extracting directly from audio file
-        if (!decodedOk && req.variant == Variant::Normal && !req.fallbackAudioPath.empty()) {
+        if (!decodedOk && (req.variant == Variant::Normal || req.variant == Variant::Blurred) && !req.fallbackAudioPath.empty()) {
             std::vector<unsigned char> origBytes;
             const std::wstring audioWide = TextUtil::Utf8ToWide(req.fallbackAudioPath);
             if (!audioWide.empty() && ExtractOriginalCoverBytes(audioWide, origBytes)) {
@@ -700,9 +701,18 @@ void TextureCache::WorkerLoop() {
                     static_cast<int>(origBytes.size()),
                     &ow, &oh, &ocomp, 4);
                 if (origPixels && ow > 0 && oh > 0 && ow <= kMaxSourceDim && oh <= kMaxSourceDim) {
-                    ResizeRgbaBilinear(origPixels, ow, oh, result.rgba, result.width, result.height, kMaxCoverUploadDim);
-                    SaveThumbnailJpeg(origBytes.data(), origBytes.size(), wpath, kMaxCoverUploadDim);
-                    decodedOk = true;
+                    if (req.variant == Variant::Blurred) {
+                        constexpr int kBlurDim = 160;
+                        ResizeExactRgbaBilinear(origPixels, ow, oh, result.rgba, kBlurDim, kBlurDim);
+                        BoxBlur3PassesAndBoostSaturation(result.rgba, kBlurDim, kBlurDim, 1.28f, 8);
+                        result.width = kBlurDim;
+                        result.height = kBlurDim;
+                        decodedOk = true;
+                    } else {
+                        ResizeRgbaBilinear(origPixels, ow, oh, result.rgba, result.width, result.height, kMaxCoverUploadDim);
+                        SaveThumbnailJpeg(origBytes.data(), origBytes.size(), wpath, kMaxCoverUploadDim);
+                        decodedOk = true;
+                    }
                 }
                 if (origPixels) stbi_image_free(origPixels);
             }

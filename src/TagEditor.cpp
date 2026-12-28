@@ -1036,7 +1036,7 @@ void TagEditor::ApplyCandidateMetadataAndStartFullDownload(const OnlineCandidate
     if (cand.year > 0) yearStr_ = std::to_string(cand.year);
     if (addGenre_ && !cand.genre.empty()) genre_ = cand.genre;
 
-    if (cand.fullCoverUrl.empty()) {
+    if (!addCover_ || cand.fullCoverUrl.empty()) {
         closePickerRequested_ = true;
         return;
     }
@@ -1648,6 +1648,8 @@ void TagEditor::RenderPickerModal(ID3D11Device* device, TextureCache& textures, 
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
         ImGui::Checkbox(u8"Добавить жанр", &addGenre_);
+        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::Checkbox(u8"Добавить обложку", &addCover_);
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);
 

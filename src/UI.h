@@ -249,6 +249,11 @@ private:
         Tracks,
         Albums
     };
+    enum class AlbumRatingTypeFilter {
+        All,
+        Manual,
+        AutoFromTracks
+    };
     enum class RatingsSort {
         RatingDesc,
         RatingAsc,
@@ -258,6 +263,7 @@ private:
     ActiveTab activeTab_ = ActiveTab::Tracks;
     CustomTabViewMode customTabViewMode_ = CustomTabViewMode::Tracks;
     RatingsFilter ratingsFilter_ = RatingsFilter::All;
+    AlbumRatingTypeFilter ratingsAlbumTypeFilter_ = AlbumRatingTypeFilter::All;
     RatingsSort ratingsSort_ = RatingsSort::RatingDesc;
     std::string activeCustomTabId_;
     std::vector<size_t> customTabTrackIndices_;
@@ -285,6 +291,8 @@ private:
     bool openTabModalRequested_ = false;
     bool focusTabModalInput_ = false;
     bool tabModalIsRename_ = false;
+    bool pendingTabModalBrowse_ = false;
+    std::string pendingTabModalScanFolder_;
     std::string tabModalTargetId_;
     std::string tabModalBuffer_;
     std::string tabModalFolderBuffer_;

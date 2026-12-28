@@ -618,13 +618,136 @@ bool ReadFileToStringWide(const std::wstring& path, std::string& out) {
     return readBytes == out.size();
 }
 
+std::wstring ToExtendedWinPath(const std::wstring& path) {
+    if (path.empty()) return {};
+    if (path.rfind(L"\\\\?\\", 0) == 0) return path;
+    if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\') {
+        return L"\\\\?\\UNC\\" + path.substr(2);
+    }
+    if (path.size() >= 248 && path.size() >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) {
+        std::wstring copy = path;
+        std::replace(copy.begin(), copy.end(), L'/', L'\\');
+        return L"\\\\?\\" + copy;
+    }
+    return path;
+}
+
+std::wstring NormalizeWinDirForFind(std::wstring dir) {
+    while (!dir.empty() && (dir.back() == L' ' || dir.back() == L'\t' || dir.back() == L'\r' || dir.back() == L'\n')) {
+        dir.pop_back();
+    }
+    if (dir.size() >= 2 && dir.front() == L'"' && dir.back() == L'"') {
+        dir = dir.substr(1, dir.size() - 2);
+    }
+    std::replace(dir.begin(), dir.end(), L'/', L'\\');
+    while (dir.size() > 3 && dir.back() == L'\\') {
+        dir.pop_back();
+    }
+    if (dir.size() == 2 && dir[1] == L':') {
+        dir.push_back(L'\\');
+    }
+    return dir;
+}
+
+std::string ExtractExtensionLowerAscii(const std::wstring& filePathWide) {
+    const size_t slashPos = filePathWide.find_last_of(L"\\/");
+    const size_t dotPos = filePathWide.find_last_of(L'.');
+    if (dotPos == std::wstring::npos || (slashPos != std::wstring::npos && dotPos < slashPos)) {
+        return {};
+    }
+    return ToLowerAscii(TextUtil::WideToUtf8(filePathWide.substr(dotPos)));
+}
+
+std::string ExtractStemUtf8(const std::wstring& filePathWide) {
+    const size_t slashPos = filePathWide.find_last_of(L"\\/");
+    const size_t nameStart = (slashPos == std::wstring::npos) ? 0 : (slashPos + 1);
+    const size_t dotPos = filePathWide.find_last_of(L'.');
+    const size_t nameEnd = (dotPos != std::wstring::npos && dotPos > nameStart) ? dotPos : filePathWide.size();
+    if (nameEnd <= nameStart) return {};
+    return TextUtil::WideToUtf8(filePathWide.substr(nameStart, nameEnd - nameStart));
+}
+
 bool HasValidAudioExtensionUtf8(const std::string& utf8Path) {
     const std::string trimmed = TextUtil::Trim(utf8Path);
     if (trimmed.empty()) return false;
     const std::wstring wide = TextUtil::Utf8ToWide(trimmed);
     if (wide.empty()) return false;
-    const std::string lowerExt = ToLowerAscii(TextUtil::WideToUtf8(fs::path(wide).extension().wstring()));
+    const std::string lowerExt = ExtractExtensionLowerAscii(wide);
     return TextUtil::IsSupportedAudioExtension(lowerExt);
+}
+
+struct DiscoveredAudioEntry {
+    std::wstring path;
+    uint64_t size = 0;
+};
+
+void CollectAudioFilesWin32Recursive(
+    const std::wstring& dirWide,
+    std::vector<DiscoveredAudioEntry>& out,
+    const std::atomic<bool>* cancelFlag,
+    int depth) {
+    if (depth > 32 || dirWide.empty()) return;
+    if (cancelFlag && cancelFlag->load()) return;
+
+    const std::wstring cleanDir = NormalizeWinDirForFind(dirWide);
+    const std::wstring searchBase = ToExtendedWinPath(cleanDir);
+    std::wstring pattern = searchBase;
+    if (!pattern.empty() && pattern.back() != L'\\') {
+        pattern.push_back(L'\\');
+    }
+    pattern.push_back(L'*');
+
+    WIN32_FIND_DATAW fd{};
+#ifdef FIND_FIRST_EX_LARGE_FETCH
+    const DWORD findFlags = FIND_FIRST_EX_LARGE_FETCH;
+#else
+    const DWORD findFlags = 0;
+#endif
+    HANDLE hFind = FindFirstFileExW(
+        pattern.c_str(),
+        FindExInfoBasic,
+        &fd,
+        FindExSearchNameMatch,
+        nullptr,
+        findFlags);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        hFind = FindFirstFileW(pattern.c_str(), &fd);
+    }
+    if (hFind == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    do {
+        if (cancelFlag && cancelFlag->load()) break;
+        const wchar_t* name = fd.cFileName;
+        if (!name || name[0] == L'\0') continue;
+        if (name[0] == L'.' && (name[1] == L'\0' || (name[1] == L'.' && name[2] == L'\0'))) {
+            continue;
+        }
+
+        std::wstring fullPath = cleanDir;
+        if (!fullPath.empty() && fullPath.back() != L'\\') {
+            fullPath.push_back(L'\\');
+        }
+        fullPath += name;
+
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                continue;
+            }
+            CollectAudioFilesWin32Recursive(fullPath, out, cancelFlag, depth + 1);
+        } else {
+            const std::string ext = ExtractExtensionLowerAscii(fullPath);
+            if (!IsSupportedAudioExt(ext)) continue;
+            const uint64_t fsz =
+                (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) |
+                static_cast<uint64_t>(fd.nFileSizeLow);
+            if (fsz == 0) continue;
+            out.push_back({ std::move(fullPath), fsz });
+        }
+    } while (FindNextFileW(hFind, &fd) != 0);
+
+    FindClose(hFind);
 }
 
 // Validates that an indexed track file exists on an online volume, is not a directory, and is non-empty.
@@ -632,9 +755,10 @@ bool HasValidAudioExtensionUtf8(const std::string& utf8Path) {
 bool ValidateTrackFileOnDisk(const std::string& trimmedUtf8Path, uint64_t& ioFileSizeBytes) {
     const std::wstring wpath = TextUtil::Utf8ToWide(trimmedUtf8Path);
     if (wpath.empty()) return false;
+    const std::wstring extPath = ToExtendedWinPath(wpath);
 
     WIN32_FILE_ATTRIBUTE_DATA fad{};
-    if (GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &fad)) {
+    if (GetFileAttributesExW(extPath.c_str(), GetFileExInfoStandard, &fad)) {
         if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
             return false;
         }
@@ -655,7 +779,7 @@ bool ValidateTrackFileOnDisk(const std::string& trimmedUtf8Path, uint64_t& ioFil
         std::error_code rootEc;
         const fs::path rootP = fs::path(wpath).root_path();
         if (!rootP.empty() && !fs::exists(rootP, rootEc)) {
-            // Drive is temporarily offline/unplugged; keep only if record has real metadata
+            // Drive is temporarily offline/unplugged; keep indexed record intact
             return true;
         }
         return false;
@@ -689,9 +813,12 @@ void PopulateDerivedFields(TrackItem& t) {
     if (t.title.empty() && !t.filePath.empty()) {
         const std::wstring wpath = TextUtil::Utf8ToWide(t.filePath);
         if (!wpath.empty()) {
-            const std::string stem = StripLeadingTrackNumber(TextUtil::Trim(TextUtil::WideToUtf8(fs::path(wpath).stem().wstring())));
-            if (!stem.empty()) {
-                t.title = stem;
+            const std::string rawStem = TextUtil::Trim(ExtractStemUtf8(wpath));
+            const std::string cleanStem = StripLeadingTrackNumber(rawStem);
+            if (!cleanStem.empty()) {
+                t.title = cleanStem;
+            } else if (!rawStem.empty()) {
+                t.title = rawStem;
             }
         }
     }
@@ -1707,42 +1834,26 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
 
     for (const auto& rawPath : pathsWide) {
         if (rawPath.empty()) continue;
-        const fs::path p(rawPath);
-        if (!fs::exists(p, ec)) {
-            ec.clear();
+        const std::wstring cleanPath = NormalizeWinDirForFind(rawPath);
+        const std::wstring extPath = ToExtendedWinPath(cleanPath);
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExW(extPath.c_str(), GetFileExInfoStandard, &fad)) {
             continue;
         }
-        if (fs::is_directory(p, ec)) {
-            ec.clear();
-            for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end;
-                 it != end;
-                 it.increment(ec)) {
-                if (ec) {
-                    ec.clear();
-                    continue;
-                }
-                if (!it->is_regular_file(ec)) {
-                    ec.clear();
-                    continue;
-                }
-                const std::string ext = ToLowerAscii(TextUtil::WideToUtf8(it->path().extension().wstring()));
-                if (!IsSupportedAudioExt(ext)) continue;
-                const uint64_t fsz = it->file_size(ec);
-                if (ec) {
-                    ec.clear();
-                    continue;
-                }
-                filesToImport.emplace_back(it->path().wstring(), fsz);
+        if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            std::vector<DiscoveredAudioEntry> found;
+            CollectAudioFilesWin32Recursive(cleanPath, found, nullptr, 0);
+            for (auto& fe : found) {
+                filesToImport.emplace_back(std::move(fe.path), fe.size);
             }
-        } else if (fs::is_regular_file(p, ec)) {
-            const std::string ext = ToLowerAscii(TextUtil::WideToUtf8(p.extension().wstring()));
+        } else {
+            const std::string ext = ExtractExtensionLowerAscii(cleanPath);
             if (!IsSupportedAudioExt(ext)) continue;
-            const uint64_t fsz = fs::file_size(p, ec);
-            if (ec) {
-                ec.clear();
-                continue;
-            }
-            filesToImport.emplace_back(p.wstring(), fsz);
+            const uint64_t fsz =
+                (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) |
+                static_cast<uint64_t>(fad.nFileSizeLow);
+            if (fsz == 0) continue;
+            filesToImport.emplace_back(cleanPath, fsz);
         }
     }
 
@@ -2906,7 +3017,9 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
     t.genre = TextUtil::Trim(tags.genre);
     t.year = tags.year;
 
-    std::string stem = StripLeadingTrackNumber(TextUtil::Trim(TextUtil::WideToUtf8(p.stem().wstring())));
+    const std::string rawStem = TextUtil::Trim(ExtractStemUtf8(filePathWide));
+    std::string stem = StripLeadingTrackNumber(rawStem);
+    if (stem.empty()) stem = rawStem;
     if (t.title.empty()) {
         const size_t dash = stem.find(" - ");
         if (dash != std::string::npos && t.artist.empty()) {
@@ -2914,6 +3027,9 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
             t.title = TextUtil::Trim(stem.substr(dash + 3));
         } else {
             t.title = stem;
+        }
+        if (t.title.empty()) {
+            t.title = rawStem;
         }
     }
     if (t.album.empty() && p.has_parent_path()) {
@@ -2947,58 +3063,39 @@ TrackItem Library::ParseTrackFile(const std::wstring& filePathWide, uint64_t fil
 }
 
 void Library::ScanWorker(std::wstring folderWide) {
-    struct FileEntry {
-        std::wstring path;
-        uint64_t size = 0;
-    };
-
-    std::vector<FileEntry> discovered;
-    std::error_code ec;
-    const fs::path root(folderWide);
-    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
+    const std::wstring cleanRoot = NormalizeWinDirForFind(folderWide);
+    const std::wstring extRoot = ToExtendedWinPath(cleanRoot);
+    WIN32_FILE_ATTRIBUTE_DATA rootFad{};
+    if (cleanRoot.empty() ||
+        !GetFileAttributesExW(extRoot.c_str(), GetFileExInfoStandard, &rootFad) ||
+        (rootFad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
         SetStatusText(u8"Папка недоступна");
         scanning_.store(false);
         return;
     }
 
+    std::vector<DiscoveredAudioEntry> discovered;
+    CollectAudioFilesWin32Recursive(cleanRoot, discovered, &cancelRequested_, 0);
+    if (cancelRequested_.load()) {
+        SetStatusText(u8"");
+        scanning_.store(false);
+        return;
+    }
+    if (discovered.empty()) {
+        SetStatusText(u8"Аудиофайлы в папке не найдены");
+        scanning_.store(false);
+        return;
+    }
+
     std::unordered_map<std::string, TrackItem> existingMap;
-    std::unordered_map<std::wstring, std::string> folderCoverCache;
     int maxOrder = -1;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
-        existingMap.reserve(tracks_.size());
+        existingMap.reserve(tracks_.size() + discovered.size());
         for (const auto& t : tracks_) {
             existingMap[CanonicalPathKey(t.filePath)] = t;
             if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
         }
-    }
-
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-         it != end;
-         it.increment(ec)) {
-        if (cancelRequested_.load()) {
-            SetStatusText(u8"");
-            scanning_.store(false);
-            return;
-        }
-        if (ec) {
-            ec.clear();
-            continue;
-        }
-        if (!it->is_regular_file(ec)) {
-            ec.clear();
-            continue;
-        }
-
-        const std::string ext = ToLowerAscii(TextUtil::WideToUtf8(it->path().extension().wstring()));
-        if (!IsSupportedAudioExt(ext)) continue;
-
-        const uint64_t fsz = it->file_size(ec);
-        if (ec) {
-            ec.clear();
-            continue;
-        }
-        discovered.push_back({ it->path().wstring(), fsz });
     }
 
     const size_t total = discovered.size();
@@ -3017,7 +3114,7 @@ void Library::ScanWorker(std::wstring folderWide) {
         const std::string canonKey = CanonicalPathKey(utf8Path);
         auto it = existingMap.find(canonKey);
         if (it != existingMap.end() && it->second.fileSizeBytes == entry.size &&
-            !it->second.qualityText.empty() && !it->second.genre.empty()) {
+            !it->second.qualityText.empty() && IsValidTrackRecord(it->second)) {
             continue;
         }
 

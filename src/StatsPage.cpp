@@ -4768,9 +4768,9 @@ void StatsPage::Render(
 
         ImGui::SetCursorPos(ImVec2(padX, curY));
         const ImVec2 hPos = ImGui::GetCursorScreenPos();
-        AddClippedText(dl, fBold, 18.0f, hPos, pageW - 180.0f, U32(ColTextPrimary), u8"Топ треков");
-        AddClippedText(dl, fSmall, 12.5f, ImVec2(hPos.x, hPos.y + 23.0f), pageW - 180.0f, U32(ColTextSecond), weekPlaysLine);
-        RenderLastFmPeriodCombo("##StatsTracksPerBtn", "##StatsTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY - 2.0f);
+        AddClippedText(dl, fSmall, 12.5f, hPos, pageW - 180.0f, U32(ColTextSecond), weekPlaysLine);
+        AddClippedText(dl, fBold, 18.0f, ImVec2(hPos.x, hPos.y + 19.0f), pageW - 180.0f, U32(ColTextPrimary), u8"Топ треков");
+        RenderLastFmPeriodCombo("##StatsTracksPerBtn", "##StatsTracksPerPopup", tracksPeriod_, fSmall, padX + pageW, curY + 14.0f);
         curY += 50.0f;
 
         if (chartTracks.empty()) {

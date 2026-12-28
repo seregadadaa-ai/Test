@@ -177,6 +177,7 @@ private:
 
     // Save modal
     bool saveModalOpen_ = false;
+    bool pendingSilenceSaveModal_ = false;
     bool rememberSaveChoice_ = false;
     bool saveModalIsSilence_ = false;
     bool saveModalIsRingtone_ = false;

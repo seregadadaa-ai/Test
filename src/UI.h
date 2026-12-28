@@ -42,7 +42,6 @@ public:
         std::function<void()> onToggleMiniCompact,
         std::function<void()> onToggleAlwaysOnTop,
         std::function<bool()> onIsAlwaysOnTop,
-        std::function<void()> onDragMiniWindow,
         std::function<void()> onResetMiniSize);
     void Render();
     void OnTrackEnded();
@@ -52,6 +51,10 @@ public:
     void OpenStartupFile(const std::wstring& filePathWide);
     void SetMiniModeActive(bool active) { miniModeActive_ = active; if (!active) { miniQueuePopupOpen_ = false; miniVolumePopupOpen_ = false; miniCompactMode_ = false; } }
     void SetMiniCompactActive(bool compact) { miniCompactMode_ = compact; if (compact) { miniQueuePopupOpen_ = false; } }
+    bool IsMiniQueueOpen() const { return miniModeActive_ && !miniCompactMode_ && miniQueuePopupOpen_; }
+    RECT GetMiniQueueRect() const { return miniQueueClientRect_; }
+    bool IsMiniVolumeOpen() const { return miniModeActive_ && miniVolumePopupOpen_; }
+    RECT GetMiniVolumeRect() const { return miniVolumeClientRect_; }
 
 private:
     struct NavEntry {
@@ -166,18 +169,16 @@ private:
     std::function<void()> onToggleMiniCompact_;
     std::function<void()> onToggleAlwaysOnTop_;
     std::function<bool()> onIsAlwaysOnTop_;
-    std::function<void()> onDragMiniWindow_;
     std::function<void()> onResetMiniSize_;
     bool miniModeActive_ = false;
     bool miniCompactMode_ = false;
     bool miniVolumePopupOpen_ = false;
     bool miniQueuePopupOpen_ = false;
+    RECT miniQueueClientRect_{ 0, 0, 0, 0 };
+    RECT miniVolumeClientRect_{ 0, 0, 0, 0 };
     bool trashEmptyConfirmOpen_ = false;
     std::vector<TrashItem> trashCache_;
     uint64_t trashCacheLibVer_ = 0;
-    bool miniDragging_ = false;
-    POINT miniDragStartCursor_{ 0, 0 };
-    RECT miniDragStartWin_{ 0, 0, 0, 0 };
 
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;

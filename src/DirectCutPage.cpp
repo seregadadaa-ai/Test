@@ -450,8 +450,9 @@ void DirectCutPage::PollAsyncLoad() {
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
                 statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
-                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
+                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
+                pendingSilenceSaveModal_ = true;
             } else {
                 statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
                 statusIsError_ = false;
@@ -1117,6 +1118,18 @@ void DirectCutPage::Render(
     (void)library;
     PollAsyncLoad();
 
+    if (pendingSilenceSaveModal_) {
+        pendingSilenceSaveModal_ = false;
+        if (doc_.validMp3 && lastSilenceCount_ > 0) {
+            saveModalIsRingtone_ = false;
+            saveModalIsSilence_ = true;
+            modalSilenceCount_ = lastSilenceCount_;
+            modalRemovedSec_ = lastSilenceRemovedSec_;
+            rememberSaveChoice_ = false;
+            saveModalOpen_ = true;
+        }
+    }
+
     if (statusTimer_ > 0.0f) {
         statusTimer_ = std::max(0.0f, statusTimer_ - ImGui::GetIO().DeltaTime);
         if (statusTimer_ <= 0.0f) {
@@ -1228,8 +1241,14 @@ void DirectCutPage::Render(
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
                 statusMessage_ = u8"Тишина < -45 дБ найдена: " + std::to_string(lastSilenceCount_) +
-                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
+                    u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
+                saveModalIsRingtone_ = false;
+                saveModalIsSilence_ = true;
+                modalSilenceCount_ = lastSilenceCount_;
+                modalRemovedSec_ = lastSilenceRemovedSec_;
+                rememberSaveChoice_ = false;
+                saveModalOpen_ = true;
             } else {
                 statusMessage_ = u8"Участков тишины ниже -45 дБ не обнаружено.";
                 statusIsError_ = false;
@@ -1255,8 +1274,14 @@ void DirectCutPage::Render(
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
                 statusMessage_ = u8"Найдено пауз (< -45 дБ): " + std::to_string(lastSilenceCount_) +
-                    u8" (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с). Нажмите «Сохранить».";
+                    u8" (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
+                saveModalIsRingtone_ = false;
+                saveModalIsSilence_ = true;
+                modalSilenceCount_ = lastSilenceCount_;
+                modalRemovedSec_ = lastSilenceRemovedSec_;
+                rememberSaveChoice_ = false;
+                saveModalOpen_ = true;
             } else {
                 statusMessage_ = u8"Длинных пауз тишины ниже -45 дБ не обнаружено.";
                 statusIsError_ = false;
@@ -1278,9 +1303,9 @@ void DirectCutPage::Render(
                 hasSelection_ = true;
                 selBeginSec_ = ringtoneStartSec_;
                 selEndSec_ = std::min(doc_.totalDuration, ringtoneStartSec_ + kRingtoneDurationSec);
-                statusMessage_ = u8"Режим рингтона: ЛКМ/ПКМ двигают окно 30 с.";
+                statusMessage_ = u8"Режим рингтона: ПКМ переносит начало 30 с и запускает прослушивание, ЛКМ перематывает внутри фрагмента.";
                 statusIsError_ = false;
-                statusTimer_ = 4.0f;
+                statusTimer_ = 5.0f;
             } else {
                 hasSelection_ = false;
             }
@@ -1315,7 +1340,7 @@ void DirectCutPage::Render(
     const float hintY = compactTopBar ? 80.0f : 46.0f;
     ImGui::SetCursorPos(ImVec2(padX, hintY));
     ImGui::PushFont(fSmall);
-    ImGui::TextColored(ColTextMuted, u8"ЛКМ - перемотать (в рингтоне: внутри 30 с)  |  ПКМ - выделить область  |  Колесо - зум  |  Delete - вырезать  |  Тишина < -45 дБ (1 кадр перехода)");
+    ImGui::TextColored(ColTextMuted, u8"ЛКМ - перемотать (в рингтоне: строго внутри 30 с)  |  ПКМ - выделить область / перенести начало рингтона  |  Колесо - зум  |  Delete - вырезать");
     ImGui::PopFont();
 
     // =========================================================================
@@ -1492,16 +1517,12 @@ void DirectCutPage::Render(
                 }
             }
 
-            // Left click: seek (or move playhead inside ringtone window)
+            // Left click: seek (in ringtone mode strictly clamp inside the 30s segment without moving selection)
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 double clickSec = xToSec(mousePos.x);
                 if (ringtoneMode_) {
                     const double rEnd = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
-                    if (clickSec < ringtoneStartSec_ || clickSec > rEnd) {
-                        ringtoneStartSec_ = std::clamp(clickSec, 0.0, std::max(0.0, totalDur - kRingtoneDurationSec));
-                        selBeginSec_ = ringtoneStartSec_;
-                        selEndSec_ = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
-                    }
+                    clickSec = std::clamp(clickSec, ringtoneStartSec_, rEnd);
                 }
                 playheadSec_ = clickSec;
                 if (callbacks.onPreviewRange && TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath)) {
@@ -1697,8 +1718,8 @@ void DirectCutPage::Render(
         ImGui::Dummy(ImVec2(0.0f, 16.0f));
         const float availM = ImGui::GetContentRegionAvail().x;
         const float cancelW = 86.0f;
-        const float replaceW = 152.0f;
-        const float copyW = 148.0f;
+        const float replaceW = 168.0f;
+        const float copyW = 178.0f;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, availM - (cancelW + replaceW + copyW + 16.0f)));
 
         if (toolbarBtn("##DcModCancel", u8"Отмена", cancelW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
@@ -1706,12 +1727,12 @@ void DirectCutPage::Render(
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
-        if (toolbarBtn("##DcModReplace", u8"Заменить оригинал", replaceW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
+        if (toolbarBtn("##DcModReplace", u8"Сохранить с заменой", replaceW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
             ExecuteSave(hwnd, audio, settings, true, rememberSaveChoice_, callbacks);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
-        if (toolbarBtn("##DcModCopy", u8"Сохранить копию...", copyW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
+        if (toolbarBtn("##DcModCopy", u8"Сохранить как копию...", copyW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
             ExecuteSave(hwnd, audio, settings, false, rememberSaveChoice_, callbacks);
             ImGui::CloseCurrentPopup();
         }

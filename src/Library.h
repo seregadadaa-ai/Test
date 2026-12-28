@@ -67,6 +67,8 @@ public:
     bool DeleteTrashItemPermanently(size_t index);
     void EmptyTrash();
     void MarkYearReviewCompleted(int year, bool completed = true);
+    bool GetYearBattleChampion(int year, YearBattleChampion& out) const;
+    void SetYearBattleChampion(const YearBattleChampion& champ);
     bool SetTrackSkipped(const std::string& utf8FilePath, bool skipped);
     bool SetTrackRating(const std::string& utf8FilePath, int rating);
     bool SetTrackCustomTags(const std::string& utf8FilePath, const std::string& customTags);
@@ -149,6 +151,7 @@ private:
     std::unordered_set<std::string> listenLaterListenedAlbums_;
     std::unordered_map<std::string, int> albumRatings_;
     std::unordered_map<std::string, ListeningProgressItem> listeningProgress_;
+    std::vector<YearBattleChampion> yearBattleChampions_;
     AppSettings settings_;
 
     mutable std::mutex statsMutex_;

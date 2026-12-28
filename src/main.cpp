@@ -46,8 +46,11 @@ constexpr const wchar_t* kSingleInstanceMutexName = L"Local\\MusicPlayerDX11_Sin
 constexpr float kClearColorFull[4] = { 0.059f, 0.090f, 0.141f, 1.00f }; // #0F1724
 bool g_IsMiniMode = false;
 bool g_IsMiniCompact = false;
-int g_MiniExpandedHeight = 340;
-constexpr int kMiniCompactHeight = 148;
+constexpr int kMiniDefaultW = 340;
+constexpr int kMiniDefaultH = 340;
+constexpr int kMiniCompactH = 104;
+int g_MiniExpandedW = kMiniDefaultW;
+int g_MiniExpandedH = kMiniDefaultH;
 bool g_MiniAlwaysOnTop = true;
 RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMainMaximized = false;
@@ -206,13 +209,13 @@ void EnterMiniPlayerMode(HWND hwnd) {
     LONG_PTR miniStyle = (WS_POPUP | WS_THICKFRAME | WS_VISIBLE);
     SetWindowLongPtrW(hwnd, GWL_STYLE, miniStyle);
 
-    int mx = 0, my = 0, mw = 340, mh = 340;
+    int mx = 0, my = 0, mw = kMiniDefaultW, mh = kMiniDefaultH;
     if (g_HasSavedMiniRect && (g_SavedMiniRect.right - g_SavedMiniRect.left) >= 240 &&
-        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= 260) {
+        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= kMiniCompactH) {
         mx = g_SavedMiniRect.left;
         my = g_SavedMiniRect.top;
         mw = g_SavedMiniRect.right - g_SavedMiniRect.left;
-        mh = g_SavedMiniRect.bottom - g_SavedMiniRect.top;
+        mh = std::max(220, static_cast<int>(g_SavedMiniRect.bottom - g_SavedMiniRect.top));
     } else {
         RECT workArea{};
         if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
@@ -226,7 +229,8 @@ void EnterMiniPlayerMode(HWND hwnd) {
 
     g_IsMiniMode = true;
     g_IsMiniCompact = false;
-    g_MiniExpandedHeight = std::max(260, mh);
+    g_MiniExpandedW = mw;
+    g_MiniExpandedH = mh;
     if (g_UI) {
         g_UI->SetMiniModeActive(true);
         g_UI->SetMiniCompactActive(false);
@@ -288,29 +292,33 @@ void ToggleMiniCompactMode(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
     RECT wr{};
     GetWindowRect(hwnd, &wr);
-    const int curW = std::max(260, static_cast<int>(wr.right - wr.left));
-    const int curH = std::max(128, static_cast<int>(wr.bottom - wr.top));
-    int targetH = kMiniCompactHeight;
+    const int curW = std::max(280, static_cast<int>(wr.right - wr.left));
+    const int curH = static_cast<int>(wr.bottom - wr.top);
+    int targetW = curW;
+    int targetH = kMiniCompactH;
     if (!g_IsMiniCompact) {
-        g_MiniExpandedHeight = std::max(260, curH);
+        g_MiniExpandedW = std::max(260, curW);
+        g_MiniExpandedH = std::max(220, curH);
         g_IsMiniCompact = true;
-        targetH = kMiniCompactHeight;
+        targetW = curW;
+        targetH = kMiniCompactH;
     } else {
         g_IsMiniCompact = false;
-        targetH = std::max(260, g_MiniExpandedHeight);
+        targetW = std::max(260, g_MiniExpandedW);
+        targetH = std::max(220, g_MiniExpandedH);
     }
     int nx = wr.left;
     int ny = wr.top;
     RECT wa{};
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-        nx = std::clamp(nx, static_cast<int>(wa.left), std::max(static_cast<int>(wa.left), static_cast<int>(wa.right) - curW));
+        nx = std::clamp(nx, static_cast<int>(wa.left), std::max(static_cast<int>(wa.left), static_cast<int>(wa.right) - targetW));
         ny = std::clamp(ny, static_cast<int>(wa.top), std::max(static_cast<int>(wa.top), static_cast<int>(wa.bottom) - targetH));
     }
     if (g_UI) g_UI->SetMiniCompactActive(g_IsMiniCompact);
     SetWindowPos(
         hwnd,
         g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
-        nx, ny, curW, targetH,
+        nx, ny, targetW, targetH,
         SWP_NOACTIVATE);
     GetWindowRect(hwnd, &g_SavedMiniRect);
     g_HasSavedMiniRect = true;
@@ -319,25 +327,14 @@ void ToggleMiniCompactMode(HWND hwnd) {
 void ResetMiniPlayerSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
     g_IsMiniCompact = false;
-    g_MiniExpandedHeight = 340;
+    g_MiniExpandedW = kMiniDefaultW;
+    g_MiniExpandedH = kMiniDefaultH;
     if (g_UI) g_UI->SetMiniCompactActive(false);
-    constexpr int kDefaultSize = 340;
-    RECT wr{};
-    GetWindowRect(hwnd, &wr);
-    const int cx = (wr.left + wr.right) / 2;
-    const int cy = (wr.top + wr.bottom) / 2;
-    int nx = cx - kDefaultSize / 2;
-    int ny = cy - kDefaultSize / 2;
-    RECT wa{};
-    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-        nx = std::clamp(nx, static_cast<int>(wa.left), std::max(static_cast<int>(wa.left), static_cast<int>(wa.right) - kDefaultSize));
-        ny = std::clamp(ny, static_cast<int>(wa.top), std::max(static_cast<int>(wa.top), static_cast<int>(wa.bottom) - kDefaultSize));
-    }
     SetWindowPos(
         hwnd,
         g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
-        nx, ny, kDefaultSize, kDefaultSize,
-        SWP_NOACTIVATE);
+        0, 0, kMiniDefaultW, kMiniDefaultH,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     GetWindowRect(hwnd, &g_SavedMiniRect);
     g_HasSavedMiniRect = true;
 }
@@ -417,7 +414,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOVE:
         if (g_IsMiniMode) {
             RECT wr{};
-            if (GetWindowRect(hWnd, &wr) && (wr.right - wr.left) >= 240 && (wr.bottom - wr.top) >= 260) {
+            if (GetWindowRect(hWnd, &wr)) {
                 g_SavedMiniRect = wr;
                 g_HasSavedMiniRect = true;
             }
@@ -427,9 +424,13 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hWnd, kResizeTimerId);
         if (g_IsMiniMode) {
             RECT wr{};
-            if (GetWindowRect(hWnd, &wr) && (wr.right - wr.left) >= 240 && (wr.bottom - wr.top) >= 260) {
+            if (GetWindowRect(hWnd, &wr)) {
                 g_SavedMiniRect = wr;
                 g_HasSavedMiniRect = true;
+                if (!g_IsMiniCompact) {
+                    g_MiniExpandedW = std::max(260, static_cast<int>(wr.right - wr.left));
+                    g_MiniExpandedH = std::max(220, static_cast<int>(wr.bottom - wr.top));
+                }
             }
         }
         RenderSingleFrame();
@@ -517,23 +518,33 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         break;
     }
-    case WM_LBUTTONDBLCLK:
     case WM_NCLBUTTONDBLCLK: {
-        if (g_IsMiniMode) {
-            // Reset mini-player to default square size without maximizing
-            constexpr int kDefaultMiniW = 340;
-            constexpr int kDefaultMiniH = 340;
-            SetWindowPos(
-                hWnd,
-                g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
-                0, 0, kDefaultMiniW, kDefaultMiniH,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            RECT wr{};
-            if (GetWindowRect(hWnd, &wr)) {
-                g_SavedMiniRect = wr;
-                g_HasSavedMiniRect = true;
-            }
+        if (g_IsMiniMode && wParam == HTCAPTION) {
+            ResetMiniPlayerSize(hWnd);
             return 0;
+        }
+        break;
+    }
+    case WM_LBUTTONDBLCLK: {
+        if (g_IsMiniMode) {
+            RECT crc{};
+            GetClientRect(hWnd, &crc);
+            const int clientW = crc.right - crc.left;
+            const int clientH = crc.bottom - crc.top;
+            const int cx = GET_X_LPARAM(lParam);
+            const int cy = GET_Y_LPARAM(lParam);
+            const int bottomZoneH = g_IsMiniCompact ? 56 : 64;
+            const bool inTopBtns = (cx >= clientW - 68 && cy <= 32);
+            const bool inBottom = (cy >= clientH - bottomZoneH);
+            const bool inQueueBody = (g_UI && g_UI->IsMiniQueueOpen() && [&]() {
+                const RECT qr = g_UI->GetMiniQueueRect();
+                return cx >= qr.left && cx <= qr.right && cy >= qr.top && cy <= qr.bottom &&
+                       !(cy <= qr.top + 34 && cx < qr.right - 36);
+            }());
+            if (!inTopBtns && !inBottom && !inQueueBody) {
+                ResetMiniPlayerSize(hWnd);
+                return 0;
+            }
         }
         break;
     }
@@ -543,19 +554,64 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             GetWindowRect(hWnd, &wr);
             const int x = GET_X_LPARAM(lParam);
             const int y = GET_Y_LPARAM(lParam);
-            constexpr int kBorder = 7;
+            constexpr int kBorder = 8;
             const bool left = (x >= wr.left && x < wr.left + kBorder);
             const bool right = (x <= wr.right && x > wr.right - kBorder);
             const bool top = (y >= wr.top && y < wr.top + kBorder);
             const bool bottom = (y <= wr.bottom && y > wr.bottom - kBorder);
-            if (top && left) return HTTOPLEFT;
-            if (top && right) return HTTOPRIGHT;
-            if (bottom && left) return HTBOTTOMLEFT;
-            if (bottom && right) return HTBOTTOMRIGHT;
-            if (left) return HTLEFT;
-            if (right) return HTRIGHT;
-            if (top) return HTTOP;
-            if (bottom) return HTBOTTOM;
+            if (g_IsMiniCompact) {
+                if (left) return HTLEFT;
+                if (right) return HTRIGHT;
+            } else {
+                if (top && left) return HTTOPLEFT;
+                if (top && right) return HTTOPRIGHT;
+                if (bottom && left) return HTBOTTOMLEFT;
+                if (bottom && right) return HTBOTTOMRIGHT;
+                if (left) return HTLEFT;
+                if (right) return HTRIGHT;
+                if (top) return HTTOP;
+                if (bottom) return HTBOTTOM;
+            }
+
+            POINT pt{ x, y };
+            ScreenToClient(hWnd, &pt);
+            RECT crc{};
+            GetClientRect(hWnd, &crc);
+            const int clientW = crc.right - crc.left;
+            const int clientH = crc.bottom - crc.top;
+
+            // Interactive top-right corner buttons (strictly 2 buttons: compact toggle and X)
+            if (pt.x >= clientW - 68 && pt.y <= 32) {
+                return HTCLIENT;
+            }
+
+            // Floating volume slider overlay stays interactive
+            if (g_UI && g_UI->IsMiniVolumeOpen()) {
+                const RECT vr = g_UI->GetMiniVolumeRect();
+                if (pt.x >= vr.left && pt.x <= vr.right && pt.y >= vr.top && pt.y <= vr.bottom) {
+                    return HTCLIENT;
+                }
+            }
+
+            // Queue overlay: top header (left of X) drags window, scroll area and X stay interactive
+            if (g_UI && g_UI->IsMiniQueueOpen()) {
+                const RECT qr = g_UI->GetMiniQueueRect();
+                if (pt.x >= qr.left && pt.x <= qr.right && pt.y >= qr.top && pt.y <= qr.bottom) {
+                    if (pt.y <= qr.top + 34 && pt.x < qr.right - 36) {
+                        return HTCAPTION;
+                    }
+                    return HTCLIENT;
+                }
+            }
+
+            // Bottom progress bar and playback controls remain clickable
+            const int bottomZoneH = g_IsMiniCompact ? 56 : 64;
+            if (pt.y >= clientH - bottomZoneH) {
+                return HTCLIENT;
+            }
+
+            // Everything else (entire cover and background) drags window natively via Windows
+            return HTCAPTION;
         }
         break;
     }
@@ -563,7 +619,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
         if (g_IsMiniMode) {
             mmi->ptMinTrackSize.x = 260;
-            mmi->ptMinTrackSize.y = 128;
+            mmi->ptMinTrackSize.y = g_IsMiniCompact ? kMiniCompactH : 220;
+            if (g_IsMiniCompact) {
+                mmi->ptMaxTrackSize.y = kMiniCompactH;
+            }
         } else {
             mmi->ptMinTrackSize.x = 760;
             mmi->ptMinTrackSize.y = 480;
@@ -700,15 +759,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         []() { if (g_MainHwnd) ToggleMiniCompactMode(g_MainHwnd); },
         []() { if (g_MainHwnd) ToggleMiniAlwaysOnTop(g_MainHwnd); },
         []() { return g_MiniAlwaysOnTop; },
-        []() {
-            if (g_MainHwnd && g_IsMiniMode) {
-                ReleaseCapture();
-                SendMessageW(g_MainHwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-                if (ImGui::GetCurrentContext()) {
-                    ImGui::GetIO().AddMouseButtonEvent(0, false);
-                }
-            }
-        },
         []() { if (g_MainHwnd) ResetMiniPlayerSize(g_MainHwnd); });
 
     // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.

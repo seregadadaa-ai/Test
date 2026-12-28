@@ -150,6 +150,17 @@ struct CompletedDiscographyInfo {
     int64_t completedYear = 0;
 };
 
+struct YearBattleChampion {
+    int year = 0;
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string filePath;
+    std::string coverPath;
+    int bracketSize = 16;
+    int64_t wonAt = 0;
+};
+
 struct CustomTabItem {
     std::string id;
     std::string title;

@@ -1105,9 +1105,28 @@ void Library::LoadIndex() {
             }
         }
     }
+    std::vector<YearBattleChampion> loadedChamps;
+    if (doc.contains("yearBattleChampions") && doc["yearBattleChampions"].is_array()) {
+        for (const auto& cj : doc["yearBattleChampions"]) {
+            if (!cj.is_object()) continue;
+            YearBattleChampion ch;
+            ch.year = cj.value("year", 0);
+            ch.title = cj.value("title", "");
+            ch.artist = cj.value("artist", "");
+            ch.album = cj.value("album", "");
+            ch.filePath = cj.value("filePath", "");
+            ch.coverPath = cj.value("coverPath", "");
+            ch.bracketSize = cj.value("bracketSize", 16);
+            ch.wonAt = cj.value("wonAt", int64_t{ 0 });
+            if (ch.year >= 2000 && ch.year <= 2100 && !ch.title.empty()) {
+                loadedChamps.push_back(std::move(ch));
+            }
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         trashItems_ = std::move(loadedTrash);
+        yearBattleChampions_ = std::move(loadedChamps);
     }
     version_.fetch_add(1);
     if (hadDuplicateTracks) {
@@ -1296,9 +1315,29 @@ void Library::SaveIndex() {
         trashJson.push_back(std::move(obj));
     }
 
+    std::vector<YearBattleChampion> champsCopy;
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        champsCopy = yearBattleChampions_;
+    }
+    nlohmann::json champsJson = nlohmann::json::array();
+    for (const auto& ch : champsCopy) {
+        champsJson.push_back({
+            { "year", ch.year },
+            { "title", ch.title },
+            { "artist", ch.artist },
+            { "album", ch.album },
+            { "filePath", ch.filePath },
+            { "coverPath", ch.coverPath },
+            { "bracketSize", ch.bracketSize },
+            { "wonAt", ch.wonAt }
+        });
+    }
+
     nlohmann::json root = {
-        { "version", 7 },
+        { "version", 8 },
         { "trashItems", std::move(trashJson) },
+        { "yearBattleChampions", std::move(champsJson) },
         { "tracks", std::move(arr) },
         { "tabs", std::move(tabsJson) },
         { "listenLaterTracks", std::move(laterTracksCopy) },
@@ -2007,6 +2046,39 @@ void Library::MarkYearReviewCompleted(int year, bool completed) {
         version_.fetch_add(1);
         SaveIndex();
     }
+}
+
+bool Library::GetYearBattleChampion(int year, YearBattleChampion& out) const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    for (const auto& ch : yearBattleChampions_) {
+        if (ch.year == year) {
+            out = ch;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Library::SetYearBattleChampion(const YearBattleChampion& champ) {
+    if (champ.year < 2000 || champ.year > 2100 || champ.title.empty()) return;
+    YearBattleChampion copy = champ;
+    if (copy.wonAt <= 0) copy.wonAt = CurrentUnixSeconds();
+    {
+        std::lock_guard<std::mutex> lock(dataMutex_);
+        bool replaced = false;
+        for (auto& ch : yearBattleChampions_) {
+            if (ch.year == copy.year) {
+                ch = copy;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            yearBattleChampions_.push_back(copy);
+        }
+    }
+    version_.fetch_add(1);
+    SaveIndex();
 }
 
 bool Library::SetTrackSkipped(const std::string& utf8FilePath, bool skipped) {

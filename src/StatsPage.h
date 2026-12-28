@@ -180,6 +180,23 @@ private:
         int hist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     };
 
+    struct YearBattleEntry {
+        std::string filePath;
+        std::string title;
+        std::string artist;
+        std::string album;
+        std::string coverPath;
+        int playCount = 0;
+        int rating = 0;
+    };
+
+    struct YearBattleSnapshot {
+        std::vector<YearBattleEntry> roundTracks;
+        std::vector<YearBattleEntry> nextRound;
+        size_t pairIndex = 0;
+        std::string roundTitle;
+    };
+
     void EnsureAchievementTextures(ID3D11Device* device);
     void RebuildCollageOrder(const std::vector<RankedEntry>& items, CollageMode mode);
     bool ExportCollagePng(HWND hwnd, const std::vector<RankedEntry>& orderedTiles);
@@ -200,16 +217,31 @@ private:
     int artistsPage_ = 0;
     int albumsPage_ = 0;
 
-    // Year in Review ("Итоги года") - Spotify Wrapped vertical step-by-step state
+    // Year in Review ("Итоги года") - Dark Bento vertical presentation & animations
     int reviewYear_ = 0;
     int lastYearReviewYear_ = 0;
     int yearReviewRevealedBlocks_ = 1;
     bool yearReviewPresenting_ = false;
     float yearReviewSlideAnim_ = 1.0f;
+    float yearReviewHeroAnim_ = 0.0f;
     float yearReviewTargetScrollY_ = -1.0f;
     float yearReviewWheelCooldown_ = 0.0f;
 
-    // Library Addition & Removal History combined bar + line chart cache
+    // Interactive VS Battle tournament ("Битва года")
+    bool battleActive_ = false;
+    int battleYear_ = 0;
+    int battleBracketSize_ = 16;
+    std::vector<YearBattleEntry> battleRoundTracks_;
+    std::vector<YearBattleEntry> battleNextRound_;
+    size_t battlePairIndex_ = 0;
+    std::vector<YearBattleSnapshot> battleHistory_;
+    bool battleJustWon_ = false;
+    YearBattleChampion battleLastChampion_;
+    std::string battlePreviewPath_;
+    float battlePairAnim_ = 1.0f;
+    uint64_t battleRngSeed_ = 0x9E3779B97F4A7C15ULL;
+
+    // Library Addition & Removal History continuous curve chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;
     LibHistoryMode libHistoryMode_ = LibHistoryMode::All;
     std::string selectedLibHistoryKey_;

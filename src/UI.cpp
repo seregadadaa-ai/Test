@@ -7880,17 +7880,17 @@ void MusicPlayerUI::PruneRemovedPaths(const std::vector<std::string>& removedPat
     }
     listeningProgress_.erase(
         std::remove_if(listeningProgress_.begin(), listeningProgress_.end(), [&](const ListeningProgressItem& lp) {
-            return doomedNorm.count(TextUtil::NormalizePathForCompare(lp.trackPath)) > 0;
+            return doomedNorm.count(TextUtil::NormalizePathForCompare(lp.filePath)) > 0;
         }),
         listeningProgress_.end());
     clCardsListenLater_.erase(
         std::remove_if(clCardsListenLater_.begin(), clCardsListenLater_.end(), [&](const CurrentlyListeningCard& c) {
-            return !c.isAlbum && doomedNorm.count(TextUtil::NormalizePathForCompare(c.resumeTarget.trackPath)) > 0;
+            return !c.isAlbum && doomedNorm.count(TextUtil::NormalizePathForCompare(c.resumeTarget.filePath)) > 0;
         }),
         clCardsListenLater_.end());
     clCardsDisco_.erase(
         std::remove_if(clCardsDisco_.begin(), clCardsDisco_.end(), [&](const CurrentlyListeningCard& c) {
-            return !c.isAlbum && doomedNorm.count(TextUtil::NormalizePathForCompare(c.resumeTarget.trackPath)) > 0;
+            return !c.isAlbum && doomedNorm.count(TextUtil::NormalizePathForCompare(c.resumeTarget.filePath)) > 0;
         }),
         clCardsDisco_.end());
 

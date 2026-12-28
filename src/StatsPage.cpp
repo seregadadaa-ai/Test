@@ -4479,6 +4479,59 @@ void StatsPage::Render(
 
     curY += kpiH + 16.0f;
 
+    // Task #10: Exact calendar-week listened tracks counter (Monday 00:00:00 -> today)
+    {
+        std::tm weekMonTm = nowTm;
+        weekMonTm.tm_mday -= todayDowMon0;
+        weekMonTm.tm_hour = 0;
+        weekMonTm.tm_min = 0;
+        weekMonTm.tm_sec = 0;
+        weekMonTm.tm_isdst = -1;
+        const std::time_t weekStartTt = std::mktime(&weekMonTm);
+        const int64_t weekStartSec = (weekStartTt > 0) ? static_cast<int64_t>(weekStartTt) : 0;
+
+        int thisWeekTrackCount = 0;
+        for (const auto& ev : allEvents) {
+            if (ev.timestamp >= weekStartSec && ev.timestamp <= nowSec) {
+                ++thisWeekTrackCount;
+            }
+        }
+
+        const std::tm monNormTm = (weekStartTt > 0) ? ToLocalTm(weekStartSec) : nowTm;
+        char weekRangeBuf[96];
+        std::snprintf(weekRangeBuf, sizeof(weekRangeBuf),
+            u8"с пн %02d.%02d по %02d.%02d",
+            monNormTm.tm_mday, monNormTm.tm_mon + 1,
+            nowTm.tm_mday, nowTm.tm_mon + 1);
+
+        const std::string weekTracksText =
+            std::string(u8"За эту неделю прослушано: ") +
+            TextUtil::FormatTrackCountRu(static_cast<size_t>(thisWeekTrackCount));
+
+        const float weekBannerH = 54.0f;
+        ImGui::SetCursorPos(ImVec2(padX, curY));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 wMin = ImGui::GetCursorScreenPos();
+        const ImVec2 wMax(wMin.x + pageW, wMin.y + weekBannerH);
+        dl->AddRectFilled(wMin, wMax, U32(ColBgCard), 10.0f);
+        dl->AddRect(wMin, wMax, U32(ColBorder), 10.0f, 0, 1.0f);
+        dl->AddRectFilled(
+            ImVec2(wMin.x, wMin.y + 10.0f),
+            ImVec2(wMin.x + 4.0f, wMax.y - 10.0f),
+            U32(ColGreen), 2.0f);
+
+        const ImVec2 rangeSz = fSmall->CalcTextSizeA(12.5f, 260.0f, 0.0f, weekRangeBuf);
+        const float leftMaxW = std::max(160.0f, pageW - rangeSz.x - 56.0f);
+        AddClippedText(dl, fBold, 16.0f, ImVec2(wMin.x + 20.0f, wMin.y + (weekBannerH - 17.0f) * 0.5f),
+            leftMaxW, U32(ColTextPrimary), weekTracksText.c_str());
+        dl->AddText(fSmall, 12.5f,
+            ImVec2(wMax.x - rangeSz.x - 20.0f, wMin.y + (weekBannerH - 13.0f) * 0.5f),
+            U32(ColTextMuted), weekRangeBuf);
+
+        ImGui::Dummy(ImVec2(pageW, weekBannerH));
+        curY += weekBannerH + 14.0f;
+    }
+
     // Kinorium-style «Средний балл оценок» block (tracks + auto/manual albums)
     {
         const RatingSummary ovRatings = computeRatingSummary(0);

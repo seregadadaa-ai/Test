@@ -785,6 +785,9 @@ void MusicPlayerUI::ApplyTheme() {
 }
 
 void MusicPlayerUI::SyncLibraryIfNeeded() {
+    if (library_.ConsumePendingMainThreadSave()) {
+        library_.SaveIndex();
+    }
     const uint64_t ver = library_.GetVersion();
     if (ver == libraryVersion_) return;
     libraryVersion_ = ver;

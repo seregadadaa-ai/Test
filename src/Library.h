@@ -31,6 +31,9 @@ public:
     void ScheduleSaveIndex(int delayMs = 1500);
     void ScheduleSaveStats(int delayMs = 1500);
     void FlushPendingSaves();
+    // Returns true once after a background folder scan finishes and commits tracks, so the main thread persists library.json.
+    bool ConsumePendingMainThreadSave();
+    bool HasTracks() const;
     void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds = 0.0);
     void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
     void GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const;
@@ -209,6 +212,7 @@ private:
     std::atomic<bool> scanning_{ false };
     std::atomic<bool> cancelRequested_{ false };
     std::atomic<bool> scanWorkerIsAutoRefresh_{ false };
+    std::atomic<bool> pendingMainThreadSave_{ false };
     std::atomic<bool> missingCheckRunning_{ false };
     std::mutex scanQueueMutex_;
     std::vector<std::wstring> pendingScanFolders_;

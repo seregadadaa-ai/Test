@@ -1017,6 +1017,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.Shutdown();
     artistPhotos.Shutdown();
     library.CancelScan();
+    library.FlushPendingSaves();
+    if (library.ConsumePendingMainThreadSave() || library.HasTracks()) {
+        library.SaveIndex();
+    }
     audio.Shutdown();
     textures.Shutdown();
 

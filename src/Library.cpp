@@ -692,6 +692,70 @@ int InspectExistingIndexFile(const std::wstring& path) {
     return -1;
 }
 
+// Exception-free typed JSON getters so malformed/null fields never throw or abort LoadIndex().
+std::string JsonGetString(const nlohmann::json& j, const char* key, const std::string& def = {}) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_string()) return def;
+    return it->get<std::string>();
+}
+
+uint64_t JsonGetU64(const nlohmann::json& j, const char* key, uint64_t def = 0) {
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (it->is_number_unsigned()) return it->get<uint64_t>();
+    if (it->is_number_integer()) {
+        const int64_t v = it->get<int64_t>();
+        return v > 0 ? static_cast<uint64_t>(v) : 0;
+    }
+    if (it->is_number_float()) {
+        const double v = it->get<double>();
+        return (std::isfinite(v) && v > 0.0) ? static_cast<uint64_t>(v) : 0;
+    }
+    return def;
+}
+
+int64_t JsonGetI64(const nlohmann::json& j, const char* key, int64_t def = 0) {
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (it->is_number_integer() || it->is_number_unsigned()) return it->get<int64_t>();
+    if (it->is_number_float()) {
+        const double v = it->get<double>();
+        return std::isfinite(v) ? static_cast<int64_t>(v) : def;
+    }
+    return def;
+}
+
+int JsonGetInt(const nlohmann::json& j, const char* key, int def = 0) {
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (it->is_number_integer() || it->is_number_unsigned()) return static_cast<int>(it->get<int64_t>());
+    if (it->is_number_float()) {
+        const double v = it->get<double>();
+        return std::isfinite(v) ? static_cast<int>(v) : def;
+    }
+    return def;
+}
+
+double JsonGetDouble(const nlohmann::json& j, const char* key, double def = 0.0) {
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (it->is_number()) {
+        const double v = it->get<double>();
+        return std::isfinite(v) ? v : def;
+    }
+    return def;
+}
+
+bool JsonGetBool(const nlohmann::json& j, const char* key, bool def = false) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_boolean()) return def;
+    return it->get<bool>();
+}
+
+double SanitizeFiniteDouble(double v, double fallback = 0.0) {
+    return std::isfinite(v) ? v : fallback;
+}
+
 std::wstring NormalizeWinDirForFind(std::wstring dir) {
     while (!dir.empty() && (dir.back() == L' ' || dir.back() == L'\t' || dir.back() == L'\r' || dir.back() == L'\n')) {
         dir.pop_back();
@@ -1197,7 +1261,7 @@ Library::~Library() {
 void Library::EnsureDirectories() {
     if (appDirWide_.empty()) {
         PWSTR knownLocalAppData = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &knownLocalAppData)) &&
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &knownLocalAppData)) &&
             knownLocalAppData && knownLocalAppData[0] != L'\0') {
             appDirWide_ = std::wstring(knownLocalAppData) + L"\\MusicPlayer";
         }
@@ -1232,8 +1296,8 @@ void Library::EnsureDirectories() {
     statsPathWide_ = appDirWide_ + L"\\stats.json";
 
     std::error_code ec;
-    fs::create_directories(fs::path(appDirWide_), ec);
-    fs::create_directories(fs::path(coversDirWide_), ec);
+    fs::create_directories(fs::path(ToExtendedWinPath(appDirWide_)), ec);
+    fs::create_directories(fs::path(ToExtendedWinPath(coversDirWide_)), ec);
 }
 
 void Library::LoadIndex() {
@@ -1321,7 +1385,7 @@ void Library::LoadIndex() {
                 continue;
             }
             TrackItem t;
-            t.filePath = TextUtil::Trim(j.value("filePath", ""));
+            t.filePath = TextUtil::Trim(JsonGetString(j, "filePath"));
             if (t.filePath.empty()) {
                 continue;
             }
@@ -1334,21 +1398,21 @@ void Library::LoadIndex() {
                 continue;
             }
 
-            t.title = TextUtil::Trim(j.value("title", ""));
-            t.artist = TextUtil::Trim(j.value("artist", ""));
-            t.album = TextUtil::Trim(j.value("album", ""));
-            t.genre = TextUtil::Trim(j.value("genre", ""));
-            t.customTags = TextUtil::Trim(j.value("customTags", ""));
-            t.coverPath = TextUtil::Trim(j.value("coverPath", ""));
-            t.qualityText = TextUtil::Trim(j.value("qualityText", ""));
-            t.fileSizeBytes = j.value("fileSizeBytes", uint64_t{ 0 });
-            t.durationSeconds = j.value("durationSeconds", 0.0);
-            t.year = j.value("year", 0);
-            t.isSkipped = j.value("isSkipped", false);
-            t.rating = std::clamp(j.value("rating", 0), 0, 10);
-            t.customOrderIndex = j.value("customOrderIndex", fallbackIdx);
-            t.addedTimestamp = j.value("addedTimestamp", int64_t{ 0 });
-            t.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
+            t.title = TextUtil::Trim(JsonGetString(j, "title"));
+            t.artist = TextUtil::Trim(JsonGetString(j, "artist"));
+            t.album = TextUtil::Trim(JsonGetString(j, "album"));
+            t.genre = TextUtil::Trim(JsonGetString(j, "genre"));
+            t.customTags = TextUtil::Trim(JsonGetString(j, "customTags"));
+            t.coverPath = TextUtil::Trim(JsonGetString(j, "coverPath"));
+            t.qualityText = TextUtil::Trim(JsonGetString(j, "qualityText"));
+            t.fileSizeBytes = JsonGetU64(j, "fileSizeBytes", 0);
+            t.durationSeconds = std::max(0.0, JsonGetDouble(j, "durationSeconds", 0.0));
+            t.year = JsonGetInt(j, "year", 0);
+            t.isSkipped = JsonGetBool(j, "isSkipped", false);
+            t.rating = std::clamp(JsonGetInt(j, "rating", 0), 0, 10);
+            t.customOrderIndex = JsonGetInt(j, "customOrderIndex", fallbackIdx);
+            t.addedTimestamp = JsonGetI64(j, "addedTimestamp", 0);
+            t.lastPlayedTimestamp = JsonGetI64(j, "lastPlayedTimestamp", 0);
             ++fallbackIdx;
 
             // Reject only true empty placeholder records; never wipe valid Unicode tracks at load time.
@@ -1726,7 +1790,7 @@ void Library::SaveIndex() {
             { "coverPath", t.coverPath },
             { "qualityText", t.qualityText },
             { "fileSizeBytes", t.fileSizeBytes },
-            { "durationSeconds", t.durationSeconds },
+            { "durationSeconds", SanitizeFiniteDouble(t.durationSeconds, 0.0) },
             { "year", t.year },
             { "isSkipped", t.isSkipped },
             { "rating", t.rating },
@@ -1983,8 +2047,10 @@ void Library::SaveIndex() {
     }
 
     bool moved = false;
+    const std::wstring tmpExt = ToExtendedWinPath(tmpPath);
+    const std::wstring idxExt = ToExtendedWinPath(indexPathWide_);
     for (int attempt = 0; attempt < 5; ++attempt) {
-        if (MoveFileExW(tmpPath.c_str(), indexPathWide_.c_str(),
+        if (MoveFileExW(tmpExt.c_str(), idxExt.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             moved = true;
             break;
@@ -1994,12 +2060,17 @@ void Library::SaveIndex() {
     if (!moved) {
         std::error_code ec;
         fs::copy_file(
-            fs::path(ToExtendedWinPath(tmpPath)),
-            fs::path(ToExtendedWinPath(indexPathWide_)),
+            fs::path(tmpExt),
+            fs::path(idxExt),
             fs::copy_options::overwrite_existing,
             ec);
         if (!ec) {
-            fs::remove(fs::path(ToExtendedWinPath(tmpPath)), ec);
+            moved = true;
+            fs::remove(fs::path(tmpExt), ec);
+        } else if (!copy.empty() || allowEmpty || InspectExistingIndexFile(indexPathWide_) != 2) {
+            if (WriteTextFileUtf8ViaOfstream(indexPathWide_, dumped)) {
+                fs::remove(fs::path(tmpExt), ec);
+            }
         }
     }
 
@@ -2199,6 +2270,15 @@ void Library::FlushPendingSaves() {
     }
     if (needIndex) SaveIndex();
     if (needStats) SaveStats();
+}
+
+bool Library::ConsumePendingMainThreadSave() {
+    return pendingMainThreadSave_.exchange(false, std::memory_order_acq_rel);
+}
+
+bool Library::HasTracks() const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    return !tracks_.empty();
 }
 
 void Library::QueueImportPaths(const std::vector<std::wstring>& pathsWide, bool enqueueToPlaylist, bool playFirstImmediately) {
@@ -3623,50 +3703,52 @@ void Library::ScanWorker(std::wstring folderWide) {
                             tracks_ = std::move(snapshot);
                         }
                         version_.fetch_add(1);
+                        ScheduleSaveIndex(400);
                     }
                 }
 
-                if (!cancelRequested_.load()) {
-                    // Persist scanned folder path in library.json so the library stays known across restarts
-                    bool folderAdded = false;
-                    const std::string cleanRootUtf8 = TextUtil::WideToUtf8(cleanRoot);
-                    if (!cleanRootUtf8.empty()) {
-                        const std::string normFolder = TextUtil::NormalizePathForCompare(cleanRootUtf8);
-                        std::lock_guard<std::mutex> lock(dataMutex_);
-                        bool exists = false;
-                        for (const auto& f : musicFolders_) {
-                            if (TextUtil::NormalizePathForCompare(f) == normFolder) {
-                                exists = true;
-                                break;
-                            }
-                        }
-                        if (!exists) {
-                            musicFolders_.push_back(cleanRootUtf8);
-                            folderAdded = true;
+                // Always persist discovered folder and already-parsed tracks even if cancelled mid-scan,
+                // so tracks shown in the UI never vanish after closing/restarting MusicPlayer.exe.
+                bool folderAdded = false;
+                const std::string cleanRootUtf8 = TextUtil::WideToUtf8(cleanRoot);
+                if (!cleanRootUtf8.empty() && (!discovered.empty() || !cancelRequested_.load())) {
+                    const std::string normFolder = TextUtil::NormalizePathForCompare(cleanRootUtf8);
+                    std::lock_guard<std::mutex> lock(dataMutex_);
+                    bool exists = false;
+                    for (const auto& f : musicFolders_) {
+                        if (TextUtil::NormalizePathForCompare(f) == normFolder) {
+                            exists = true;
+                            break;
                         }
                     }
+                    if (!exists) {
+                        musicFolders_.push_back(cleanRootUtf8);
+                        folderAdded = true;
+                    }
+                }
 
-                    if (newlyAddedOrUpdated > 0) {
-                        std::vector<TrackItem> finalTracks;
-                        finalTracks.reserve(existingMap.size());
-                        for (auto& kv : existingMap) {
-                            finalTracks.push_back(std::move(kv.second));
-                        }
-                        std::sort(finalTracks.begin(), finalTracks.end(), [](const TrackItem& a, const TrackItem& b) {
-                            return a.titleLower < b.titleLower;
-                        });
-                        {
-                            std::lock_guard<std::mutex> lock(dataMutex_);
-                            tracks_ = std::move(finalTracks);
-                            DeduplicateTracksLocked();
-                        }
-                        version_.fetch_add(1);
-                        SaveIndex();
-                        anyChangesSaved = true;
-                    } else if (folderAdded) {
-                        SaveIndex();
-                        anyChangesSaved = true;
+                if (newlyAddedOrUpdated > 0) {
+                    std::vector<TrackItem> finalTracks;
+                    finalTracks.reserve(existingMap.size());
+                    for (auto& kv : existingMap) {
+                        finalTracks.push_back(std::move(kv.second));
                     }
+                    std::sort(finalTracks.begin(), finalTracks.end(), [](const TrackItem& a, const TrackItem& b) {
+                        return a.titleLower < b.titleLower;
+                    });
+                    {
+                        std::lock_guard<std::mutex> lock(dataMutex_);
+                        tracks_ = std::move(finalTracks);
+                        DeduplicateTracksFastLocked();
+                    }
+                    version_.fetch_add(1);
+                    SaveIndex();
+                    pendingMainThreadSave_.store(true, std::memory_order_release);
+                    anyChangesSaved = true;
+                } else if (folderAdded) {
+                    SaveIndex();
+                    pendingMainThreadSave_.store(true, std::memory_order_release);
+                    anyChangesSaved = true;
                 }
             }
         }

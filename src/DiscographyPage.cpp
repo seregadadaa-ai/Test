@@ -1150,8 +1150,8 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
     }
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float modalW = std::min(680.0f, vp->Size.x - 40.0f);
-    const float modalH = std::min(660.0f, vp->Size.y - 56.0f);
+    const float modalW = std::min(720.0f, vp->Size.x - 40.0f);
+    const float modalH = std::clamp(vp->Size.y * 0.85f, 480.0f, vp->Size.y - 24.0f);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Always);
 
@@ -1196,16 +1196,15 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         ImGui::PopStyleColor(2);
         DrawVectorClose(dl, ImVec2(winPos.x + winW - 22.0f, winPos.y + 19.0f), 4.4f, ToU32(ColTextSecond));
 
-        // Scrollable central content area strictly between fixed header and fixed footer (generous bottom gap)
+        // Scrollable central content area strictly between fixed header and pinned 52px footer
         constexpr float kFooterH = 52.0f;
-        const float bodyH = std::max(120.0f, winH - kHdrH - kFooterH - 4.0f);
-        ImGui::SetCursorPos(ImVec2(1.0f, kHdrH));
+        ImGui::SetCursorPos(ImVec2(0.0f, kHdrH));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 10.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 5.0f));
         ImGui::BeginChild(
-            "##AddDiscoBody",
-            ImVec2(std::max(280.0f, winW - 2.0f), bodyH),
+            "##discog_modal_scroll",
+            ImVec2(0.0f, -kFooterH),
             ImGuiChildFlags_None,
             ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
@@ -1420,17 +1419,19 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         ImGui::Separator();
         ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-        // Optional categories container: compact rows with clean auto-sized border
-        const float optInnerW = std::max(200.0f, innerW - 24.0f);
-        ImDrawList* bdl = ImGui::GetWindowDrawList();
-        const int bgSlot = bdl->VtxBuffer.Size;
-        bdl->ChannelsSplit(2);
-        bdl->ChannelsSetCurrent(1);
+        // Optional categories container: clean AutoResizeY bordered child matching Studio Album cards
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.075f, 0.102f, 0.137f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 5.0f));
+        ImGui::BeginChild(
+            "##OptCatsBox",
+            ImVec2(innerW, 0.0f),
+            ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12.0f);
-        ImGui::BeginGroup();
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
-
+        const float optInnerW = std::max(200.0f, ImGui::GetContentRegionAvail().x);
         ImGui::PushFont(fBold);
         ImGui::TextColored(ColTextSecond, u8"Дополнительные категории релизов (необязательно)");
         ImGui::PopFont();
@@ -1484,19 +1485,9 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         renderOptFolderRow("cat_demo", u8"Демо (Demo)", u8"Опциональная папка с демо-записями (Demo)...", modalDemoFolder_);
         renderOptFolderRow("cat_unrel", u8"Неизданное (Unreleased)", u8"Опциональная папка с неизданными треками (Unreleased)...", modalUnreleasedFolder_);
 
-        ImGui::Dummy(ImVec2(0.0f, 4.0f));
-        ImGui::EndGroup();
-
-        const ImVec2 grpMin = ImGui::GetItemRectMin();
-        const ImVec2 grpMax = ImGui::GetItemRectMax();
-        const ImVec2 frameMin(grpMin.x - 12.0f, grpMin.y);
-        const ImVec2 frameMax(frameMin.x + innerW, grpMax.y);
-
-        (void)bgSlot;
-        bdl->ChannelsSetCurrent(0);
-        bdl->AddRectFilled(frameMin, frameMax, IM_COL32(19, 26, 35, 255), 8.0f);
-        bdl->AddRect(frameMin, frameMax, ToU32(ColBorder), 8.0f, 0, 1.0f);
-        bdl->ChannelsMerge();
+        ImGui::EndChild();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
 
         if (!modalErrorText_.empty()) {
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
@@ -1504,17 +1495,17 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
             ImGui::TextColored(ColDanger, "%s", modalErrorText_.c_str());
             ImGui::PopFont();
         }
-        ImGui::Dummy(ImVec2(0.0f, 14.0f));
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
 
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
 
-        // Pinned footer bar with solid opaque background and explicit gap so buttons never overlap content
+        // Pinned footer cleanly separated below scroll region with zero overlap
+        ImGui::Separator();
         const ImVec2 footMin(winPos.x + 1.0f, winPos.y + winH - kFooterH);
         const ImVec2 footMax(winPos.x + winW - 1.0f, winPos.y + winH - 1.0f);
         dl->AddRectFilled(footMin, footMax, IM_COL32(15, 20, 28, 255), 10.0f, ImDrawFlags_RoundCornersBottom);
-        dl->AddLine(ImVec2(winPos.x, winPos.y + winH - kFooterH), ImVec2(winPos.x + winW, winPos.y + winH - kFooterH), ToU32(ColBorder), 1.0f);
         const float cancelW = 92.0f;
         const float addW = 112.0f;
         ImGui::SetCursorPos(ImVec2(winW - 18.0f - addW - cancelW - 10.0f, winH - kFooterH + 10.0f));

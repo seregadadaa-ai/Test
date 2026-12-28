@@ -372,6 +372,7 @@ void DirectCutPage::ClearBuffers() {
     zoomFactor_ = 1.0f;
     scrollFrac_ = 0.0f;
     saveModalOpen_ = false;
+    saveModalOpenRequested_ = false;
     statusMessage_.clear();
 }
 
@@ -441,6 +442,7 @@ void DirectCutPage::PollAsyncLoad() {
     zoomFactor_ = 1.0f;
     scrollFrac_ = 0.0f;
     saveModalOpen_ = false;
+    saveModalOpenRequested_ = false;
 
     if (autoSilenceAfterLoad_) {
         autoSilenceAfterLoad_ = false;
@@ -1006,6 +1008,7 @@ void DirectCutPage::OpenSaveDialogOrExecute(
     } else {
         rememberSaveChoice_ = false;
         saveModalOpen_ = true;
+        saveModalOpenRequested_ = true;
     }
 }
 
@@ -1053,6 +1056,7 @@ void DirectCutPage::ExecuteSave(
     std::string err;
     const bool ok = SaveCutMp3(doc_, cutMask, keepStart, keepEnd, true, TextUtil::Utf8ToWide(targetUtf8), err);
     saveModalOpen_ = false;
+    saveModalOpenRequested_ = false;
 
     if (!ok) {
         statusMessage_ = err;
@@ -1137,6 +1141,7 @@ void DirectCutPage::Render(
             modalRemovedSec_ = lastSilenceRemovedSec_;
             rememberSaveChoice_ = false;
             saveModalOpen_ = true;
+            saveModalOpenRequested_ = true;
         }
     }
 
@@ -1259,6 +1264,7 @@ void DirectCutPage::Render(
                 modalRemovedSec_ = lastSilenceRemovedSec_;
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
+                saveModalOpenRequested_ = true;
             } else {
                 statusMessage_ = u8"Участков тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
@@ -1292,6 +1298,7 @@ void DirectCutPage::Render(
                 modalRemovedSec_ = lastSilenceRemovedSec_;
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
+                saveModalOpenRequested_ = true;
             } else {
                 statusMessage_ = u8"Длинных пауз тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
@@ -1692,7 +1699,8 @@ void DirectCutPage::Render(
     // =========================================================================
     // SAVE MODAL: «Куда сохранить файл?» (exact match to 2_75a27506.png)
     // =========================================================================
-    if (saveModalOpen_) {
+    if (saveModalOpenRequested_) {
+        saveModalOpenRequested_ = false;
         ImGui::OpenPopup(u8"Куда сохранить файл?##DcSaveModal");
     }
     const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -1706,8 +1714,9 @@ void DirectCutPage::Render(
     bool modalStillOpen = true;
     if (ImGui::BeginPopupModal(u8"Куда сохранить файл?##DcSaveModal", &modalStillOpen,
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
-        if (!modalStillOpen) {
+        if (!modalStillOpen || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             saveModalOpen_ = false;
+            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
 
@@ -1742,20 +1751,27 @@ void DirectCutPage::Render(
 
         if (toolbarBtn("##DcModCancel", u8"Отмена", cancelW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
             saveModalOpen_ = false;
+            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (toolbarBtn("##DcModReplace", u8"Сохранить с заменой", replaceW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
             ExecuteSave(hwnd, audio, settings, true, rememberSaveChoice_, callbacks);
+            saveModalOpen_ = false;
+            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (toolbarBtn("##DcModCopy", u8"Сохранить как копию...", copyW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
             ExecuteSave(hwnd, audio, settings, false, rememberSaveChoice_, callbacks);
+            saveModalOpen_ = false;
+            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
 
         ImGui::EndPopup();
+    } else if (!saveModalOpenRequested_) {
+        saveModalOpen_ = false;
     }
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);

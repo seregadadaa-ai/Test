@@ -671,15 +671,9 @@ bool AudioEngine::PlayFileAtPosition(const std::string& utf8Path, double startSe
         pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_release);
         currentFilePath_ = utf8Path;
 
-        if (startPlaying) {
-            fadeCounter_.store(kFadeInFrames, std::memory_order_release);
-            silenceCounter_.store(0, std::memory_order_release);
-            state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
-        } else {
-            fadeCounter_.store(0, std::memory_order_release);
-            silenceCounter_.store(0, std::memory_order_release);
-            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
-        }
+        fadeCounter_.store(0, std::memory_order_release);
+        silenceCounter_.store(0, std::memory_order_release);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
     }
 
     return true;
@@ -720,7 +714,7 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
 
         const bool currentlyAudible = hasSound_ && isPlaying_;
         if (currentlyAudible) {
-            // Stage track switch so the callback performs: 1024-frame FadeOut -> 256-frame silence + swap + AGC reset -> 1024-frame FadeIn
+            // Stage track switch so the callback performs a snappy 8.7ms FadeOut -> 1.45ms silence + swap + AGC reset -> 8.7ms FadeIn
             if (pendingSound_) {
                 ma_sound_uninit(pendingSound_);
                 delete pendingSound_;
@@ -733,7 +727,7 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
             return true;
         }
 
-        // Not currently playing: swap immediately with 1024-frame FadeIn from exact zero.
+        // Not currently playing: swap and start immediately with zero delay.
         if (pendingSound_) {
             ma_sound_uninit(pendingSound_);
             delete pendingSound_;
@@ -771,10 +765,10 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
         seekRequestedEnd_.store(false, std::memory_order_release);
         currentFilePath_ = utf8Path;
 
-        fadeCounter_.store(kFadeInFrames, std::memory_order_release);
+        fadeCounter_.store(0, std::memory_order_release);
         silenceCounter_.store(0, std::memory_order_release);
         pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
     }
 
     return true;
@@ -802,9 +796,9 @@ bool AudioEngine::RestartCurrent() {
     if (ok) {
         isPlaying_ = true;
         seekRequestedEnd_.store(false, std::memory_order_release);
-        fadeCounter_.store(kFadeInFrames, std::memory_order_release);
+        fadeCounter_.store(0, std::memory_order_release);
         silenceCounter_.store(0, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
     }
     suppressEndedCheck_ = false;
     return ok;
@@ -831,9 +825,9 @@ void AudioEngine::TogglePlayPause() {
         isPlaying_ = true;
         suppressEndedCheck_ = false;
         seekRequestedEnd_.store(false, std::memory_order_release);
-        fadeCounter_.store(kFadeInFrames, std::memory_order_release);
+        fadeCounter_.store(0, std::memory_order_release);
         silenceCounter_.store(0, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
     }
 }
 
@@ -860,9 +854,9 @@ void AudioEngine::Resume() {
     isPlaying_ = true;
     suppressEndedCheck_ = false;
     seekRequestedEnd_.store(false, std::memory_order_release);
-    fadeCounter_.store(kFadeInFrames, std::memory_order_release);
+    fadeCounter_.store(0, std::memory_order_release);
     silenceCounter_.store(0, std::memory_order_release);
-    state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+    state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
 }
 
 void AudioEngine::Stop() {
@@ -905,7 +899,7 @@ void AudioEngine::SeekSeconds(double seconds) {
 
     const double clamped = std::clamp(seconds, 0.0, std::max(0.0, cachedDurationSeconds_));
 
-    // Seeking to 99-100% end: run full 1024-frame FadeOut + 256-frame silence before ending track!
+    // Seeking to 99-100% end: run short FadeOut + silence bridge before ending track!
     if (cachedDurationSeconds_ > 0.5 && clamped >= cachedDurationSeconds_ - 0.15) {
         if (!isPlaying_) {
             seekRequestedEnd_.store(true, std::memory_order_release);
@@ -930,12 +924,12 @@ void AudioEngine::SeekSeconds(double seconds) {
         prevOut_[0] = 0.0f;
         prevOut_[1] = 0.0f;
         ma_sound_seek_to_pcm_frame(cur, targetFrame);
-        fadeCounter_.store(kFadeInFrames, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        fadeCounter_.store(0, std::memory_order_release);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
         return;
     }
 
-    // Playing: strictly enter 1024-frame FadeOut -> 256-frame silence + seek + AGC reset -> 1024-frame FadeIn
+    // Playing: short declick FadeOut -> silence + seek + AGC reset -> FadeIn
     ArmFadeOutLocked(PendingAction::Seek);
 }
 

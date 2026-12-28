@@ -176,6 +176,9 @@ private:
         int trackCount = 0;
         int albumCount = 0;
         int hist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        int trackHist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        int albumHist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        std::vector<std::string> histSamples[10];
     };
 
     struct YearBattleEntry {
@@ -193,25 +196,6 @@ private:
         std::vector<YearBattleEntry> nextRound;
         size_t pairIndex = 0;
         std::string roundTitle;
-    };
-
-    struct AlbumBattleEntry {
-        std::string albumKey;
-        std::string title;
-        std::string artist;
-        std::string coverPath;
-        double rating = 0.0;
-        int playCount = 0;
-        std::vector<YearBattleEntry> tracks;
-    };
-
-    struct AlbumBattleSnapshot {
-        std::vector<AlbumBattleEntry> roundAlbums;
-        std::vector<AlbumBattleEntry> nextRound;
-        std::vector<AlbumBattleEntry> reserve;
-        size_t pairIndex = 0;
-        size_t duelIdxA = 0;
-        size_t duelIdxB = 0;
     };
 
     void EnsureAchievementTextures(ID3D11Device* device);
@@ -239,11 +223,11 @@ private:
     bool yearReviewPresenting_ = false;
     float yearReviewSlideAnim_ = 1.0f;
     float yearReviewHeroAnim_ = 0.0f;
-    float yearReviewTargetScrollY_ = -1.0f;
+    int yearReviewScrollFrames_ = 0;
     float yearReviewWheelCooldown_ = 0.0f;
+    float yearReviewBlockAnim_[16] = {};
 
-    // Interactive VS Battle tournament ("Битва года": Tracks & Albums)
-    int battleMode_ = 0; // 0 = Битва треков, 1 = Битва альбомов
+    // Interactive VS Battle tournament ("Битва года": Tracks only)
     bool battleActive_ = false;
     int battleYear_ = 0;
     int battleBracketSize_ = 16;
@@ -258,21 +242,6 @@ private:
     bool battleHoverAutoStarted_ = false;
     float battlePairAnim_ = 1.0f;
     uint64_t battleRngSeed_ = 0x9E3779B97F4A7C15ULL;
-
-    // Album Battle (track-by-track elimination between top-rated albums)
-    bool albBattleActive_ = false;
-    int albBattleYear_ = 0;
-    int albBattleBracketSize_ = 8;
-    std::vector<AlbumBattleEntry> albBattleRound_;
-    std::vector<AlbumBattleEntry> albBattleNextRound_;
-    std::vector<AlbumBattleEntry> albBattleReserve_;
-    size_t albBattlePairIndex_ = 0;
-    size_t albBattleDuelIdxA_ = 0;
-    size_t albBattleDuelIdxB_ = 0;
-    std::vector<AlbumBattleSnapshot> albBattleHistory_;
-    bool albBattleJustWon_ = false;
-    AlbumBattleEntry albBattleChampion_;
-    float albBattlePairAnim_ = 1.0f;
 
     // Library Addition & Removal History continuous curve chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;

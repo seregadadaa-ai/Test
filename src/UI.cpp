@@ -25,6 +25,30 @@
 
 namespace {
 
+bool DeleteAudioFileFromDisk(const std::string& utf8Path, bool sendToRecycleBin) {
+    if (utf8Path.empty()) return false;
+    std::wstring widePath = TextUtil::Utf8ToWide(utf8Path);
+    if (widePath.empty()) return false;
+    const DWORD attrs = GetFileAttributesW(widePath.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    if (sendToRecycleBin) {
+        std::wstring dblNull = widePath;
+        dblNull.push_back(L'\0');
+        dblNull.push_back(L'\0');
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_DELETE;
+        op.pFrom = dblNull.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        return SHFileOperationW(&op) == 0;
+    }
+    if (attrs & FILE_ATTRIBUTE_READONLY) {
+        SetFileAttributesW(widePath.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+    }
+    return DeleteFileW(widePath.c_str()) != 0;
+}
+
 // Deep slate-navy palette (#0F1724 / #152030 / #1A273B / #23344D / #24344B / #3B82F6)
 constexpr ImVec4 ColBgMain      = ImVec4(0.059f, 0.090f, 0.141f, 1.00f); // #0F1724
 constexpr ImVec4 ColBgPanel     = ImVec4(0.082f, 0.125f, 0.188f, 1.00f); // #152030
@@ -2164,6 +2188,7 @@ void MusicPlayerUI::Render() {
         ImGui::IsPopupOpen("CustomTagsModal") ||
         ImGui::IsPopupOpen("ClearPlaylistConfirmModal") ||
         ImGui::IsPopupOpen("DeleteQueueSelectedConfirmModal") ||
+        ImGui::IsPopupOpen("DeleteFileConfirmModal") ||
         discographyPage_.IsModalOpen() ||
         directCutPage_.IsSaveModalOpen() ||
         openRepeatModalRequested_ ||
@@ -2171,7 +2196,8 @@ void MusicPlayerUI::Render() {
         openCustomTagsModalRequested_ ||
         openClearPlaylistModalRequested_ ||
         openDeleteQueueSelectedModalRequested_ ||
-        openListenLaterConfirmRequested_;
+        openListenLaterConfirmRequested_ ||
+        openDeleteFileModalRequested_;
     modalBackdropAlpha_ = ImLerp(modalBackdropAlpha_, anyModalOpen ? 1.0f : 0.0f, std::clamp(dt * 12.0f, 0.0f, 1.0f));
     if (modalBackdropAlpha_ > 0.01f) {
         ImGui::GetBackgroundDrawList()->AddRectFilled(
@@ -2187,6 +2213,7 @@ void MusicPlayerUI::Render() {
     RenderClearPlaylistConfirmModal();
     RenderDeleteQueueSelectedConfirmModal();
     RenderListenLaterConfirmModal();
+    RenderDeleteFileConfirmModal();
     {
         TagEditorFonts teFonts;
         teFonts.body = fontBody_;
@@ -3080,13 +3107,16 @@ void MusicPlayerUI::RenderTrackContextMenu(const TrackItem& track, const std::ve
             RevealInExplorer(track.filePath);
         }
         ImGui::PushStyleColor(ImGuiCol_Text, ColDanger);
-        if (ImGui::MenuItem(u8"Удалить из списка")) {
-            const std::string doomed = track.filePath;
-            library_.RemoveTrack(doomed);
-            PruneRemovedPaths({ doomed });
-            SyncLibraryIfNeeded();
-            RebuildFilteredTracks(true);
-            statsPage_.MarkDirty();
+        if (ImGui::MenuItem(u8"Удалить файл")) {
+            deleteFileModalIsAlbum_ = false;
+            deleteFileModalPaths_.clear();
+            deleteFileModalPaths_.push_back(track.filePath);
+            deleteFileModalArtistLower_.clear();
+            deleteFileModalAlbumLower_.clear();
+            const std::filesystem::path fp = std::filesystem::path(TextUtil::Utf8ToWide(track.filePath));
+            deleteFileModalTitle_ = TextUtil::WideToUtf8(fp.filename().wstring());
+            if (deleteFileModalTitle_.empty()) deleteFileModalTitle_ = track.title;
+            openDeleteFileModalRequested_ = true;
         }
         ImGui::PopStyleColor();
         ImGui::EndPopup();
@@ -3193,29 +3223,22 @@ void MusicPlayerUI::RenderAlbumCardGrid(const char* id, const std::vector<AlbumI
                         ImGui::EndMenu();
                     }
                     ImGui::Separator();
-                    bool albumDeletedThisRow = false;
                     ImGui::PushStyleColor(ImGuiCol_Text, ColDanger);
-                    if (ImGui::MenuItem(u8"Удалить альбом из библиотеки")) {
-                        std::vector<std::string> doomedPaths;
+                    if (ImGui::MenuItem(u8"Удалить файлы альбома")) {
+                        deleteFileModalIsAlbum_ = true;
+                        deleteFileModalPaths_.clear();
                         for (const auto& t : allTracks_) {
                             if (t.albumLower == album.titleLower && t.artistLower == album.artistLower) {
-                                doomedPaths.push_back(t.filePath);
+                                deleteFileModalPaths_.push_back(t.filePath);
                             }
                         }
-                        library_.RemoveAlbum(album.artistLower, album.titleLower);
-                        PruneRemovedPaths(doomedPaths);
-                        SyncLibraryIfNeeded();
-                        RebuildFilteredTracks(true);
-                        statsPage_.MarkDirty();
-                        albumDeletedThisRow = true;
+                        deleteFileModalArtistLower_ = album.artistLower;
+                        deleteFileModalAlbumLower_ = album.titleLower;
+                        deleteFileModalTitle_ = album.title;
+                        openDeleteFileModalRequested_ = true;
                     }
                     ImGui::PopStyleColor();
                     ImGui::EndPopup();
-                    if (albumDeletedThisRow) {
-                        ImGui::PopID();
-                        ImGui::PopID();
-                        return;
-                    }
                 }
 
                 ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -4710,12 +4733,18 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
                 const int nextRep = std::min(999, qItem.repeatCount + 1);
                 qItem.repeatCount = nextRep;
                 qItem.remainingRepeats = std::min(999, qItem.remainingRepeats + 1);
-                if (nextRep == 11) {
+                if (nextRep >= 11) {
                     repeatModalTargetQueueIdx_ = i;
                     repeatEditValue_ = nextRep;
                     openRepeatModalRequested_ = true;
                     focusRepeatInput_ = true;
                 }
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                repeatModalTargetQueueIdx_ = i;
+                repeatEditValue_ = qItem.repeatCount;
+                openRepeatModalRequested_ = true;
+                focusRepeatInput_ = true;
             }
             cx += 19.0f;
             ImGui::PopFont();
@@ -5075,7 +5104,7 @@ void MusicPlayerUI::RenderBottomBar(float width, float height) {
             repeatOffActive_ = false;
             const int nextRep = std::min(999, repeatRemaining_ + 1);
             repeatRemaining_ = nextRep;
-            if (nextRep == 11) {
+            if (nextRep >= 11) {
                 repeatModalTargetQueueIdx_ = -1;
                 repeatEditValue_ = nextRep;
                 openRepeatModalRequested_ = true;
@@ -5552,7 +5581,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
                 const int nextRep = std::min(999, qi.repeatCount + 1);
                 qi.repeatCount = nextRep;
                 qi.remainingRepeats = std::min(999, qi.remainingRepeats + 1);
-                if (nextRep == 11) {
+                if (nextRep >= 11) {
                     repeatModalTargetQueueIdx_ = currentQueueIndex_;
                     repeatEditValue_ = nextRep;
                     openRepeatModalRequested_ = true;
@@ -5562,7 +5591,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
                 repeatOffActive_ = false;
                 const int nextRep = std::min(999, repeatRemaining_ + 1);
                 repeatRemaining_ = nextRep;
-                if (nextRep == 11) {
+                if (nextRep >= 11) {
                     repeatModalTargetQueueIdx_ = -1;
                     repeatEditValue_ = nextRep;
                     openRepeatModalRequested_ = true;
@@ -7466,6 +7495,120 @@ void MusicPlayerUI::RenderDeleteQueueSelectedConfirmModal() {
     ImGui::PopStyleColor(2);
 }
 
+void MusicPlayerUI::RenderDeleteFileConfirmModal() {
+    if (openDeleteFileModalRequested_) {
+        openDeleteFileModalRequested_ = false;
+        ImGui::OpenPopup("DeleteFileConfirmModal");
+    }
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float winW = 460.0f;
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(winW, 0.0f), ImGuiCond_Appearing);
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ColBgPanel);
+    ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 20.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+
+    if (ImGui::BeginPopupModal("DeleteFileConfirmModal", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        const float innerW = winW - 44.0f;
+        ImGui::PushFont(fontHeader_);
+        ImGui::TextColored(ColTextPrimary, deleteFileModalIsAlbum_
+            ? u8"Вы действительно хотите удалить файлы альбома?"
+            : u8"Вы действительно хотите удалить файл?");
+        ImGui::PopFont();
+
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+        ImGui::PushFont(fontBold_);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + innerW);
+        ImGui::TextColored(ColTextPrimary, "%s", deleteFileModalTitle_.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        ImGui::PushFont(fontBody_);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + innerW);
+        if (deleteFileModalIsAlbum_) {
+            ImGui::TextColored(ColTextSecond,
+                appSettings_.enableTrashTab
+                    ? u8"Все треки альбома (%zu) будут перемещены в Корзину Windows и удалены из всех разделов плеера."
+                    : u8"Все треки альбома (%zu) будут удалены с диска и из всех разделов плеера.",
+                deleteFileModalPaths_.size());
+        } else {
+            ImGui::TextColored(ColTextSecond, "%s",
+                appSettings_.enableTrashTab
+                    ? u8"Файл будет перемещён в Корзину Windows и удалён из всех разделов плеера."
+                    : u8"Файл будет удалён с диска без возможности восстановления и убран из всех разделов плеера.");
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+
+        ImGui::Dummy(ImVec2(0.0f, 18.0f));
+        const float btnGap = 10.0f;
+        const float delW = 118.0f;
+        const float cancelW = 104.0f;
+        ImGui::SetCursorPosX(std::max(22.0f, winW - 22.0f - delW - cancelW - btnGap));
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ColSkipOffBg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColSkipOffHov);
+        ImGui::PushStyleColor(ImGuiCol_Border, ColBorderSoft);
+        ImGui::PushStyleColor(ImGuiCol_Text, ColSkipOffTxt);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        if (ImGui::Button(u8"Отмена##DelFileCancel", ImVec2(cancelW, 34.0f)) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            deleteFileModalPaths_.clear();
+            deleteFileModalTitle_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(4);
+
+        ImGui::SameLine(0.0f, btnGap);
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ColSkipOnBg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ColSkipOnHov);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ColSkipOnBg);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        ImGui::PushFont(fontBold_);
+        if (ImGui::Button(u8"Удалить##DelFileConfirm", ImVec2(delW, 34.0f))) {
+            const std::vector<std::string> doomed = deleteFileModalPaths_;
+            const std::string curNorm = currentPlayingPath_.empty()
+                ? std::string()
+                : TextUtil::NormalizePathForCompare(currentPlayingPath_);
+            for (const auto& p : doomed) {
+                if (!curNorm.empty() && TextUtil::NormalizePathForCompare(p) == curNorm) {
+                    audio_.FadeOutAndReleaseFileLock(p);
+                }
+                DeleteAudioFileFromDisk(p, appSettings_.enableTrashTab);
+            }
+            if (deleteFileModalIsAlbum_) {
+                library_.RemoveAlbum(deleteFileModalArtistLower_, deleteFileModalAlbumLower_);
+            } else if (!doomed.empty()) {
+                library_.RemoveTrack(doomed.front());
+            }
+            PruneRemovedPaths(doomed);
+            SyncLibraryIfNeeded();
+            RebuildFilteredTracks(true);
+            statsPage_.MarkDirty();
+            deleteFileModalPaths_.clear();
+            deleteFileModalTitle_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopFont();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(4);
+
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
 void MusicPlayerUI::SaveCurrentListeningProgress(bool forceSave, double overridePosSec, double overrideDurSec) {
     if (currentPlayingPath_.empty()) return;
     const double dur = (overrideDurSec >= 0.0) ? overrideDurSec : audio_.GetTotalSeconds();
@@ -7508,11 +7651,25 @@ void MusicPlayerUI::SaveCurrentListeningProgress(bool forceSave, double override
 
 void MusicPlayerUI::ResumeListeningProgressItem(const ListeningProgressItem& item) {
     if (item.filePath.empty()) return;
+    const std::string targetNorm = TextUtil::NormalizePathForCompare(item.filePath);
+    size_t resolvedIdx = static_cast<size_t>(-1);
     auto it = pathToIndex_.find(item.filePath);
-    if (it != pathToIndex_.end() && it->second < allTracks_.size()) {
+    if (it != pathToIndex_.end() && it->second < allTracks_.size() &&
+        TextUtil::NormalizePathForCompare(allTracks_[it->second].filePath) == targetNorm) {
+        resolvedIdx = it->second;
+    } else {
+        for (size_t i = 0; i < allTracks_.size(); ++i) {
+            if (TextUtil::NormalizePathForCompare(allTracks_[i].filePath) == targetNorm) {
+                resolvedIdx = i;
+                break;
+            }
+        }
+    }
+
+    if (resolvedIdx < allTracks_.size()) {
         std::vector<size_t> ctx;
-        const std::string albLower = allTracks_[it->second].albumLower;
-        const std::string artLower = allTracks_[it->second].artistLower;
+        const std::string albLower = allTracks_[resolvedIdx].albumLower;
+        const std::string artLower = allTracks_[resolvedIdx].artistLower;
         if (!albLower.empty()) {
             for (size_t i = 0; i < allTracks_.size(); ++i) {
                 if (allTracks_[i].albumLower == albLower && allTracks_[i].artistLower == artLower) {
@@ -7520,8 +7677,8 @@ void MusicPlayerUI::ResumeListeningProgressItem(const ListeningProgressItem& ite
                 }
             }
         }
-        if (ctx.empty()) ctx.push_back(it->second);
-        PlayTrackByIndex(it->second, &ctx);
+        if (ctx.empty()) ctx.push_back(resolvedIdx);
+        PlayTrackByIndex(resolvedIdx, &ctx);
     } else {
         playbackContextPaths_ = { item.filePath };
         StartPlaybackFile(item.filePath, PlaySource::MainList, -1);
@@ -7546,12 +7703,19 @@ void MusicPlayerUI::RebuildCurrentlyListeningCache(bool forDiscography) {
 
     const int mode = std::clamp(appSettings_.currentlyListeningMode, 0, 2);
 
-    // Collect unfinished tracks (filtered strictly to Discography when requested)
+    std::unordered_set<std::string> validTrackNorms;
+    validTrackNorms.reserve(allTracks_.size() * 2 + 1);
+    for (const auto& t : allTracks_) {
+        validTrackNorms.insert(TextUtil::NormalizePathForCompare(t.filePath));
+    }
+
+    // Collect unfinished tracks (filtered strictly to existing tracks & Discography when requested)
     std::vector<const ListeningProgressItem*> unfinished;
     unfinished.reserve(listeningProgress_.size());
     for (const auto& lp : listeningProgress_) {
         if (lp.completed || lp.durationSeconds <= 1.0 || lp.positionSeconds < 2.0) continue;
         if (lp.positionSeconds >= lp.durationSeconds * 0.96 || (lp.durationSeconds - lp.positionSeconds) <= 2.5) continue;
+        if (validTrackNorms.count(TextUtil::NormalizePathForCompare(lp.filePath)) == 0) continue;
         if (forDiscography) {
             const std::string artLow = TextUtil::ToLowerUtf8(lp.artist);
             const std::string albLow = TextUtil::ToLowerUtf8(lp.album);

@@ -88,9 +88,9 @@ private:
         Restart = 6
     };
 
-    static constexpr int kFadeOutFrames = 1024;   // ~23 ms smooth fade-out at 44.1 kHz
-    static constexpr int kSilenceFrames = 256;    // ~5.8 ms pure zero-silence bridge after seek/switch
-    static constexpr int kFadeInFrames = 1024;    // ~23 ms smooth fade-in at 44.1 kHz
+    static constexpr int kFadeOutFrames = 384;    // ~8.7 ms snappy declick fade-out at 44.1 kHz
+    static constexpr int kSilenceFrames = 64;     // ~1.45 ms pure zero-silence bridge after seek/switch
+    static constexpr int kFadeInFrames = 384;     // ~8.7 ms snappy declick fade-in at 44.1 kHz
     static constexpr size_t kFftRingSize = 4096;  // Power of two lock-free PCM ring buffer
 
     void DestroySlotLocked(int slot);

@@ -86,6 +86,7 @@ private:
     void RenderClearPlaylistConfirmModal();
     void RenderDeleteQueueSelectedConfirmModal();
     void RenderListenLaterConfirmModal();
+    void RenderDeleteFileConfirmModal();
     void RebuildCurrentlyListeningCache(bool forDiscography);
     float RenderCurrentlyListeningSection(float padX, float availW, float startY, bool filterToDiscography = false);
 
@@ -383,4 +384,12 @@ private:
     std::string listenLaterConfirmTrackPath_;
     std::string listenLaterConfirmAlbumTitleLower_;
     std::string listenLaterConfirmAlbumArtistLower_;
+
+    // Delete file(s) confirmation modal ("Удалить файл" / "Удалить файлы альбома")
+    bool openDeleteFileModalRequested_ = false;
+    bool deleteFileModalIsAlbum_ = false;
+    std::string deleteFileModalTitle_;
+    std::vector<std::string> deleteFileModalPaths_;
+    std::string deleteFileModalArtistLower_;
+    std::string deleteFileModalAlbumLower_;
 };

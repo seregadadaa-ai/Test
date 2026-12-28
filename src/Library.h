@@ -45,6 +45,9 @@ public:
 
     // Starts recursive background scan of utf8Folder (non-blocking).
     void StartScanFolder(const std::string& utf8Folder);
+    // Automatically refreshes all saved musicFolders in background after LoadIndex() (non-blocking).
+    void StartAutoRefreshSavedFolders();
+    void GetMusicFoldersSnapshot(std::vector<std::string>& out) const;
     void CancelScan();
 
     // Synchronously imports audio files/folders (used when immediate playback path is needed at startup).
@@ -169,8 +172,11 @@ private:
     std::vector<YearBattleChampion> yearBattleChampions_;
     std::vector<std::string> musicFolders_;
     AppSettings settings_;
+    bool allowEmptyTracksSave_ = false;
 
     mutable std::mutex fileWriteMutex_;
+    std::atomic<bool> indexLoaded_{ false };
+    std::atomic<bool> indexLoadFailedOnExistingFile_{ false };
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;
@@ -201,7 +207,10 @@ private:
     std::atomic<uint64_t> version_{ 1 };
     std::atomic<bool> scanning_{ false };
     std::atomic<bool> cancelRequested_{ false };
+    std::atomic<bool> scanWorkerIsAutoRefresh_{ false };
     std::atomic<bool> missingCheckRunning_{ false };
+    std::mutex scanQueueMutex_;
+    std::vector<std::wstring> pendingScanFolders_;
     std::thread scanThread_;
     std::thread missingCheckThread_;
 };

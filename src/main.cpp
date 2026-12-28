@@ -947,6 +947,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     Library library;
     library.LoadIndex();
     library.LoadStats();
+    library.StartAutoRefreshSavedFolders();
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);

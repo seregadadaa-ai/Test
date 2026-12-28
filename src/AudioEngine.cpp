@@ -680,6 +680,7 @@ bool AudioEngine::PlayFileAtPosition(const std::string& utf8Path, double startSe
 }
 
 bool AudioEngine::PlayFile(const std::string& utf8Path) {
+    ClearLoopRange();
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_ || !engine_ || utf8Path.empty()) {
         return false;
@@ -860,6 +861,7 @@ void AudioEngine::Resume() {
 }
 
 void AudioEngine::Stop() {
+    ClearLoopRange();
     std::lock_guard<std::mutex> lock(mutex_);
     if (hasSound_ && isPlaying_) {
         ArmFadeOutLocked(PendingAction::Stop);
@@ -1028,10 +1030,39 @@ std::string AudioEngine::GetCurrentFilePath() const {
     return currentFilePath_;
 }
 
+void AudioEngine::SetLoopRange(double startSeconds, double endSeconds) {
+    if (endSeconds > startSeconds + 0.1) {
+        loopStartSeconds_.store(std::max(0.0, startSeconds), std::memory_order_release);
+        loopEndSeconds_.store(endSeconds, std::memory_order_release);
+        loopRangeEnabled_.store(true, std::memory_order_release);
+    } else {
+        loopRangeEnabled_.store(false, std::memory_order_release);
+    }
+}
+
+void AudioEngine::ClearLoopRange() {
+    loopRangeEnabled_.store(false, std::memory_order_release);
+    loopStartSeconds_.store(0.0, std::memory_order_release);
+    loopEndSeconds_.store(0.0, std::memory_order_release);
+}
+
 bool AudioEngine::ConsumeTrackEnded() {
     if (seekRequestedEnd_.exchange(false, std::memory_order_acq_rel)) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (hasSound_) {
+            if (loopRangeEnabled_.load(std::memory_order_acquire)) {
+                ma_sound* cur = sounds_[activeSlot_];
+                if (cur) {
+                    const double startSec = std::clamp(loopStartSeconds_.load(std::memory_order_acquire), 0.0, std::max(0.0, cachedDurationSeconds_));
+                    const ma_uint32 sr = activeSampleRate_ > 0 ? activeSampleRate_ : kEngineSampleRate;
+                    const ma_uint64 targetFrame = static_cast<ma_uint64>(startSec * static_cast<double>(sr));
+                    std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+                    ma_sound_seek_to_pcm_frame(cur, targetFrame);
+                    ma_sound_start(cur);
+                    isPlaying_ = true;
+                    return false;
+                }
+            }
             isPlaying_ = false;
             return true;
         }
@@ -1047,6 +1078,26 @@ bool AudioEngine::ConsumeTrackEnded() {
 
     ma_sound* cur = sounds_[activeSlot_];
     if (!hasSound_ || !cur || !isPlaying_ || suppressEndedCheck_) {
+        return false;
+    }
+
+    if (loopRangeEnabled_.load(std::memory_order_acquire)) {
+        const double startSec = std::clamp(loopStartSeconds_.load(std::memory_order_acquire), 0.0, std::max(0.0, cachedDurationSeconds_));
+        const double endSec = loopEndSeconds_.load(std::memory_order_acquire);
+        float cursorSec = 0.0f;
+        const bool gotCursor = (ma_sound_get_cursor_in_seconds(cur, &cursorSec) == MA_SUCCESS);
+        if (ma_sound_at_end(cur) || (gotCursor && endSec > startSec + 0.1 && static_cast<double>(cursorSec) >= endSec - 0.04)) {
+            const ma_uint32 sr = activeSampleRate_ > 0 ? activeSampleRate_ : kEngineSampleRate;
+            const ma_uint64 targetFrame = static_cast<ma_uint64>(startSec * static_cast<double>(sr));
+            std::lock_guard<std::mutex> cbLock(audioCbMutex_);
+            ResetAgcState();
+            prevOut_[0] = 0.0f;
+            prevOut_[1] = 0.0f;
+            ma_sound_seek_to_pcm_frame(cur, targetFrame);
+            ma_sound_start(cur);
+            isPlaying_ = true;
+            return false;
+        }
         return false;
     }
 

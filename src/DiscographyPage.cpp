@@ -1200,15 +1200,15 @@ void DiscographyPage::RenderAddModal(HWND hwnd, const std::vector<TrackItem>& li
         constexpr float kFooterH = 52.0f;
         ImGui::SetCursorPos(ImVec2(0.0f, kHdrH));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 5.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 14.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 6.0f));
         ImGui::BeginChild(
             "##discog_modal_scroll",
-            ImVec2(0.0f, -kFooterH),
-            ImGuiChildFlags_None,
+            ImVec2(winW, std::max(120.0f, winH - kHdrH - kFooterH)),
+            ImGuiChildFlags_AlwaysUseWindowPadding,
             ImGuiWindowFlags_AlwaysVerticalScrollbar);
 
-        const float innerW = std::max(260.0f, ImGui::GetContentRegionAvail().x - 4.0f);
+        const float innerW = std::max(260.0f, ImGui::GetContentRegionAvail().x - 6.0f);
         ImFont* fSmall = fonts.caption ? fonts.caption : ImGui::GetFont();
         ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
         ImFont* fBold = fonts.bold ? fonts.bold : ImGui::GetFont();
@@ -1678,28 +1678,28 @@ void DiscographyPage::Render(
                 ReleaseCategory::Live, ReleaseCategory::Instrumental
             };
 
-            float cardBodyH = 66.0f; // artist header
+            float cardBodyH = 52.0f; // exact artist header height matching curY start
             for (ReleaseCategory cat : kOrder) {
                 bool hasAny = false;
                 for (const auto& rel : disc.releases) {
                     if (rel.category != cat) continue;
                     if (!hasAny) {
-                        cardBodyH += 28.0f;
+                        cardBodyH += 22.0f; // exact category header advance
                         hasAny = true;
                     }
-                    cardBodyH += 66.0f;
+                    cardBodyH += 49.0f; // exact release row advance (44px row + 5px gap)
                     if (expandedReleaseKeys_.count(rel.key)) {
                         cardBodyH += static_cast<float>(rel.tracks.size()) * 38.0f + 10.0f;
                     }
                 }
             }
-            cardBodyH += 18.0f;
+            cardBodyH += 10.0f; // tight crisp bottom padding
 
             ImGui::SetCursorPosX(padX);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ColBgPanel);
             ImGui::PushStyleColor(ImGuiCol_Border, ColBorder);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 10.0f));
             ImGui::BeginChild("##ArtistDiscoCard", ImVec2(pageW, cardBodyH), ImGuiChildFlags_Border,
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::PopStyleVar(2);

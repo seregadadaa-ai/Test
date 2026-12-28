@@ -57,6 +57,10 @@ public:
     double GetTotalSeconds() const;
     std::string GetCurrentFilePath() const;
 
+    // Optional A-B loop range (used by DirectCut 30s ringtone preview).
+    void SetLoopRange(double startSeconds, double endSeconds);
+    void ClearLoopRange();
+
     // Returns true once when a track reaches natural EOF (not triggered on manual Stop).
     bool ConsumeTrackEnded();
 
@@ -123,6 +127,11 @@ private:
     std::atomic<int> fadeCounter_{ 0 };
     std::atomic<int> silenceCounter_{ 0 };
     std::atomic<bool> seekRequestedEnd_{ false };
+
+    // Optional A-B loop range (prevents advancing to next track at end of ringtone segment)
+    std::atomic<bool> loopRangeEnabled_{ false };
+    std::atomic<double> loopStartSeconds_{ 0.0 };
+    std::atomic<double> loopEndSeconds_{ 0.0 };
 
     // Optional AGC / RMS normalization state (reset to neutral during silence bridge)
     std::atomic<bool> normalizationEnabled_{ false };

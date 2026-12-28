@@ -146,6 +146,7 @@ private:
     TrackItem ParseTrackFile(const std::wstring& filePathWide, uint64_t fileSizeBytes);
     void SetStatusText(const std::string& text);
     bool PurgeDeletedTrackLocked(const std::string& targetNorm);
+    void DeduplicateTracksLocked();
     void PruneOrphanedAlbumRefsLocked();
     void SaveWorkerLoop();
     void EnsureSaveWorkerStarted();

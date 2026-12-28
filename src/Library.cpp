@@ -94,6 +94,57 @@ std::string CanonicalPathKey(const std::string& utf8Path) {
     return TextUtil::NormalizePathForCompare(utf8Path);
 }
 
+// Returns a stable NTFS/filesystem physical file identifier (volume serial + file index)
+// so hardlinks, 8.3 short names, symlinks, and extended-length paths resolve to the exact same key.
+std::string BuildPhysicalFileIdKey(const std::string& utf8Path) {
+    if (utf8Path.empty()) return {};
+    const std::wstring wide = TextUtil::Utf8ToWide(utf8Path);
+    if (wide.empty()) return {};
+    HANDLE hFile = CreateFileW(
+        wide.c_str(),
+        0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL ok = GetFileInformationByHandle(hFile, &info);
+    CloseHandle(hFile);
+    if (!ok) return {};
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "fid:%08lx:%08lx:%08lx",
+        static_cast<unsigned long>(info.dwVolumeSerialNumber),
+        static_cast<unsigned long>(info.nFileIndexHigh),
+        static_cast<unsigned long>(info.nFileIndexLow));
+    return std::string(buf);
+}
+
+// Merges duplicate track metadata into existing record so no rating/tag/timestamp is ever lost.
+void MergeDuplicateTrackMeta(TrackItem& existing, const TrackItem& dup) {
+    if (existing.title.empty() && !dup.title.empty()) existing.title = dup.title;
+    if (existing.artist.empty() && !dup.artist.empty()) existing.artist = dup.artist;
+    if (existing.album.empty() && !dup.album.empty()) existing.album = dup.album;
+    if (existing.genre.empty() && !dup.genre.empty()) existing.genre = dup.genre;
+    if (existing.qualityText.empty() && !dup.qualityText.empty()) existing.qualityText = dup.qualityText;
+    if (existing.durationSeconds <= 0.0 && dup.durationSeconds > 0.0) existing.durationSeconds = dup.durationSeconds;
+    if (existing.rating == 0 && dup.rating > 0) existing.rating = dup.rating;
+    if (!existing.isSkipped && dup.isSkipped) existing.isSkipped = true;
+    if (existing.customTags.empty() && !dup.customTags.empty()) {
+        existing.customTags = dup.customTags;
+        existing.customTagsLower = dup.customTagsLower;
+    }
+    if (existing.coverPath.empty() && !dup.coverPath.empty()) existing.coverPath = dup.coverPath;
+    if (existing.lastPlayedTimestamp < dup.lastPlayedTimestamp) existing.lastPlayedTimestamp = dup.lastPlayedTimestamp;
+    if (existing.addedTimestamp == 0 || (dup.addedTimestamp > 0 && dup.addedTimestamp < existing.addedTimestamp)) {
+        existing.addedTimestamp = dup.addedTimestamp;
+    }
+    if (existing.customOrderIndex > dup.customOrderIndex) existing.customOrderIndex = dup.customOrderIndex;
+}
+
 uint32_t ReadBE32(const unsigned char* p) {
     return (static_cast<uint32_t>(p[0]) << 24) |
            (static_cast<uint32_t>(p[1]) << 16) |
@@ -870,25 +921,21 @@ void Library::LoadIndex() {
         PopulateDerivedFields(t);
 
         const std::string canonKey = CanonicalPathKey(t.filePath);
+        const std::string fidKey = BuildPhysicalFileIdKey(t.filePath);
         auto dupIt = seenTrackIndexByKey.find(canonKey);
+        if (dupIt == seenTrackIndexByKey.end() && !fidKey.empty()) {
+            dupIt = seenTrackIndexByKey.find(fidKey);
+        }
         if (dupIt != seenTrackIndexByKey.end()) {
             hadDuplicateTracks = true;
-            TrackItem& existing = loaded[dupIt->second];
-            if (existing.rating == 0 && t.rating > 0) existing.rating = t.rating;
-            if (!existing.isSkipped && t.isSkipped) existing.isSkipped = true;
-            if (existing.customTags.empty() && !t.customTags.empty()) {
-                existing.customTags = t.customTags;
-                existing.customTagsLower = t.customTagsLower;
-            }
-            if (existing.coverPath.empty() && !t.coverPath.empty()) existing.coverPath = t.coverPath;
-            if (existing.lastPlayedTimestamp < t.lastPlayedTimestamp) existing.lastPlayedTimestamp = t.lastPlayedTimestamp;
-            if (existing.addedTimestamp == 0 || (t.addedTimestamp > 0 && t.addedTimestamp < existing.addedTimestamp)) {
-                existing.addedTimestamp = t.addedTimestamp;
-            }
-            if (existing.customOrderIndex > t.customOrderIndex) existing.customOrderIndex = t.customOrderIndex;
+            MergeDuplicateTrackMeta(loaded[dupIt->second], t);
+            seenTrackIndexByKey.emplace(canonKey, dupIt->second);
+            if (!fidKey.empty()) seenTrackIndexByKey.emplace(fidKey, dupIt->second);
             continue;
         }
-        seenTrackIndexByKey.emplace(canonKey, loaded.size());
+        const size_t newIdx = loaded.size();
+        seenTrackIndexByKey.emplace(canonKey, newIdx);
+        if (!fidKey.empty()) seenTrackIndexByKey.emplace(fidKey, newIdx);
         loaded.push_back(std::move(t));
     }
 
@@ -907,8 +954,14 @@ void Library::LoadIndex() {
             if (tab.id.empty() || tab.title.empty()) continue;
 
             if (jt.contains("trackPaths") && jt["trackPaths"].is_array()) {
+                std::unordered_set<std::string> seenTabPaths;
                 for (const auto& tp : jt["trackPaths"]) {
-                    if (tp.is_string()) tab.trackPaths.push_back(tp.get<std::string>());
+                    if (tp.is_string()) {
+                        const std::string s = tp.get<std::string>();
+                        if (!s.empty() && seenTabPaths.insert(CanonicalPathKey(s)).second) {
+                            tab.trackPaths.push_back(s);
+                        }
+                    }
                 }
             }
             if (jt.contains("albums") && jt["albums"].is_array()) {
@@ -930,10 +983,13 @@ void Library::LoadIndex() {
 
     std::vector<std::string> loadedLaterTracks;
     if (doc.contains("listenLaterTracks") && doc["listenLaterTracks"].is_array()) {
+        std::unordered_set<std::string> seenLaterPaths;
         for (const auto& tp : doc["listenLaterTracks"]) {
             if (tp.is_string()) {
                 const std::string s = tp.get<std::string>();
-                if (!s.empty()) loadedLaterTracks.push_back(s);
+                if (!s.empty() && seenLaterPaths.insert(CanonicalPathKey(s)).second) {
+                    loadedLaterTracks.push_back(s);
+                }
             }
         }
     }
@@ -1117,6 +1173,16 @@ void Library::LoadIndex() {
             ch.album = cj.value("album", "");
             ch.filePath = cj.value("filePath", "");
             ch.coverPath = cj.value("coverPath", "");
+            ch.secondTitle = cj.value("secondTitle", "");
+            ch.secondArtist = cj.value("secondArtist", "");
+            ch.secondAlbum = cj.value("secondAlbum", "");
+            ch.secondFilePath = cj.value("secondFilePath", "");
+            ch.secondCoverPath = cj.value("secondCoverPath", "");
+            ch.thirdTitle = cj.value("thirdTitle", "");
+            ch.thirdArtist = cj.value("thirdArtist", "");
+            ch.thirdAlbum = cj.value("thirdAlbum", "");
+            ch.thirdFilePath = cj.value("thirdFilePath", "");
+            ch.thirdCoverPath = cj.value("thirdCoverPath", "");
             ch.bracketSize = cj.value("bracketSize", 16);
             ch.wonAt = cj.value("wonAt", int64_t{ 0 });
             if (ch.year >= 2000 && ch.year <= 2100 && !ch.title.empty()) {
@@ -1128,6 +1194,7 @@ void Library::LoadIndex() {
         std::lock_guard<std::mutex> lock(dataMutex_);
         trashItems_ = std::move(loadedTrash);
         yearBattleChampions_ = std::move(loadedChamps);
+        DeduplicateTracksLocked();
         PruneOrphanedAlbumRefsLocked();
     }
     version_.fetch_add(1);
@@ -1331,6 +1398,16 @@ void Library::SaveIndex() {
             { "album", ch.album },
             { "filePath", ch.filePath },
             { "coverPath", ch.coverPath },
+            { "secondTitle", ch.secondTitle },
+            { "secondArtist", ch.secondArtist },
+            { "secondAlbum", ch.secondAlbum },
+            { "secondFilePath", ch.secondFilePath },
+            { "secondCoverPath", ch.secondCoverPath },
+            { "thirdTitle", ch.thirdTitle },
+            { "thirdArtist", ch.thirdArtist },
+            { "thirdAlbum", ch.thirdAlbum },
+            { "thirdFilePath", ch.thirdFilePath },
+            { "thirdCoverPath", ch.thirdCoverPath },
             { "bracketSize", ch.bracketSize },
             { "wonAt", ch.wonAt }
         });
@@ -1663,6 +1740,7 @@ std::vector<std::string> Library::AddPathsImmediate(const std::vector<std::wstri
                     PopulateDerivedFields(existing);
                 }
             }
+            DeduplicateTracksLocked();
         }
         version_.fetch_add(1);
         SaveIndex();
@@ -1734,6 +1812,51 @@ void Library::PruneOrphanedAlbumRefsLocked() {
                 return !albumStillExists(ref);
             }),
             tab.albums.end());
+    }
+}
+
+void Library::DeduplicateTracksLocked() {
+    if (tracks_.size() < 2) return;
+    std::vector<TrackItem> unique;
+    unique.reserve(tracks_.size());
+    std::unordered_map<std::string, size_t> seenByKey;
+    seenByKey.reserve(tracks_.size() * 2);
+
+    for (auto& t : tracks_) {
+        if (t.filePath.empty()) continue;
+        const std::string canonKey = CanonicalPathKey(t.filePath);
+        const std::string fidKey = BuildPhysicalFileIdKey(t.filePath);
+        // Secondary exact-content fingerprint only when both size and duration match a duplicate entry
+        std::string exactMetaKey;
+        if (t.fileSizeBytes > 0 && !t.titleLower.empty() && !t.artistLower.empty()) {
+            const int durTenths = static_cast<int>(std::llround(t.durationSeconds * 10.0));
+            exactMetaKey = "meta:" + t.artistLower + "\n" + t.albumLower + "\n" + t.titleLower + "\n" +
+                std::to_string(t.fileSizeBytes) + "\n" + std::to_string(durTenths);
+        }
+
+        auto dupIt = seenByKey.find(canonKey);
+        if (dupIt == seenByKey.end() && !fidKey.empty()) {
+            dupIt = seenByKey.find(fidKey);
+        }
+        if (dupIt == seenByKey.end() && !exactMetaKey.empty()) {
+            dupIt = seenByKey.find(exactMetaKey);
+        }
+        if (dupIt != seenByKey.end()) {
+            MergeDuplicateTrackMeta(unique[dupIt->second], t);
+            seenByKey.emplace(canonKey, dupIt->second);
+            if (!fidKey.empty()) seenByKey.emplace(fidKey, dupIt->second);
+            if (!exactMetaKey.empty()) seenByKey.emplace(exactMetaKey, dupIt->second);
+            continue;
+        }
+        const size_t idx = unique.size();
+        seenByKey.emplace(canonKey, idx);
+        if (!fidKey.empty()) seenByKey.emplace(fidKey, idx);
+        if (!exactMetaKey.empty()) seenByKey.emplace(exactMetaKey, idx);
+        unique.push_back(std::move(t));
+    }
+    if (unique.size() != tracks_.size()) {
+        tracks_ = std::move(unique);
+        EnsureValidCustomOrder(tracks_);
     }
 }
 
@@ -2836,6 +2959,7 @@ void Library::ScanWorker(std::wstring folderWide) {
             {
                 std::lock_guard<std::mutex> lock(dataMutex_);
                 tracks_ = std::move(finalTracks);
+                DeduplicateTracksLocked();
             }
             version_.fetch_add(1);
             SaveIndex();
@@ -2855,9 +2979,13 @@ std::vector<AlbumItem> Library::BuildAlbums(const std::vector<TrackItem>& tracks
 
     std::unordered_map<std::string, AlbumAgg> map;
     map.reserve(tracks.size() / 6 + 16);
+    std::unordered_set<std::string> seenAlbumTrackKeys;
+    seenAlbumTrackKeys.reserve(tracks.size());
 
     for (const auto& t : tracks) {
         const std::string key = t.artistLower + "\n" + t.albumLower;
+        const std::string trackDedup = key + "\n" + TextUtil::NormalizePathForCompare(t.filePath);
+        if (!seenAlbumTrackKeys.insert(trackDedup).second) continue;
         auto it = map.find(key);
         if (it == map.end()) {
             AlbumAgg agg;

@@ -1152,19 +1152,39 @@ void DirectCutPage::Render(
         }
     }
 
-    // Track preview cursor & auto-stop at end of selection/ringtone
-    if (doc_.validMp3 && !currentPlayingPath.empty() &&
-        TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath)) {
+    // Track preview cursor, continuously loop 30s ringtone range, or auto-stop at end of regular selection
+    const bool dcSameFile = (doc_.validMp3 && !currentPlayingPath.empty() &&
+        TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath));
+    if (dcSameFile) {
         const double curPos = audio.GetCurrentSeconds();
-        playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
-        if (previewActive_ && previewStopSec_ > 0.0 && curPos >= previewStopSec_) {
-            audio.Pause();
+        if (ringtoneMode_) {
+            const double rStart = std::clamp(ringtoneStartSec_, 0.0, std::max(0.0, doc_.totalDuration - 0.1));
+            const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
+            audio.SetLoopRange(rStart, rEnd);
+            if (curPos >= rEnd - 0.04 && audio.IsPlaying()) {
+                audio.SeekSeconds(rStart);
+                playheadSec_ = rStart;
+            } else {
+                playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
+            }
+            previewStopSec_ = rEnd;
+        } else {
+            audio.ClearLoopRange();
+            playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
+            if (previewActive_ && previewStopSec_ > 0.0 && curPos >= previewStopSec_) {
+                audio.Pause();
+                previewActive_ = false;
+                previewStopSec_ = -1.0;
+            }
+        }
+    } else {
+        if (!ringtoneMode_) {
+            audio.ClearLoopRange();
+        }
+        if (previewActive_) {
             previewActive_ = false;
             previewStopSec_ = -1.0;
         }
-    } else if (previewActive_) {
-        previewActive_ = false;
-        previewStopSec_ = -1.0;
     }
 
     ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
@@ -1323,13 +1343,15 @@ void DirectCutPage::Render(
                 playheadSec_ = ringtoneStartSec_;
                 previewActive_ = true;
                 previewStopSec_ = selEndSec_;
+                audio.SetLoopRange(ringtoneStartSec_, selEndSec_);
                 if (callbacks.onPreviewRange) {
                     callbacks.onPreviewRange(doc_.filePath, ringtoneStartSec_, selEndSec_);
                 }
-                statusMessage_ = u8"Режим рингтона: прослушивание запущено. ПКМ переносит начало 30 с, ЛКМ перематывает внутри фрагмента.";
+                statusMessage_ = u8"Режим рингтона: повтор 30 с включён. ПКМ переносит начало, ЛКМ перематывает внутри фрагмента.";
                 statusIsError_ = false;
                 statusTimer_ = 5.0f;
             } else {
+                audio.ClearLoopRange();
                 hasSelection_ = false;
                 previewActive_ = false;
                 previewStopSec_ = -1.0;
@@ -1352,6 +1374,7 @@ void DirectCutPage::Render(
     }
     ImGui::SameLine(0.0f, bGap);
     if (toolbarBtn("##DcClearSel", u8"Снять выделения", bClearW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
+        audio.ClearLoopRange();
         hasSelection_ = false;
         ringtoneMode_ = false;
         silenceTrimActive_ = false;
@@ -1565,6 +1588,7 @@ void DirectCutPage::Render(
                     playheadSec_ = ringtoneStartSec_;
                     previewActive_ = true;
                     previewStopSec_ = selEndSec_;
+                    audio.SetLoopRange(ringtoneStartSec_, selEndSec_);
                     if (callbacks.onPreviewRange) {
                         callbacks.onPreviewRange(doc_.filePath, ringtoneStartSec_, selEndSec_);
                     }
@@ -1594,6 +1618,7 @@ void DirectCutPage::Render(
         // Keyboard shortcuts while on DirectCut tab
         if (!ImGui::GetIO().WantTextInput && !saveModalOpen_) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                audio.ClearLoopRange();
                 hasSelection_ = false;
                 ringtoneMode_ = false;
             }
@@ -1656,9 +1681,20 @@ void DirectCutPage::Render(
     ImGui::SameLine(0.0f, slotGap);
     if (toolbarBtn("##DcListen", u8"Слушать", slotW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
         if (doc_.validMp3 && callbacks.onPreviewRange) {
-            previewActive_ = false;
-            previewStopSec_ = -1.0;
-            callbacks.onPreviewRange(doc_.filePath, playheadSec_, doc_.totalDuration);
+            if (ringtoneMode_) {
+                const double rStart = std::clamp(ringtoneStartSec_, 0.0, std::max(0.0, doc_.totalDuration - 0.1));
+                const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
+                previewActive_ = true;
+                previewStopSec_ = rEnd;
+                audio.SetLoopRange(rStart, rEnd);
+                const double pos = std::clamp(playheadSec_, rStart, std::max(rStart, rEnd - 0.2));
+                callbacks.onPreviewRange(doc_.filePath, pos, rEnd);
+            } else {
+                audio.ClearLoopRange();
+                previewActive_ = false;
+                previewStopSec_ = -1.0;
+                callbacks.onPreviewRange(doc_.filePath, playheadSec_, doc_.totalDuration);
+            }
         }
     }
     ImGui::SameLine(0.0f, slotGap);
@@ -1668,6 +1704,11 @@ void DirectCutPage::Render(
             const double en = hasSelection_ ? selEndSec_ : doc_.totalDuration;
             previewActive_ = true;
             previewStopSec_ = en;
+            if (ringtoneMode_) {
+                audio.SetLoopRange(st, en);
+            } else {
+                audio.ClearLoopRange();
+            }
             callbacks.onPreviewRange(doc_.filePath, st, en);
         }
     }

@@ -39,6 +39,9 @@ AudioEngine* g_Audio = nullptr;
 TextureCache* g_Textures = nullptr;
 bool g_ImGuiReady = false;
 bool g_InRenderFrame = false;
+bool g_IsFlipSwapChain = false;
+bool g_IsSizingOrMoving = false;
+HBRUSH g_BgBrush = nullptr;
 constexpr UINT_PTR kResizeTimerId = 1001;
 constexpr ULONG_PTR kCopyDataOpenAudioMagic = 0x4D504C59ULL; // "MPLY"
 constexpr const wchar_t* kWindowClassName = L"MusicPlayerDX11Class";
@@ -71,6 +74,9 @@ void CleanupRenderTarget() {
 
 void RenderSingleFrame() {
     if (g_InRenderFrame || !g_ImGuiReady || !g_UI || !g_pSwapChain || !g_pd3dDeviceContext) {
+        return;
+    }
+    if (g_MainHwnd && IsIconic(g_MainHwnd)) {
         return;
     }
     g_InRenderFrame = true;
@@ -132,13 +138,13 @@ bool CreateDeviceD3D(HWND hWnd) {
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferDesc.RefreshRate.Numerator = 0;
     sd.BufferDesc.RefreshRate.Denominator = 1;
-    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    sd.Flags = 0;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hWnd;
     sd.SampleDesc.Count = 1;
     sd.SampleDesc.Quality = 0;
     sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 
     UINT createDeviceFlags = 0;
     D3D_FEATURE_LEVEL featureLevel{};
@@ -148,11 +154,21 @@ bool CreateDeviceD3D(HWND hWnd) {
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags,
         featureLevelArray, 2, D3D11_SDK_VERSION,
         &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-    if (res == DXGI_ERROR_UNSUPPORTED) {
+    if (SUCCEEDED(res)) {
+        g_IsFlipSwapChain = true;
+    } else {
+        g_IsFlipSwapChain = false;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         res = D3D11CreateDeviceAndSwapChain(
-            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags,
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags,
             featureLevelArray, 2, D3D11_SDK_VERSION,
             &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+        if (res == DXGI_ERROR_UNSUPPORTED) {
+            res = D3D11CreateDeviceAndSwapChain(
+                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags,
+                featureLevelArray, 2, D3D11_SDK_VERSION,
+                &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+        }
     }
     if (FAILED(res)) return false;
 
@@ -202,13 +218,40 @@ void EnterMiniPlayerMode(HWND hwnd) {
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     if (GetWindowPlacement(hwnd, &wp)) {
-        g_SavedMainMaximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+        g_SavedMainMaximized = (IsZoomed(hwnd) != FALSE) || (wp.showCmd == SW_SHOWMAXIMIZED);
         g_SavedMainRect = wp.rcNormalPosition;
     } else {
         GetWindowRect(hwnd, &g_SavedMainRect);
-        g_SavedMainMaximized = false;
+        g_SavedMainMaximized = (IsZoomed(hwnd) != FALSE);
     }
-    g_SavedMainStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+
+    // Validate saved normal rect so returning from mini-player never restores to a tiny size
+    if ((g_SavedMainRect.right - g_SavedMainRect.left) < 760 ||
+        (g_SavedMainRect.bottom - g_SavedMainRect.top) < 480) {
+        RECT wa{};
+        HMONITOR hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (hm && GetMonitorInfoW(hm, &mi)) {
+            wa = mi.rcWork;
+        } else if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+            wa = RECT{ 0, 0, 1280, 780 };
+        }
+        const int dw = std::min(1280, static_cast<int>(wa.right - wa.left));
+        const int dh = std::min(780, static_cast<int>(wa.bottom - wa.top));
+        g_SavedMainRect.left = wa.left + ((wa.right - wa.left) - dw) / 2;
+        g_SavedMainRect.top = wa.top + ((wa.bottom - wa.top) - dh) / 2;
+        g_SavedMainRect.right = g_SavedMainRect.left + dw;
+        g_SavedMainRect.bottom = g_SavedMainRect.top + dh;
+    }
+
+    // Strip WS_MAXIMIZE/WS_MINIMIZE so ExitMiniPlayerMode can reliably re-maximize via ShowWindow
+    LONG_PTR rawStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    rawStyle &= ~(WS_MAXIMIZE | WS_MINIMIZE);
+    if ((rawStyle & WS_OVERLAPPEDWINDOW) != WS_OVERLAPPEDWINDOW) {
+        rawStyle |= WS_OVERLAPPEDWINDOW;
+    }
+    g_SavedMainStyle = rawStyle;
 
     if (g_SavedMainMaximized) {
         ShowWindow(hwnd, SW_RESTORE);
@@ -261,6 +304,12 @@ void EnterMiniPlayerMode(HWND hwnd) {
         g_SavedMiniRect = actual;
         g_HasSavedMiniRect = true;
     }
+    RECT crc{};
+    if (GetClientRect(hwnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
+        g_ResizeWidth = static_cast<UINT>(crc.right - crc.left);
+        g_ResizeHeight = static_cast<UINT>(crc.bottom - crc.top);
+    }
+    RenderSingleFrame();
 }
 
 void ExitMiniPlayerMode(HWND hwnd) {
@@ -273,7 +322,10 @@ void ExitMiniPlayerMode(HWND hwnd) {
     if (g_UI) {
         g_UI->SetMiniModeActive(false);
     }
-    SetWindowLongPtrW(hwnd, GWL_STYLE, g_SavedMainStyle);
+
+    // Restore clean non-maximized overlapped style first so Win32 never treats the mini rect as maximized
+    LONG_PTR restoreStyle = (g_SavedMainStyle & ~(WS_MAXIMIZE | WS_MINIMIZE)) | WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, restoreStyle);
     SetWindowRoundedCorners(hwnd, true);
 
     const int w = std::max(760, static_cast<int>(g_SavedMainRect.right - g_SavedMainRect.left));
@@ -284,12 +336,35 @@ void ExitMiniPlayerMode(HWND hwnd) {
         g_SavedMainRect.left,
         g_SavedMainRect.top,
         w, h,
-        SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+
     if (g_SavedMainMaximized) {
         ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+        // Safety fallback if window manager ignored SW_SHOWMAXIMIZED right after style swap
+        RECT curWr{};
+        if (!IsZoomed(hwnd) && GetWindowRect(hwnd, &curWr) && (curWr.right - curWr.left) < 760) {
+            HMONITOR hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (hm && GetMonitorInfoW(hm, &mi)) {
+                const RECT& wa = mi.rcWork;
+                SetWindowPos(hwnd, HWND_NOTOPMOST, wa.left, wa.top,
+                    wa.right - wa.left, wa.bottom - wa.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            }
+        }
     } else {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
+
+    SetForegroundWindow(hwnd);
+    UpdateWindow(hwnd);
+
+    RECT crc{};
+    if (GetClientRect(hwnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
+        g_ResizeWidth = static_cast<UINT>(crc.right - crc.left);
+        g_ResizeHeight = static_cast<UINT>(crc.bottom - crc.top);
+    }
+    RenderSingleFrame();
 }
 
 void ToggleMiniAlwaysOnTop(HWND hwnd) {
@@ -364,13 +439,40 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     switch (msg) {
-    case WM_ERASEBKGND:
+    case WM_ERASEBKGND: {
+        HDC hdc = reinterpret_cast<HDC>(wParam);
+        if (hdc && g_BgBrush) {
+            RECT rc{};
+            GetClientRect(hWnd, &rc);
+            FillRect(hdc, &rc, g_BgBrush);
+        }
         return 1;
-    case WM_PAINT:
+    }
+    case WM_PAINT: {
         ValidateRect(hWnd, nullptr);
+        if (g_ImGuiReady && !g_InRenderFrame && !IsIconic(hWnd)) {
+            RenderSingleFrame();
+        }
         return 0;
+    }
+    case WM_SHOWWINDOW:
+        if (wParam == TRUE && g_ImGuiReady && !g_InRenderFrame && !IsIconic(hWnd)) {
+            RECT crc{};
+            if (GetClientRect(hWnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
+                g_ResizeWidth = static_cast<UINT>(crc.right - crc.left);
+                g_ResizeHeight = static_cast<UINT>(crc.bottom - crc.top);
+            }
+            RenderSingleFrame();
+        }
+        break;
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) != WA_INACTIVE && g_ImGuiReady && !g_InRenderFrame && !IsIconic(hWnd)) {
+            RenderSingleFrame();
+        }
+        break;
     case WM_ENTERSIZEMOVE:
-        SetTimer(hWnd, kResizeTimerId, 8, nullptr);
+        g_IsSizingOrMoving = true;
+        SetTimer(hWnd, kResizeTimerId, 16, nullptr);
         return 0;
     case WM_MOVE:
         if (g_IsMiniMode) {
@@ -382,6 +484,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_EXITSIZEMOVE:
+        g_IsSizingOrMoving = false;
         KillTimer(hWnd, kResizeTimerId);
         if (g_IsMiniMode) {
             RECT wr{};
@@ -394,7 +497,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_TIMER:
         if (wParam == kResizeTimerId) {
-            RenderSingleFrame();
+            if (!g_IsMiniMode || g_ResizeWidth != 0 || g_ResizeHeight != 0) {
+                RenderSingleFrame();
+            }
             return 0;
         }
         break;
@@ -405,6 +510,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (newW > 0 && newH > 0) {
             g_ResizeWidth = newW;
             g_ResizeHeight = newH;
+            if (g_ImGuiReady && !g_InRenderFrame && !IsIconic(hWnd)) {
+                RenderSingleFrame();
+            }
         }
         return 0;
     }
@@ -482,15 +590,16 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const int clientH = crc.bottom - crc.top;
             const int cx = GET_X_LPARAM(lParam);
             const int cy = GET_Y_LPARAM(lParam);
-            constexpr int kBottomZoneH = 64;
-            const bool inTopBtns = (cx >= clientW - 68 && cy <= 32);
+            constexpr int kBottomZoneH = 72;
+            const bool inTopBtns = (cx >= clientW - 104 && cy <= 36);
             const bool inBottom = (cy >= clientH - kBottomZoneH);
+            const bool inRepeatModal = (g_UI && g_UI->IsRepeatModalOpen());
             const bool inQueueBody = (g_UI && g_UI->IsMiniQueueOpen() && [&]() {
                 const RECT qr = g_UI->GetMiniQueueRect();
                 return cx >= qr.left && cx <= qr.right && cy >= qr.top && cy <= qr.bottom &&
                        !(cy <= qr.top + 34 && cx < qr.right - 36);
             }());
-            if (!inTopBtns && !inBottom && !inQueueBody) {
+            if (!inTopBtns && !inBottom && !inQueueBody && !inRepeatModal) {
                 ResetMiniPlayerSize(hWnd);
                 return 0;
             }
@@ -524,8 +633,13 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const int clientW = crc.right - crc.left;
             const int clientH = crc.bottom - crc.top;
 
-            // Interactive top-right corner buttons (strictly 2 buttons: "-" minimize and "□" return to full player)
-            if (pt.x >= clientW - 68 && pt.y <= 32) {
+            // If RepeatCount modal is open over mini-player, keep entire window client area interactive
+            if (g_UI && g_UI->IsRepeatModalOpen()) {
+                return HTCLIENT;
+            }
+
+            // Interactive top-right corner buttons (3 buttons: "-" minimize, "□" restore full player, "×" close app)
+            if (pt.x >= clientW - 104 && pt.y <= 36) {
                 return HTCLIENT;
             }
 
@@ -549,7 +663,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
 
             // Bottom progress bar and playback controls remain clickable
-            constexpr int kBottomZoneH = 64;
+            constexpr int kBottomZoneH = 72;
             if (pt.y >= clientH - kBottomZoneH) {
                 return HTCLIENT;
             }
@@ -619,13 +733,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
+    g_BgBrush = CreateSolidBrush(RGB(15, 23, 36)); // #0F1724 solid opaque background
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_CLASSDC | CS_DBLCLKS;
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = nullptr;
+    wc.hbrBackground = g_BgBrush;
     wc.lpszClassName = kWindowClassName;
     RegisterClassExW(&wc);
 
@@ -735,6 +851,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     CleanupDeviceD3D();
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    if (g_BgBrush) {
+        DeleteObject(g_BgBrush);
+        g_BgBrush = nullptr;
+    }
     if (SUCCEEDED(comHr)) CoUninitialize();
     if (hSingleMutex) CloseHandle(hSingleMutex);
     return 0;

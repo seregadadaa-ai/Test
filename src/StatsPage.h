@@ -194,6 +194,12 @@ private:
     struct YearBattleSnapshot {
         std::vector<YearBattleEntry> roundTracks;
         std::vector<YearBattleEntry> nextRound;
+        std::vector<YearBattleEntry> semifinalLosers;
+        YearBattleEntry runnerUp;
+        bool hasRunnerUp = false;
+        YearBattleEntry thirdPlace;
+        bool hasThirdPlace = false;
+        bool thirdPlaceMatchActive = false;
         size_t pairIndex = 0;
         std::string roundTitle;
     };
@@ -228,11 +234,18 @@ private:
     float yearReviewBlockAnim_[16] = {};
 
     // Interactive VS Battle tournament ("Битва года": Tracks only)
+    bool yearBattleEnabled_ = true;
     bool battleActive_ = false;
     int battleYear_ = 0;
     int battleBracketSize_ = 16;
     std::vector<YearBattleEntry> battleRoundTracks_;
     std::vector<YearBattleEntry> battleNextRound_;
+    std::vector<YearBattleEntry> battleSemifinalLosers_;
+    YearBattleEntry battleRunnerUp_;
+    bool battleHasRunnerUp_ = false;
+    YearBattleEntry battleThirdPlace_;
+    bool battleHasThirdPlace_ = false;
+    bool battleThirdPlaceMatchActive_ = false;
     size_t battlePairIndex_ = 0;
     std::vector<YearBattleSnapshot> battleHistory_;
     bool battleJustWon_ = false;
@@ -242,6 +255,8 @@ private:
     bool battleHoverAutoStarted_ = false;
     float battlePairAnim_ = 1.0f;
     uint64_t battleRngSeed_ = 0x9E3779B97F4A7C15ULL;
+    std::string yearReviewExportStatus_;
+    float yearReviewExportStatusTimer_ = 0.0f;
 
     // Library Addition & Removal History continuous curve chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;

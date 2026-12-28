@@ -54,6 +54,7 @@ public:
     RECT GetMiniQueueRect() const { return miniQueueClientRect_; }
     bool IsMiniVolumeOpen() const { return miniModeActive_ && miniVolumePopupOpen_; }
     RECT GetMiniVolumeRect() const { return miniVolumeClientRect_; }
+    bool IsRepeatModalOpen() const { return repeatModalOpen_ || openRepeatModalRequested_; }
 
 private:
     struct NavEntry {
@@ -322,6 +323,7 @@ private:
     int repeatEditValue_ = 0;
     int repeatModalTargetQueueIdx_ = -1;
     bool openRepeatModalRequested_ = false;
+    bool repeatModalOpen_ = false;
     bool focusRepeatInput_ = false;
     bool shuffleEnabled_ = false;
     std::mt19937 rng_;

@@ -2983,15 +2983,22 @@ void StatsPage::Render(
                     if (static_cast<int>(pool.size()) >= requestedSize) break;
                 }
                 if (static_cast<int>(pool.size()) < requestedSize) {
+                    auto getYearPlays = [&](const std::string& p) -> int {
+                        auto it = trkPlays.find(p);
+                        return (it != trkPlays.end()) ? it->second : 0;
+                    };
                     std::vector<const TrackItem*> fallback;
                     fallback.reserve(allTracks.size());
                     for (const auto& t : allTracks) fallback.push_back(&t);
-                    std::sort(fallback.begin(), fallback.end(), [](const TrackItem* a, const TrackItem* b) {
+                    std::sort(fallback.begin(), fallback.end(), [&](const TrackItem* a, const TrackItem* b) {
                         if (a->rating != b->rating) return a->rating > b->rating;
-                        return a->playCount > b->playCount;
+                        const int pa = getYearPlays(a->filePath);
+                        const int pb = getYearPlays(b->filePath);
+                        if (pa != pb) return pa > pb;
+                        return a->lastPlayedTimestamp > b->lastPlayedTimestamp;
                     });
                     for (const TrackItem* t : fallback) {
-                        addCandidate(t->filePath, CleanTrackTitleForDisplay(t->title, t->filePath), t->artist, t->album, t->coverPath, t->playCount, t->rating);
+                        addCandidate(t->filePath, CleanTrackTitleForDisplay(t->title, t->filePath), t->artist, t->album, t->coverPath, getYearPlays(t->filePath), t->rating);
                         if (static_cast<int>(pool.size()) >= requestedSize) break;
                     }
                 }

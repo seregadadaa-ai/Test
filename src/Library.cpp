@@ -745,7 +745,7 @@ std::vector<std::string> InferMusicFoldersFromTracks(const std::vector<TrackItem
         const auto& dirs = kv.second;
         if (dirs.empty()) continue;
 
-        // Group by first-level directory (e.g. D:\Music, D:\Downloads) so unrelated folders aren't merged to D:\
+        // Group by first-level directory (e.g. D:\Music, D:\Downloads) so unrelated folders aren't merged to drive root
         std::unordered_map<std::wstring, std::vector<const std::vector<std::wstring>*>> byTop;
         for (const auto& p : dirs) {
             std::wstring topLower = p[0];

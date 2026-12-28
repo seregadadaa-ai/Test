@@ -1362,14 +1362,14 @@ void Library::LoadIndex() {
                 continue;
             }
 
-            const std::string canonKey = CanonicalPathKey(t.filePath);
-            auto dupIt = seenTrackIndexByKey.find(canonKey);
+            const std::string normKey = TextUtil::NormalizePathForCompare(t.filePath);
+            auto dupIt = seenTrackIndexByKey.find(normKey);
             if (dupIt != seenTrackIndexByKey.end()) {
                 MergeDuplicateTrackMeta(loaded[dupIt->second], t);
                 continue;
             }
             const size_t newIdx = loaded.size();
-            seenTrackIndexByKey.emplace(canonKey, newIdx);
+            seenTrackIndexByKey.emplace(normKey, newIdx);
             loaded.push_back(std::move(t));
         }
     }
@@ -1393,7 +1393,7 @@ void Library::LoadIndex() {
                 for (const auto& tp : jt["trackPaths"]) {
                     if (tp.is_string()) {
                         const std::string s = tp.get<std::string>();
-                        if (!s.empty() && seenTabPaths.insert(CanonicalPathKey(s)).second) {
+                        if (!s.empty() && seenTabPaths.insert(TextUtil::NormalizePathForCompare(s)).second) {
                             tab.trackPaths.push_back(s);
                         }
                     }
@@ -1422,7 +1422,7 @@ void Library::LoadIndex() {
         for (const auto& tp : doc["listenLaterTracks"]) {
             if (tp.is_string()) {
                 const std::string s = tp.get<std::string>();
-                if (!s.empty() && seenLaterPaths.insert(CanonicalPathKey(s)).second) {
+                if (!s.empty() && seenLaterPaths.insert(TextUtil::NormalizePathForCompare(s)).second) {
                     loadedLaterTracks.push_back(s);
                 }
             }
@@ -1666,7 +1666,7 @@ void Library::LoadIndex() {
         std::lock_guard<std::mutex> lock(dataMutex_);
         trashItems_ = std::move(loadedTrash);
         yearBattleChampions_ = std::move(loadedChamps);
-        DeduplicateTracksLocked();
+        DeduplicateTracksFastLocked();
         PruneOrphanedAlbumRefsLocked();
     }
     indexLoadFailedOnExistingFile_.store(false);
@@ -2471,6 +2471,45 @@ void Library::DeduplicateTracksLocked() {
         const size_t idx = unique.size();
         seenByKey.emplace(canonKey, idx);
         if (!fidKey.empty()) seenByKey.emplace(fidKey, idx);
+        if (!exactMetaKey.empty()) seenByKey.emplace(exactMetaKey, idx);
+        unique.push_back(std::move(t));
+    }
+    if (unique.size() != tracks_.size()) {
+        tracks_ = std::move(unique);
+        EnsureValidCustomOrder(tracks_);
+    }
+}
+
+void Library::DeduplicateTracksFastLocked() {
+    if (tracks_.empty()) return;
+    std::vector<TrackItem> unique;
+    unique.reserve(tracks_.size());
+    std::unordered_map<std::string, size_t> seenByKey;
+    seenByKey.reserve(tracks_.size() * 2);
+
+    for (auto& t : tracks_) {
+        if (!IsValidTrackRecord(t)) continue;
+        // Pure in-memory normalization (zero disk syscalls) for instant <10 ms startup load.
+        const std::string normKey = TextUtil::NormalizePathForCompare(t.filePath);
+        std::string exactMetaKey;
+        if (t.fileSizeBytes > 0 && !t.titleLower.empty() && !t.artistLower.empty()) {
+            const int durTenths = static_cast<int>(std::llround(t.durationSeconds * 10.0));
+            exactMetaKey = "meta:" + t.artistLower + "\n" + t.albumLower + "\n" + t.titleLower + "\n" +
+                std::to_string(t.fileSizeBytes) + "\n" + std::to_string(durTenths);
+        }
+
+        auto dupIt = seenByKey.find(normKey);
+        if (dupIt == seenByKey.end() && !exactMetaKey.empty()) {
+            dupIt = seenByKey.find(exactMetaKey);
+        }
+        if (dupIt != seenByKey.end()) {
+            MergeDuplicateTrackMeta(unique[dupIt->second], t);
+            seenByKey.emplace(normKey, dupIt->second);
+            if (!exactMetaKey.empty()) seenByKey.emplace(exactMetaKey, dupIt->second);
+            continue;
+        }
+        const size_t idx = unique.size();
+        seenByKey.emplace(normKey, idx);
         if (!exactMetaKey.empty()) seenByKey.emplace(exactMetaKey, idx);
         unique.push_back(std::move(t));
     }
@@ -3520,7 +3559,10 @@ void Library::ScanWorker(std::wstring folderWide) {
                     std::lock_guard<std::mutex> lock(dataMutex_);
                     existingMap.reserve(tracks_.size() + discovered.size());
                     for (const auto& t : tracks_) {
-                        existingMap[CanonicalPathKey(t.filePath)] = t;
+                        const std::string key = isAutoRefresh
+                            ? TextUtil::NormalizePathForCompare(t.filePath)
+                            : CanonicalPathKey(t.filePath);
+                        existingMap[key] = t;
                         if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
                     }
                 }
@@ -3533,16 +3575,28 @@ void Library::ScanWorker(std::wstring folderWide) {
                     if (cancelRequested_.load()) break;
 
                     ++processed;
-                    if (processed == 1 || processed % 10 == 0 || processed == total) {
-                        SetStatusText(u8"Сканирование: " + std::to_string(processed) + " / " + std::to_string(total));
+                    const std::string utf8Path = TextUtil::WideToUtf8(entry.path);
+                    const std::string key = isAutoRefresh
+                        ? TextUtil::NormalizePathForCompare(utf8Path)
+                        : CanonicalPathKey(utf8Path);
+                    auto it = existingMap.find(key);
+                    if (isAutoRefresh) {
+                        // Startup background check: never re-read tags or probe already-cached tracks.
+                        if (it != existingMap.end()) {
+                            continue;
+                        }
+                    } else {
+                        if (processed == 1 || processed % 10 == 0 || processed == total) {
+                            SetStatusText(u8"Сканирование: " + std::to_string(processed) + " / " + std::to_string(total));
+                        }
+                        if (it != existingMap.end() && it->second.fileSizeBytes == entry.size &&
+                            !it->second.qualityText.empty() && IsValidTrackRecord(it->second)) {
+                            continue;
+                        }
                     }
 
-                    const std::string utf8Path = TextUtil::WideToUtf8(entry.path);
-                    const std::string canonKey = CanonicalPathKey(utf8Path);
-                    auto it = existingMap.find(canonKey);
-                    if (it != existingMap.end() && it->second.fileSizeBytes == entry.size &&
-                        !it->second.qualityText.empty() && IsValidTrackRecord(it->second)) {
-                        continue;
+                    if (isAutoRefresh) {
+                        SetStatusText(u8"Новые треки: " + std::to_string(newlyAddedOrUpdated + 1));
                     }
 
                     TrackItem parsed = ParseTrackFile(entry.path, entry.size);
@@ -3560,7 +3614,7 @@ void Library::ScanWorker(std::wstring folderWide) {
                         parsed.customOrderIndex = ++maxOrder;
                     }
 
-                    existingMap[canonKey] = std::move(parsed);
+                    existingMap[key] = std::move(parsed);
                     ++newlyAddedOrUpdated;
 
                     if (newlyAddedOrUpdated % 150 == 0) {
@@ -3638,8 +3692,8 @@ void Library::ScanWorker(std::wstring folderWide) {
         currentFolder = std::move(nextFolder);
     }
 
-    if (!cancelRequested_.load() && !anyFolderInaccessible) {
-        // Detect any tracks whose files were physically deleted from disk (with anti-wipe guard)
+    if (!isAutoRefresh && !cancelRequested_.load() && !anyFolderInaccessible) {
+        // Detect any tracks whose files were physically deleted from disk (manual refresh only, with anti-wipe guard)
         CheckMissingFilesWorker();
     }
     (void)anyChangesSaved;

@@ -150,6 +150,7 @@ private:
     void SetStatusText(const std::string& text);
     bool PurgeDeletedTrackLocked(const std::string& targetNorm);
     void DeduplicateTracksLocked();
+    void DeduplicateTracksFastLocked();
     void PruneOrphanedAlbumRefsLocked();
     void SaveWorkerLoop();
     void EnsureSaveWorkerStarted();

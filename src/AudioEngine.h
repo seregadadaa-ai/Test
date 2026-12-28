@@ -92,10 +92,14 @@ private:
         Restart = 6
     };
 
-    static constexpr int kFadeOutFrames = 480;    // ~10.9 ms smooth declick fade-out at 44.1 kHz
-    static constexpr int kSilenceFrames = 88;     // ~2.0 ms pure zero-silence bridge after seek/switch
-    static constexpr int kFadeInFrames = 480;     // ~10.9 ms smooth declick fade-in at 44.1 kHz
+    static constexpr float kFadeOutMs = 12.5f;    // 12.5 ms smooth declick fade-out at any sample rate
+    static constexpr float kSilenceMs = 3.0f;     // 3.0 ms pure zero-silence bridge after seek/switch
+    static constexpr float kFadeInMs = 12.5f;     // 12.5 ms smooth declick fade-in at any sample rate
     static constexpr size_t kFftRingSize = 4096;  // Power of two lock-free PCM ring buffer
+
+    int GetFadeOutFrames() const;
+    int GetSilenceFrames() const;
+    int GetFadeInFrames() const;
 
     void DestroySlotLocked(int slot);
     void ExecutePendingActionInCallback();
@@ -105,6 +109,7 @@ private:
 
     mutable std::mutex mutex_;
     std::mutex audioCbMutex_;
+    std::mutex stateMutex_;
 
     ma_engine* engine_ = nullptr;
     ma_device* device_ = nullptr;
@@ -127,6 +132,7 @@ private:
     std::atomic<bool> actionExecutedInSilence_{ false };
     std::atomic<int> fadeCounter_{ 0 };
     std::atomic<int> silenceCounter_{ 0 };
+    std::atomic<uint64_t> stateSeq_{ 0 };
     std::atomic<bool> seekRequestedEnd_{ false };
 
     // Optional A-B loop range (prevents advancing to next track at end of ringtone segment)

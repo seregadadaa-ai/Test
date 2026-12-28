@@ -41,14 +41,35 @@ void AudioEngine::ResetAgcState() {
     normGain_ = 1.0f;
 }
 
+int AudioEngine::GetFadeOutFrames() const {
+    const uint32_t sr = std::clamp(engineSampleRate_.load(std::memory_order_relaxed), 8000u, 384000u);
+    return std::max(64, static_cast<int>(std::lround(static_cast<double>(sr) * (kFadeOutMs * 0.001))));
+}
+
+int AudioEngine::GetSilenceFrames() const {
+    const uint32_t sr = std::clamp(engineSampleRate_.load(std::memory_order_relaxed), 8000u, 384000u);
+    return std::max(32, static_cast<int>(std::lround(static_cast<double>(sr) * (kSilenceMs * 0.001))));
+}
+
+int AudioEngine::GetFadeInFrames() const {
+    const uint32_t sr = std::clamp(engineSampleRate_.load(std::memory_order_relaxed), 8000u, 384000u);
+    return std::max(64, static_cast<int>(std::lround(static_cast<double>(sr) * (kFadeInMs * 0.001))));
+}
+
 void AudioEngine::ArmFadeOutLocked(PendingAction action) {
     pendingAction_.store(static_cast<int>(action), std::memory_order_release);
     actionExecutedInSilence_.store(false, std::memory_order_release);
 
-    const auto curState = static_cast<TransitionState>(state_.load(std::memory_order_acquire));
+    const int fadeOutFrames = GetFadeOutFrames();
+    const int silFrames = GetSilenceFrames();
+    const int fadeInFrames = GetFadeInFrames();
+
+    std::lock_guard<std::mutex> stLock(stateMutex_);
+    const auto curState = static_cast<TransitionState>(state_.load(std::memory_order_relaxed));
     if (curState == TransitionState::SeekAndSilence) {
         // Already in exact 0.0f silence bridge: re-arm execution cleanly without clicking.
-        silenceCounter_.store(kSilenceFrames, std::memory_order_release);
+        silenceCounter_.store(silFrames, std::memory_order_relaxed);
+        stateSeq_.fetch_add(1, std::memory_order_release);
         return;
     }
     if (curState == TransitionState::FadeOut) {
@@ -57,36 +78,45 @@ void AudioEngine::ArmFadeOutLocked(PendingAction action) {
     }
     if (curState == TransitionState::FadeIn) {
         // Reverse cleanly from current partial fade-in position so waveform never jumps.
-        const int remIn = std::clamp(fadeCounter_.load(std::memory_order_acquire), 0, kFadeInFrames);
-        const float curFadeFrac = 1.0f - static_cast<float>(remIn) / static_cast<float>(kFadeInFrames);
-        const int startOut = std::max(1, static_cast<int>(std::lround(curFadeFrac * kFadeOutFrames)));
-        fadeCounter_.store(startOut, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeOut), std::memory_order_release);
+        const int remIn = std::clamp(fadeCounter_.load(std::memory_order_relaxed), 0, fadeInFrames);
+        const float curFadeFrac = 1.0f - static_cast<float>(remIn) / static_cast<float>(fadeInFrames);
+        const int startOut = std::max(1, static_cast<int>(std::lround(curFadeFrac * static_cast<float>(fadeOutFrames))));
+        fadeCounter_.store(startOut, std::memory_order_relaxed);
+        silenceCounter_.store(0, std::memory_order_relaxed);
+        state_.store(static_cast<int>(TransitionState::FadeOut), std::memory_order_relaxed);
+        stateSeq_.fetch_add(1, std::memory_order_release);
         return;
     }
-    fadeCounter_.store(kFadeOutFrames, std::memory_order_release);
-    silenceCounter_.store(0, std::memory_order_release);
-    state_.store(static_cast<int>(TransitionState::FadeOut), std::memory_order_release);
+    fadeCounter_.store(fadeOutFrames, std::memory_order_relaxed);
+    silenceCounter_.store(0, std::memory_order_relaxed);
+    state_.store(static_cast<int>(TransitionState::FadeOut), std::memory_order_relaxed);
+    stateSeq_.fetch_add(1, std::memory_order_release);
 }
 
 void AudioEngine::ArmFadeInLocked() {
-    const auto curState = static_cast<TransitionState>(state_.load(std::memory_order_acquire));
+    const int fadeOutFrames = GetFadeOutFrames();
+    const int fadeInFrames = GetFadeInFrames();
+
+    std::lock_guard<std::mutex> stLock(stateMutex_);
+    const auto curState = static_cast<TransitionState>(state_.load(std::memory_order_relaxed));
     if (curState == TransitionState::FadeOut) {
-        // Reverse cleanly from current partial fade-out gain so amplitude never jumps
-        const int remOut = std::clamp(fadeCounter_.load(std::memory_order_acquire), 0, kFadeOutFrames);
-        const float curFadeFrac = static_cast<float>(remOut) / static_cast<float>(kFadeOutFrames);
-        const int remIn = std::max(1, static_cast<int>(std::lround((1.0f - curFadeFrac) * kFadeInFrames)));
-        fadeCounter_.store(remIn, std::memory_order_release);
-        silenceCounter_.store(0, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        // Reverse cleanly from current partial fade-out gain so amplitude never jumps.
+        const int remOut = std::clamp(fadeCounter_.load(std::memory_order_relaxed), 0, fadeOutFrames);
+        const float curFadeFrac = static_cast<float>(remOut) / static_cast<float>(fadeOutFrames);
+        const int remIn = std::max(1, static_cast<int>(std::lround((1.0f - curFadeFrac) * static_cast<float>(fadeInFrames))));
+        fadeCounter_.store(remIn, std::memory_order_relaxed);
+        silenceCounter_.store(0, std::memory_order_relaxed);
+        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_relaxed);
+        stateSeq_.fetch_add(1, std::memory_order_release);
         return;
     }
     if (curState == TransitionState::FadeIn) {
         return;
     }
-    fadeCounter_.store(kFadeInFrames, std::memory_order_release);
-    silenceCounter_.store(0, std::memory_order_release);
-    state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+    fadeCounter_.store(fadeInFrames, std::memory_order_relaxed);
+    silenceCounter_.store(0, std::memory_order_relaxed);
+    state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_relaxed);
+    stateSeq_.fetch_add(1, std::memory_order_release);
 }
 
 void AudioEngine::ExecutePendingActionInCallback() {
@@ -229,9 +259,21 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
         return;
     }
 
-    auto st = static_cast<TransitionState>(state_.load(std::memory_order_acquire));
-    int fadeCnt = fadeCounter_.load(std::memory_order_acquire);
-    int silCnt = silenceCounter_.load(std::memory_order_acquire);
+    const int fadeOutFrames = GetFadeOutFrames();
+    const int silFrames = GetSilenceFrames();
+    const int fadeInFrames = GetFadeInFrames();
+
+    uint64_t startSeq = 0;
+    TransitionState st = TransitionState::Playing;
+    int fadeCnt = 0;
+    int silCnt = 0;
+    {
+        std::lock_guard<std::mutex> stLock(stateMutex_);
+        startSeq = stateSeq_.load(std::memory_order_relaxed);
+        st = static_cast<TransitionState>(state_.load(std::memory_order_relaxed));
+        fadeCnt = fadeCounter_.load(std::memory_order_relaxed);
+        silCnt = silenceCounter_.load(std::memory_order_relaxed);
+    }
 
     // Pull audio frames from miniaudio engine only when not strictly emitting zero silence.
     // Even during FadeOut we pull live samples so the curve ramps real audio down smoothly to 0.0f.
@@ -265,14 +307,14 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
 
         if (st == TransitionState::FadeOut) {
             if (fadeCnt > 0) {
-                const float t = static_cast<float>(fadeCnt) / static_cast<float>(kFadeOutFrames);
+                const float t = static_cast<float>(fadeCnt) / static_cast<float>(fadeOutFrames);
                 fadeGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * kPiF);
                 --fadeCnt;
             }
             if (fadeCnt <= 0) {
                 fadeGain = 0.0f;
                 st = TransitionState::SeekAndSilence;
-                silCnt = kSilenceFrames;
+                silCnt = silFrames;
                 actionExecutedInSilence_.store(false, std::memory_order_release);
             }
         } else if (st == TransitionState::SeekAndSilence) {
@@ -288,7 +330,7 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
                 // Transition to FadeIn only if playback is active; stay silent on Pause/Stop/End.
                 if (hasSound_ && isPlaying_) {
                     st = TransitionState::FadeIn;
-                    fadeCnt = kFadeInFrames;
+                    fadeCnt = fadeInFrames;
                     // Pull fresh decoded frames starting at exact new PCM position for the remainder of this block
                     if (!pulledPostSeekBuffer && i + 1 < frameCount) {
                         const uint32_t remFrames = frameCount - (i + 1);
@@ -311,7 +353,7 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
             }
         } else if (st == TransitionState::FadeIn) {
             if (fadeCnt > 0) {
-                const float t = 1.0f - (static_cast<float>(fadeCnt) / static_cast<float>(kFadeInFrames));
+                const float t = 1.0f - (static_cast<float>(fadeCnt) / static_cast<float>(fadeInFrames));
                 fadeGain = 0.5f - 0.5f * std::cos(std::clamp(t, 0.0f, 1.0f) * kPiF);
                 --fadeCnt;
             }
@@ -394,9 +436,15 @@ void AudioEngine::RenderAudioFrames(float* pOutput, uint32_t frameCount, uint32_
     }
 
     fftWritePos_.store(wp, std::memory_order_release);
-    fadeCounter_.store(fadeCnt, std::memory_order_release);
-    silenceCounter_.store(silCnt, std::memory_order_release);
-    state_.store(static_cast<int>(st), std::memory_order_release);
+    {
+        // Only commit evolved counters back if the UI thread did not arm a newer transition mid-block.
+        std::lock_guard<std::mutex> stLock(stateMutex_);
+        if (stateSeq_.load(std::memory_order_relaxed) == startSeq) {
+            fadeCounter_.store(fadeCnt, std::memory_order_relaxed);
+            silenceCounter_.store(silCnt, std::memory_order_relaxed);
+            state_.store(static_cast<int>(st), std::memory_order_relaxed);
+        }
+    }
 }
 
 bool AudioEngine::Init() {
@@ -433,7 +481,7 @@ bool AudioEngine::Init() {
         return false;
     }
 
-    engineSampleRate_.store(kEngineSampleRate, std::memory_order_relaxed);
+    engineSampleRate_.store(device_->sampleRate > 0 ? device_->sampleRate : kEngineSampleRate, std::memory_order_relaxed);
     fftRing_.fill(0.0f);
     fftWritePos_.store(0, std::memory_order_relaxed);
     currentGain_ = std::clamp(volume_, 0.0f, 1.0f);
@@ -441,12 +489,16 @@ bool AudioEngine::Init() {
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
     ResetAgcState();
-    state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> stLock(stateMutex_);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+        fadeCounter_.store(0, std::memory_order_relaxed);
+        silenceCounter_.store(0, std::memory_order_relaxed);
+        stateSeq_.fetch_add(1, std::memory_order_release);
+    }
     pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_relaxed);
     pendingSeekFrameValid_.store(false, std::memory_order_relaxed);
     actionExecutedInSilence_.store(false, std::memory_order_relaxed);
-    fadeCounter_.store(0, std::memory_order_relaxed);
-    silenceCounter_.store(0, std::memory_order_relaxed);
     seekRequestedEnd_.store(false, std::memory_order_relaxed);
 
     if (ma_device_start(device_) != MA_SUCCESS) {
@@ -499,9 +551,13 @@ void AudioEngine::Shutdown() {
 
     prevOut_[0] = 0.0f;
     prevOut_[1] = 0.0f;
-    state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
-    fadeCounter_.store(0, std::memory_order_relaxed);
-    silenceCounter_.store(0, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> stLock(stateMutex_);
+        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+        fadeCounter_.store(0, std::memory_order_relaxed);
+        silenceCounter_.store(0, std::memory_order_relaxed);
+        stateSeq_.fetch_add(1, std::memory_order_release);
+    }
     initialized_ = false;
 }
 
@@ -574,9 +630,13 @@ void AudioEngine::ReleaseFileLock(const std::string& utf8Path) {
         }
         prevOut_[0] = 0.0f;
         prevOut_[1] = 0.0f;
-        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
-        fadeCounter_.store(0, std::memory_order_release);
-        silenceCounter_.store(0, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> stLock(stateMutex_);
+            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+            fadeCounter_.store(0, std::memory_order_relaxed);
+            silenceCounter_.store(0, std::memory_order_relaxed);
+            stateSeq_.fetch_add(1, std::memory_order_release);
+        }
     }
 }
 
@@ -691,14 +751,18 @@ bool AudioEngine::PlayFileAtPosition(const std::string& utf8Path, double startSe
         pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_release);
         currentFilePath_ = utf8Path;
 
-        if (startPlaying) {
-            fadeCounter_.store(kFadeInFrames, std::memory_order_release);
-            silenceCounter_.store(0, std::memory_order_release);
-            state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
-        } else {
-            fadeCounter_.store(0, std::memory_order_release);
-            silenceCounter_.store(0, std::memory_order_release);
-            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> stLock(stateMutex_);
+            if (startPlaying) {
+                fadeCounter_.store(GetFadeInFrames(), std::memory_order_relaxed);
+                silenceCounter_.store(0, std::memory_order_relaxed);
+                state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_relaxed);
+            } else {
+                fadeCounter_.store(0, std::memory_order_relaxed);
+                silenceCounter_.store(0, std::memory_order_relaxed);
+                state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+            }
+            stateSeq_.fetch_add(1, std::memory_order_release);
         }
     }
 
@@ -741,7 +805,7 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
 
         const bool currentlyAudible = hasSound_ && isPlaying_;
         if (currentlyAudible) {
-            // Stage track switch so the callback performs a snappy 8.7ms FadeOut -> 1.45ms silence + swap + AGC reset -> 8.7ms FadeIn
+            // Stage track switch so the callback performs a smooth 12.5 ms FadeOut -> 3.0 ms silence + swap + AGC reset -> 12.5 ms FadeIn
             if (pendingSound_) {
                 ma_sound_uninit(pendingSound_);
                 delete pendingSound_;
@@ -792,10 +856,14 @@ bool AudioEngine::PlayFile(const std::string& utf8Path) {
         seekRequestedEnd_.store(false, std::memory_order_release);
         currentFilePath_ = utf8Path;
 
-        fadeCounter_.store(kFadeInFrames, std::memory_order_release);
-        silenceCounter_.store(0, std::memory_order_release);
         pendingAction_.store(static_cast<int>(PendingAction::None), std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> stLock(stateMutex_);
+            fadeCounter_.store(GetFadeInFrames(), std::memory_order_relaxed);
+            silenceCounter_.store(0, std::memory_order_relaxed);
+            state_.store(static_cast<int>(TransitionState::FadeIn), std::memory_order_relaxed);
+            stateSeq_.fetch_add(1, std::memory_order_release);
+        }
     }
 
     return true;
@@ -917,9 +985,13 @@ void AudioEngine::Stop() {
         prevOut_[0] = 0.0f;
         prevOut_[1] = 0.0f;
         fftRing_.fill(0.0f);
-        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
-        fadeCounter_.store(0, std::memory_order_release);
-        silenceCounter_.store(0, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> stLock(stateMutex_);
+            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+            fadeCounter_.store(0, std::memory_order_relaxed);
+            silenceCounter_.store(0, std::memory_order_relaxed);
+            stateSeq_.fetch_add(1, std::memory_order_release);
+        }
     }
 }
 
@@ -955,8 +1027,13 @@ void AudioEngine::SeekSeconds(double seconds) {
         prevOut_[0] = 0.0f;
         prevOut_[1] = 0.0f;
         ma_sound_seek_to_pcm_frame(cur, targetFrame);
-        fadeCounter_.store(0, std::memory_order_release);
-        state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> stLock(stateMutex_);
+            fadeCounter_.store(0, std::memory_order_relaxed);
+            silenceCounter_.store(0, std::memory_order_relaxed);
+            state_.store(static_cast<int>(TransitionState::Playing), std::memory_order_relaxed);
+            stateSeq_.fetch_add(1, std::memory_order_release);
+        }
         return;
     }
 

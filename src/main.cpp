@@ -489,27 +489,39 @@ void ProcessPendingModeAction(HWND hwnd) {
         ExitMiniPlayerMode(hwnd);
     } else if (action == PendingModeAction::ResetMini) {
         if (!g_IsMiniMode) return;
-        EnsureDwmLoaded();
+        RECT curWr{};
+        if (GetWindowRect(hwnd, &curWr)) {
+            const int curW = curWr.right - curWr.left;
+            const int curH = curWr.bottom - curWr.top;
+            if (curW == kMiniDefaultW && curH == kMiniDefaultH) {
+                g_SavedMiniRect = curWr;
+                g_HasSavedMiniRect = true;
+                return;
+            }
+        }
         g_InModeTransition = true;
-        SetDwmTransitionsDisabled(hwnd, true);
-        SetDwmCloak(hwnd, true);
-        SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
-
         SetWindowPos(
             hwnd,
-            g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+            nullptr,
             0, 0, kMiniDefaultW, kMiniDefaultH,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
         GetWindowRect(hwnd, &g_SavedMiniRect);
         g_HasSavedMiniRect = true;
 
-        g_ResizeWidth = 0;
-        g_ResizeHeight = 0;
-        ResizeSwapChainToClient(hwnd);
-        SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
+        RECT crc{};
+        if (GetClientRect(hwnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
+            const UINT cw = static_cast<UINT>(crc.right - crc.left);
+            const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
+            g_ResizeWidth = 0;
+            g_ResizeHeight = 0;
+            ResizeSwapChainToSize(cw, ch);
+            if (g_ImGuiReady) {
+                ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(cw), static_cast<float>(ch));
+            }
+        } else {
+            ResizeSwapChainToClient(hwnd);
+        }
         RenderSingleFrame(true);
-        SetDwmCloak(hwnd, false);
-        SetDwmTransitionsDisabled(hwnd, false);
         g_InModeTransition = false;
     }
 }

@@ -155,3 +155,4 @@ private:
     uint32_t activeSampleRate_ = 44100;
     std::string currentFilePath_;
 };
+

@@ -618,10 +618,85 @@ bool ReadFileToStringWide(const std::wstring& path, std::string& out) {
     return readBytes == out.size();
 }
 
+bool HasValidAudioExtensionUtf8(const std::string& utf8Path) {
+    const std::string trimmed = TextUtil::Trim(utf8Path);
+    if (trimmed.empty()) return false;
+    const std::wstring wide = TextUtil::Utf8ToWide(trimmed);
+    if (wide.empty()) return false;
+    const std::string lowerExt = ToLowerAscii(TextUtil::WideToUtf8(fs::path(wide).extension().wstring()));
+    return TextUtil::IsSupportedAudioExtension(lowerExt);
+}
+
+// Validates that an indexed track file exists on an online volume, is not a directory, and is non-empty.
+// Keeps tracks residing on temporarily disconnected external drives/volumes intact.
+bool ValidateTrackFileOnDisk(const std::string& trimmedUtf8Path, uint64_t& ioFileSizeBytes) {
+    const std::wstring wpath = TextUtil::Utf8ToWide(trimmedUtf8Path);
+    if (wpath.empty()) return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &fad)) {
+        if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return false;
+        }
+        const uint64_t actualSize =
+            (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) |
+            static_cast<uint64_t>(fad.nFileSizeLow);
+        if (actualSize == 0) {
+            return false;
+        }
+        if (ioFileSizeBytes == 0) {
+            ioFileSizeBytes = actualSize;
+        }
+        return true;
+    }
+
+    const DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_INVALID_NAME) {
+        std::error_code rootEc;
+        const fs::path rootP = fs::path(wpath).root_path();
+        if (!rootP.empty() && !fs::exists(rootP, rootEc)) {
+            // Drive is temporarily offline/unplugged; keep only if record has real metadata
+            return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool IsValidTrackRecord(const TrackItem& t) {
+    const std::string path = TextUtil::Trim(t.filePath);
+    if (path.empty()) return false;
+    if (!HasValidAudioExtensionUtf8(path)) return false;
+    const std::string title = TextUtil::Trim(t.title);
+    if (title.empty()) return false;
+    // Reject completely empty placeholder records with no size, no duration, and placeholder title
+    if (t.fileSizeBytes == 0 && t.durationSeconds <= 0.0) {
+        const std::string tLow = TextUtil::ToLowerUtf8(title);
+        if (tLow == "unknown" || tLow == u8"неизвестно" || tLow == u8"без названия") {
+            return false;
+        }
+    }
+    return true;
+}
+
 void PopulateDerivedFields(TrackItem& t) {
+    t.filePath = TextUtil::Trim(t.filePath);
+    t.title = TextUtil::Trim(t.title);
+    t.artist = TextUtil::Trim(t.artist);
+    t.album = TextUtil::Trim(t.album);
+    t.genre = TextUtil::Trim(t.genre);
+    t.customTags = TextUtil::Trim(t.customTags);
+    if (t.title.empty() && !t.filePath.empty()) {
+        const std::wstring wpath = TextUtil::Utf8ToWide(t.filePath);
+        if (!wpath.empty()) {
+            const std::string stem = StripLeadingTrackNumber(TextUtil::Trim(TextUtil::WideToUtf8(fs::path(wpath).stem().wstring())));
+            if (!stem.empty()) {
+                t.title = stem;
+            }
+        }
+    }
     t.artist = TextUtil::NormalizeArtist(t.artist);
     t.album = TextUtil::NormalizeAlbum(t.album);
-    if (t.title.empty()) t.title = "Unknown";
     if (t.sizeText.empty()) t.sizeText = TextUtil::FormatFileSize(t.fileSizeBytes);
     if (t.durationText.empty()) t.durationText = TextUtil::FormatDuration(t.durationSeconds);
     t.titleLower = TextUtil::ToLowerUtf8(t.title);
@@ -894,21 +969,28 @@ void Library::LoadIndex() {
     std::unordered_map<std::string, size_t> seenTrackIndexByKey;
     seenTrackIndexByKey.reserve(doc["tracks"].size());
     bool hadDuplicateTracks = false;
+    bool hadInvalidTracks = false;
 
     int fallbackIdx = 0;
     for (const auto& j : doc["tracks"]) {
-        if (!j.is_object()) continue;
+        if (!j.is_object()) {
+            hadInvalidTracks = true;
+            continue;
+        }
         TrackItem t;
-        t.filePath = j.value("filePath", "");
-        if (t.filePath.empty()) continue;
+        t.filePath = TextUtil::Trim(j.value("filePath", ""));
+        if (t.filePath.empty() || !HasValidAudioExtensionUtf8(t.filePath)) {
+            hadInvalidTracks = true;
+            continue;
+        }
 
-        t.title = j.value("title", "");
-        t.artist = j.value("artist", "");
-        t.album = j.value("album", "");
-        t.genre = j.value("genre", "");
-        t.customTags = j.value("customTags", "");
-        t.coverPath = j.value("coverPath", "");
-        t.qualityText = j.value("qualityText", "");
+        t.title = TextUtil::Trim(j.value("title", ""));
+        t.artist = TextUtil::Trim(j.value("artist", ""));
+        t.album = TextUtil::Trim(j.value("album", ""));
+        t.genre = TextUtil::Trim(j.value("genre", ""));
+        t.customTags = TextUtil::Trim(j.value("customTags", ""));
+        t.coverPath = TextUtil::Trim(j.value("coverPath", ""));
+        t.qualityText = TextUtil::Trim(j.value("qualityText", ""));
         t.fileSizeBytes = j.value("fileSizeBytes", uint64_t{ 0 });
         t.durationSeconds = j.value("durationSeconds", 0.0);
         t.year = j.value("year", 0);
@@ -918,7 +1000,25 @@ void Library::LoadIndex() {
         t.addedTimestamp = j.value("addedTimestamp", int64_t{ 0 });
         t.lastPlayedTimestamp = j.value("lastPlayedTimestamp", int64_t{ 0 });
         ++fallbackIdx;
+
+        // Drop ghost rows whose file no longer exists on an online volume or is 0 bytes
+        if (!ValidateTrackFileOnDisk(t.filePath, t.fileSizeBytes)) {
+            hadInvalidTracks = true;
+            continue;
+        }
+
+        // Reject placeholder records with empty metadata and zero size/duration
+        if (t.title.empty() && t.artist.empty() && t.album.empty() &&
+            t.fileSizeBytes == 0 && t.durationSeconds <= 0.0) {
+            hadInvalidTracks = true;
+            continue;
+        }
+
         PopulateDerivedFields(t);
+        if (!IsValidTrackRecord(t)) {
+            hadInvalidTracks = true;
+            continue;
+        }
 
         const std::string canonKey = CanonicalPathKey(t.filePath);
         const std::string fidKey = BuildPhysicalFileIdKey(t.filePath);
@@ -1157,8 +1257,12 @@ void Library::LoadIndex() {
                     if (sj.is_object()) ti.subTracks.push_back(parseTrashObj(sj));
                 }
             }
-            if (!ti.filePath.empty() || !ti.subTracks.empty() || !ti.title.empty()) {
+            const bool validTrackTrash = (ti.kind != "album" && !TextUtil::Trim(ti.filePath).empty() && HasValidAudioExtensionUtf8(ti.filePath));
+            const bool validAlbumTrash = (ti.kind == "album" && !ti.subTracks.empty());
+            if (validTrackTrash || validAlbumTrash) {
                 loadedTrash.push_back(std::move(ti));
+            } else {
+                hadInvalidTracks = true;
             }
         }
     }
@@ -1198,7 +1302,7 @@ void Library::LoadIndex() {
         PruneOrphanedAlbumRefsLocked();
     }
     version_.fetch_add(1);
-    if (hadDuplicateTracks) {
+    if (hadDuplicateTracks || hadInvalidTracks) {
         SaveIndex();
     }
 }
@@ -1816,17 +1920,16 @@ void Library::PruneOrphanedAlbumRefsLocked() {
 }
 
 void Library::DeduplicateTracksLocked() {
-    if (tracks_.size() < 2) return;
+    if (tracks_.empty()) return;
     std::vector<TrackItem> unique;
     unique.reserve(tracks_.size());
     std::unordered_map<std::string, size_t> seenByKey;
     seenByKey.reserve(tracks_.size() * 2);
 
     for (auto& t : tracks_) {
-        if (t.filePath.empty()) continue;
+        if (!IsValidTrackRecord(t)) continue;
         const std::string canonKey = CanonicalPathKey(t.filePath);
         const std::string fidKey = BuildPhysicalFileIdKey(t.filePath);
-        // Secondary exact-content fingerprint only when both size and duration match a duplicate entry
         std::string exactMetaKey;
         if (t.fileSizeBytes > 0 && !t.titleLower.empty() && !t.artistLower.empty()) {
             const int durTenths = static_cast<int>(std::llround(t.durationSeconds * 10.0));
@@ -2255,10 +2358,17 @@ bool Library::RestoreTrashItem(size_t index) {
             if (t.customOrderIndex > maxOrder) maxOrder = t.customOrderIndex;
         }
         auto tryInsert = [&](const TrashItem& src) {
-            if (src.filePath.empty()) return;
-            const std::string norm = CanonicalPathKey(src.filePath);
+            const std::string cleanPath = TextUtil::Trim(src.filePath);
+            if (cleanPath.empty() || !HasValidAudioExtensionUtf8(cleanPath)) return;
+            uint64_t fsz = src.fileSizeBytes;
+            if (!ValidateTrackFileOnDisk(cleanPath, fsz)) return;
+            const std::string norm = CanonicalPathKey(cleanPath);
             if (!present.insert(norm).second) return;
             TrackItem nt = buildTrack(src, ++maxOrder);
+            nt.filePath = cleanPath;
+            nt.fileSizeBytes = fsz;
+            PopulateDerivedFields(nt);
+            if (!IsValidTrackRecord(nt)) return;
             restoredList.push_back(nt);
             tracks_.push_back(std::move(nt));
         };
@@ -2983,6 +3093,7 @@ std::vector<AlbumItem> Library::BuildAlbums(const std::vector<TrackItem>& tracks
     seenAlbumTrackKeys.reserve(tracks.size());
 
     for (const auto& t : tracks) {
+        if (!IsValidTrackRecord(t)) continue;
         const std::string key = t.artistLower + "\n" + t.albumLower;
         const std::string trackDedup = key + "\n" + TextUtil::NormalizePathForCompare(t.filePath);
         if (!seenAlbumTrackKeys.insert(trackDedup).second) continue;
@@ -3041,6 +3152,7 @@ std::vector<ArtistSummaryItem> Library::BuildArtists(const std::vector<TrackItem
     map.reserve(tracks.size() / 12 + 16);
 
     for (const auto& t : tracks) {
+        if (!IsValidTrackRecord(t)) continue;
         // Split joint/feat. artist strings so each participating artist gets this track on their own card
         const std::vector<std::string> participants = TextUtil::SplitArtists(t.artist);
         for (const auto& artistName : participants) {
@@ -3935,3 +4047,4 @@ void Library::ResetStatistics() {
     SaveStats();
     SaveIndex();
 }
+

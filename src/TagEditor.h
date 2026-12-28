@@ -156,3 +156,4 @@ private:
     std::vector<ThumbPayload> readyThumbs_;
     std::vector<FullCoverPayload> readyFullCovers_;
 };
+

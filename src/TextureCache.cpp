@@ -940,3 +940,4 @@ bool TextureCache::ExtractOriginalCoverBytes(const std::wstring& audioPathWide, 
     // Strictly forbid borrowing folder images onto tracks that lack their own embedded cover art.
     return false;
 }
+

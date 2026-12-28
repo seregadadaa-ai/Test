@@ -73,3 +73,4 @@ private:
     std::atomic<bool> stopRequested_{ false };
     std::vector<std::thread> workerThreads_;
 };
+

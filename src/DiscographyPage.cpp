@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <map>
 #include <unordered_map>
@@ -2060,3 +2061,4 @@ void DiscographyPage::Render(
 
     ImGui::EndChild();
 }
+

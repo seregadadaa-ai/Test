@@ -6702,3 +6702,4 @@ void StatsPage::Render(
     ImGui::Dummy(ImVec2(1.0f, 1.0f));
     ImGui::EndChild();
 }
+

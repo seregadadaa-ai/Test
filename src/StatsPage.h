@@ -298,3 +298,4 @@ private:
 
     std::unordered_map<unsigned int, float> hoverAnim_;
 };
+

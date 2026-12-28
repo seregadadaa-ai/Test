@@ -1362,3 +1362,4 @@ void ArtistPage::Render(
 
     ImGui::EndChild();
 }
+

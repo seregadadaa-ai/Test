@@ -395,3 +395,4 @@ private:
     std::string deleteFileModalArtistLower_;
     std::string deleteFileModalAlbumLower_;
 };
+

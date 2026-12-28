@@ -1817,3 +1817,4 @@ void DirectCutPage::Render(
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
 }
+

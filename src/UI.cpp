@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <unordered_set>
 
@@ -47,6 +48,18 @@ bool DeleteAudioFileFromDisk(const std::string& utf8Path, bool sendToRecycleBin)
         SetFileAttributesW(widePath.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
     }
     return DeleteFileW(widePath.c_str()) != 0;
+}
+
+bool IsDisplayableTrack(const TrackItem& t) {
+    const std::string cleanPath = TextUtil::Trim(t.filePath);
+    if (cleanPath.empty()) return false;
+    const std::wstring wpath = TextUtil::Utf8ToWide(cleanPath);
+    if (wpath.empty()) return false;
+    const std::string lowerExt = TextUtil::ToLowerUtf8(TextUtil::WideToUtf8(std::filesystem::path(wpath).extension().wstring()));
+    if (!TextUtil::IsSupportedAudioExtension(lowerExt)) return false;
+    const std::string cleanTitle = TextUtil::Trim(t.title);
+    if (cleanTitle.empty()) return false;
+    return true;
 }
 
 // Deep slate-navy palette (#0F1724 / #152030 / #1A273B / #23344D / #24344B / #3B82F6)
@@ -771,6 +784,11 @@ void MusicPlayerUI::SyncLibraryIfNeeded() {
     libraryVersion_ = ver;
 
     library_.GetTracksSnapshot(allTracks_);
+    allTracks_.erase(
+        std::remove_if(allTracks_.begin(), allTracks_.end(), [](const TrackItem& t) {
+            return !IsDisplayableTrack(t);
+        }),
+        allTracks_.end());
     library_.GetTabsSnapshot(tabs_);
     library_.GetListenLaterSnapshot(listenLaterTracks_, listenLaterAlbums_);
     library_.GetListenLaterListenedSnapshot(listenLaterListenedTracks_, listenLaterListenedAlbums_);
@@ -897,6 +915,7 @@ void MusicPlayerUI::RebuildFilteredTracks(bool force) {
     filteredTrackIndices_.reserve(allTracks_.size());
     for (size_t i = 0; i < allTracks_.size(); ++i) {
         const auto& t = allTracks_[i];
+        if (!IsDisplayableTrack(t)) continue;
         if (!matchesTrackSearch(t)) continue;
         filteredTrackIndices_.push_back(i);
         filteredTotalBytes_ += t.fileSizeBytes;
@@ -2875,11 +2894,30 @@ void MusicPlayerUI::RenderTrackTable(const char* tableId, const std::vector<size
     std::string pendingMoveTarget;
     bool pendingMoveAfter = false;
 
+    std::vector<size_t> cleanIndicesStorage;
+    const std::vector<size_t>* activeIndices = &indices;
+    for (size_t idx : indices) {
+        if (idx >= allTracks_.size() || !IsDisplayableTrack(allTracks_[idx])) {
+            cleanIndicesStorage.reserve(indices.size());
+            for (size_t v : indices) {
+                if (v < allTracks_.size() && IsDisplayableTrack(allTracks_[v])) {
+                    cleanIndicesStorage.push_back(v);
+                }
+            }
+            activeIndices = &cleanIndicesStorage;
+            break;
+        }
+    }
+    if (activeIndices->empty()) {
+        ImGui::EndTable();
+        return;
+    }
+
     ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(indices.size()), rowH);
+    clipper.Begin(static_cast<int>(activeIndices->size()), rowH);
     while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-            const size_t trackIdx = indices[static_cast<size_t>(row)];
+            const size_t trackIdx = (*activeIndices)[static_cast<size_t>(row)];
             const TrackItem& track = allTracks_[trackIdx];
             const bool isCurrent = (playSource_ == PlaySource::MainList && !currentPlayingPath_.empty() && track.filePath == currentPlayingPath_);
 
@@ -4541,7 +4579,7 @@ void MusicPlayerUI::RenderQueueSidebar(float width, float height) {
         for (int i = 0; i < static_cast<int>(queueItems_.size()); ++i) {
             auto& qItem = queueItems_[static_cast<size_t>(i)];
             const TrackItem* tr = FindTrackByPath(qItem.filePath);
-            if (!tr) continue;
+            if (!tr || !IsDisplayableTrack(*tr)) continue;
 
             const bool isActiveQ = (playSource_ == PlaySource::Queue && currentQueueIndex_ == i);
             const bool isSelectedQ = (selectedQueueIndices_.count(i) > 0);
@@ -5448,7 +5486,7 @@ void MusicPlayerUI::RenderMiniPlayer(float width, float height) {
         const ImU32 icCol = IM_COL32(255, 255, 255, hov ? 255 : 225);
         dl->AddRect(ImVec2(ic.x - 4.8f, ic.y - 4.8f), ImVec2(ic.x + 4.8f, ic.y + 4.8f), icCol, 1.2f, 0, 1.5f);
         if (clicked) {
-            miniModeActive_ = false;
+            // Defer mode switch cleanly via main.cpp loop outside ImGui::Render() so window never flashes or stretches
             miniVolumePopupOpen_ = false;
             miniQueuePopupOpen_ = false;
             if (onExitMiniMode_) onExitMiniMode_();
@@ -8291,3 +8329,4 @@ void MusicPlayerUI::RenderTrashTab() {
 
     ImGui::EndChild();
 }
+

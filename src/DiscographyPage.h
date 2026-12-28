@@ -235,3 +235,4 @@ private:
     size_t pendingReplaceTrackIdx_ = 0;
     bool hasPendingReplace_ = false;
 };
+

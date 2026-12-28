@@ -202,3 +202,4 @@ private:
     std::thread scanThread_;
     std::thread missingCheckThread_;
 };
+

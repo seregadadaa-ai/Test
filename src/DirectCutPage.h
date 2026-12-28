@@ -190,3 +190,4 @@ private:
     bool statusIsError_ = false;
     float statusTimer_ = 0.0f;
 };
+

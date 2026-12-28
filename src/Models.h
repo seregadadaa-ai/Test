@@ -682,3 +682,4 @@ inline bool IsYearReviewCompleted(const AppSettings& s, int year) {
 }
 
 } // namespace TextUtil
+

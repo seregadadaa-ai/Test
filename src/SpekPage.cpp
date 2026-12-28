@@ -1257,3 +1257,4 @@ void SpekPage::Render(
     // Plot frame border
     dl->AddRect(ImVec2(px0, py0), ImVec2(px1, py1), ToU32(ColBorderSoft), 0.0f, 0, 1.0f);
 }
+

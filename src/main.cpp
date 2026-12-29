@@ -959,8 +959,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     Library library;
     library.LoadIndex();
     library.LoadStats();
-    // No automatic disk scan on startup: library loads strictly from %LocalAppData%\MusicPlayer\library.json.
-    // Scanning runs only when the user manually picks a folder or clicks "Обновить библиотеку".
+    // Normal restart loads tracks instantly from library.json with NO scan.
+    // Only if a folder is already saved in library.json yet 0 tracks were loaded (empty/damaged cache),
+    // recover tracks in the background and persist them immediately so future restarts are instant.
+    library.StartAutoRestoreIfEmpty();
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);

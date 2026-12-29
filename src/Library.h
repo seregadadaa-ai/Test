@@ -50,6 +50,11 @@ public:
     void StartScanFolder(const std::string& utf8Folder);
     // Manually refreshes all saved musicFolders (invoked strictly by user action, never at startup).
     void StartManualRefreshSavedFolders();
+    // Runs only when a folder is already saved in library.json yet 0 tracks loaded from cache.
+    // Does nothing on first run (no folder) or on normal restarts (tracks already cached).
+    bool NeedsStartupRecoveryScan() const;
+    void StartAutoRestoreIfEmpty();
+    std::string GetPersistenceStatusText() const;
     void GetMusicFoldersSnapshot(std::vector<std::string>& out) const;
     void CancelScan();
 
@@ -194,6 +199,7 @@ private:
 
     mutable std::mutex statusMutex_;
     std::string statusText_;
+    std::string persistenceStatusText_;
 
     mutable std::mutex importMutex_;
     std::vector<ImportBatchResult> pendingImportBatches_;

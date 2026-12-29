@@ -6830,15 +6830,18 @@ void MusicPlayerUI::RenderSettingsTab() {
     } else {
         std::vector<std::string> savedFolders;
         library_.GetMusicFoldersSnapshot(savedFolders);
+        const std::string persistStatus = library_.GetPersistenceStatusText();
         ImGui::SetCursorPos(ImVec2(18.0f, 64.0f));
         if (savedFolders.empty()) {
             ImGui::TextColored(ColTextMuted, u8"Папка с музыкой ещё не выбрана");
         } else if (savedFolders.size() == 1) {
-            const std::string label = std::string(u8"Папка: ") + savedFolders[0];
+            std::string label = std::string(u8"Папка: ") + savedFolders[0];
+            if (!persistStatus.empty()) label += u8"  •  " + persistStatus;
             ImGui::TextColored(ColTextMuted, "%s", label.c_str());
         } else {
-            const std::string label = std::string(u8"Папок сохранено: ") + std::to_string(savedFolders.size()) +
+            std::string label = std::string(u8"Папок сохранено: ") + std::to_string(savedFolders.size()) +
                 u8" (" + savedFolders[0] + u8", …)";
+            if (!persistStatus.empty()) label += u8"  •  " + persistStatus;
             ImGui::TextColored(ColTextMuted, "%s", label.c_str());
         }
     }

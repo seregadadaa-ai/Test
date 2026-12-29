@@ -622,6 +622,85 @@ std::wstring ToExtendedWinPath(const std::wstring& path) {
     return path;
 }
 
+void NormalizeJsonTextBufferInPlace(std::string& s) {
+    // Strip UTF-8 BOM (EF BB BF)
+    StripUtf8BomInPlace(s);
+    // Handle UTF-16LE BOM (FF FE) gracefully if file was ever re-saved externally
+    if (s.size() >= 2 &&
+        static_cast<unsigned char>(s[0]) == 0xFF &&
+        static_cast<unsigned char>(s[1]) == 0xFE) {
+        const size_t wcharCount = (s.size() - 2) / sizeof(wchar_t);
+        if (wcharCount > 0) {
+            std::wstring wide(wcharCount, L'\0');
+            std::memcpy(wide.data(), s.data() + 2, wcharCount * sizeof(wchar_t));
+            std::string utf8 = TextUtil::WideToUtf8(wide);
+            if (!utf8.empty()) {
+                s = std::move(utf8);
+                StripUtf8BomInPlace(s);
+            }
+        }
+    }
+    while (!s.empty() && s.back() == '\0') {
+        s.pop_back();
+    }
+}
+
+bool ReadTextFileUtf8Crt(const std::wstring& path, std::string& out) {
+    out.clear();
+    if (path.empty()) return false;
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) {
+        const std::wstring extPath = ToExtendedWinPath(path);
+        if (extPath != path) {
+            f = _wfopen(extPath.c_str(), L"rb");
+        }
+    }
+    if (!f) return false;
+    if (_fseeki64(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return false;
+    }
+    const __int64 fsz = _ftelli64(f);
+    if (fsz <= 0 || fsz > 512LL * 1024LL * 1024LL) {
+        std::fclose(f);
+        return false;
+    }
+    _fseeki64(f, 0, SEEK_SET);
+    std::string buf(static_cast<size_t>(fsz), '\0');
+    const size_t got = std::fread(buf.data(), 1, buf.size(), f);
+    std::fclose(f);
+    if (got == 0) return false;
+    buf.resize(got);
+    NormalizeJsonTextBufferInPlace(buf);
+    if (buf.empty()) return false;
+    out = std::move(buf);
+    return true;
+}
+
+bool WriteTextFileUtf8Crt(const std::wstring& path, const std::string& data) {
+    if (path.empty()) return false;
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) {
+        const std::wstring extPath = ToExtendedWinPath(path);
+        if (extPath != path) {
+            f = _wfopen(extPath.c_str(), L"wb");
+        }
+    }
+    if (!f) return false;
+    bool ok = true;
+    if (!data.empty()) {
+        const size_t written = std::fwrite(data.data(), 1, data.size(), f);
+        ok = (written == data.size());
+    }
+    if (std::fflush(f) != 0 || std::ferror(f) != 0) {
+        ok = false;
+    }
+    if (std::fclose(f) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
 bool ReadTextFileUtf8Win32(const std::wstring& path, std::string& out) {
     out.clear();
     if (path.empty()) return false;
@@ -663,7 +742,8 @@ bool ReadTextFileUtf8Win32(const std::wstring& path, std::string& out) {
     CloseHandle(hFile);
     if (offset == 0) return false;
     buf.resize(offset);
-    StripUtf8BomInPlace(buf);
+    NormalizeJsonTextBufferInPlace(buf);
+    if (buf.empty()) return false;
     out = std::move(buf);
     return true;
 }
@@ -705,6 +785,12 @@ bool WriteTextFileUtf8Win32(const std::wstring& path, const std::string& data) {
 bool ReadTextFileUtf8ViaIfstream(const std::wstring& path, std::string& out) {
     out.clear();
     if (path.empty()) return false;
+    if (ReadTextFileUtf8Crt(path, out)) {
+        return true;
+    }
+    if (ReadTextFileUtf8Win32(path, out)) {
+        return true;
+    }
     const fs::path p(ToExtendedWinPath(path));
     std::error_code ec;
     if (fs::exists(p, ec) && !ec && !fs::is_directory(p, ec)) {
@@ -714,14 +800,14 @@ bool ReadTextFileUtf8ViaIfstream(const std::wstring& path, std::string& out) {
             ss << in.rdbuf();
             if (!in.bad()) {
                 out = ss.str();
-                StripUtf8BomInPlace(out);
+                NormalizeJsonTextBufferInPlace(out);
                 if (!out.empty()) {
                     return true;
                 }
             }
         }
     }
-    return ReadTextFileUtf8Win32(path, out);
+    return false;
 }
 
 bool WriteTextFileUtf8ViaOfstream(const std::wstring& path, const std::string& data) {
@@ -731,6 +817,16 @@ bool WriteTextFileUtf8ViaOfstream(const std::wstring& path, const std::string& d
     std::error_code ec;
     if (p.has_parent_path()) {
         fs::create_directories(p.parent_path(), ec);
+    }
+    if (WriteTextFileUtf8Crt(path, data)) {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExW(extPath.c_str(), GetFileExInfoStandard, &fad) ||
+            (((static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | static_cast<uint64_t>(fad.nFileSizeLow)) == data.size())) {
+            return true;
+        }
+    }
+    if (WriteTextFileUtf8Win32(path, data)) {
+        return true;
     }
     bool ok = false;
     {
@@ -745,18 +841,7 @@ bool WriteTextFileUtf8ViaOfstream(const std::wstring& path, const std::string& d
             if (out.fail()) ok = false;
         }
     }
-    if (ok) {
-        WIN32_FILE_ATTRIBUTE_DATA fad{};
-        if (GetFileAttributesExW(extPath.c_str(), GetFileExInfoStandard, &fad)) {
-            const uint64_t fsz =
-                (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) |
-                static_cast<uint64_t>(fad.nFileSizeLow);
-            if (fsz == data.size()) {
-                return true;
-            }
-        }
-    }
-    return WriteTextFileUtf8Win32(path, data);
+    return ok;
 }
 
 bool ReadFileToStringWide(const std::wstring& path, std::string& out) {
@@ -1916,6 +2001,14 @@ void Library::LoadIndex() {
     diskIndexHasTracks_.store(hasTracksNow && !loadedFromFallback);
     indexLoadFailedOnExistingFile_.store(false);
     indexLoaded_.store(true);
+    {
+        std::lock_guard<std::mutex> slock(statusMutex_);
+        if (hasTracksNow) {
+            persistenceStatusText_ = u8"Загружено из кэша: " + std::to_string(tracks_.size());
+        } else {
+            persistenceStatusText_.clear();
+        }
+    }
     version_.fetch_add(1);
 
     // Only repair/migrate main library.json when recovered from a backup/tmp/legacy file.
@@ -2194,18 +2287,25 @@ void Library::SaveIndex() {
         indexLoadFailedOnExistingFile_.store(false);
     }
 
-    // Write fully to temp file via std::ofstream with Win32 CreateFileW fallback.
+    // Write atomically via _wfopen (matching SaveStats()) with Win32 CreateFileW & ofstream fallbacks.
     const std::wstring tmpExt = ToExtendedWinPath(tmpPath);
     const std::wstring idxExt = ToExtendedWinPath(indexPathWide_);
     const std::wstring bakExt = ToExtendedWinPath(bakPath);
 
     bool writeOk = WriteTextFileUtf8ViaOfstream(tmpPath, dumped);
     if (!writeOk || !IsFileNonEmptyOnDisk(tmpPath)) {
-        // Fallback: direct Win32 write if we aren't risking wiping non-empty tracks
+        const DWORD lastErr = GetLastError();
+        // Fallback: direct write if we aren't risking wiping non-empty tracks
         if (!copy.empty() || allowEmpty || InspectExistingIndexFile(indexPathWide_) != 2) {
-            writeOk = WriteTextFileUtf8Win32(indexPathWide_, dumped);
+            writeOk = WriteTextFileUtf8Crt(indexPathWide_, dumped) ||
+                      WriteTextFileUtf8Win32(indexPathWide_, dumped);
             if (writeOk) {
                 diskIndexHasTracks_.store(!copy.empty());
+                std::lock_guard<std::mutex> slock(statusMutex_);
+                persistenceStatusText_ = u8"Сохранено: " + std::to_string(copy.size());
+            } else {
+                std::lock_guard<std::mutex> slock(statusMutex_);
+                persistenceStatusText_ = u8"Ошибка записи library.json (код " + std::to_string(lastErr) + ")";
             }
         }
         if (writeOk && allowEmpty) {
@@ -2223,28 +2323,40 @@ void Library::SaveIndex() {
     }
 
     bool moved = false;
+    DWORD lastMoveErr = 0;
     for (int attempt = 0; attempt < 10; ++attempt) {
         if (MoveFileExW(tmpExt.c_str(), idxExt.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             moved = true;
             break;
         }
+        lastMoveErr = GetLastError();
         Sleep(20);
     }
     if (!moved) {
-        if (CopyFileW(tmpExt.c_str(), idxExt.c_str(), FALSE)) {
+        if (MoveFileExW(tmpExt.c_str(), idxExt.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            moved = true;
+        } else if (CopyFileW(tmpExt.c_str(), idxExt.c_str(), FALSE)) {
             moved = true;
             DeleteFileW(tmpExt.c_str());
         } else if (!copy.empty() || allowEmpty || InspectExistingIndexFile(indexPathWide_) != 2) {
-            if (WriteTextFileUtf8Win32(indexPathWide_, dumped)) {
+            if (WriteTextFileUtf8Crt(indexPathWide_, dumped) ||
+                WriteTextFileUtf8Win32(indexPathWide_, dumped)) {
                 moved = true;
                 DeleteFileW(tmpExt.c_str());
+            } else {
+                lastMoveErr = GetLastError();
             }
         }
     }
 
     if (moved) {
         diskIndexHasTracks_.store(!copy.empty());
+        std::lock_guard<std::mutex> slock(statusMutex_);
+        persistenceStatusText_ = u8"Сохранено: " + std::to_string(copy.size());
+    } else {
+        std::lock_guard<std::mutex> slock(statusMutex_);
+        persistenceStatusText_ = u8"Ошибка замены library.json (код " + std::to_string(lastMoveErr) + ")";
     }
     if (allowEmpty) {
         std::lock_guard<std::mutex> lock(dataMutex_);
@@ -2316,6 +2428,29 @@ void Library::StartManualRefreshSavedFolders() {
     scanning_.store(true);
     SetStatusText(u8"Обновление библиотеки...");
     scanThread_ = std::thread(&Library::ScanWorker, this, std::move(first));
+}
+
+bool Library::NeedsStartupRecoveryScan() const {
+    if (!indexLoaded_.load()) return false;
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    if (!tracks_.empty()) return false;
+    if (!musicFolders_.empty()) return true;
+    for (const auto& tab : tabs_) {
+        if (!tab.folderPath.empty()) return true;
+    }
+    return false;
+}
+
+void Library::StartAutoRestoreIfEmpty() {
+    // Only recover if a folder is ALREADY saved in library.json AND 0 tracks were loaded.
+    // On normal restarts (tracks already cached) or first launch (no folder), this returns immediately.
+    if (!NeedsStartupRecoveryScan()) return;
+    StartManualRefreshSavedFolders();
+}
+
+std::string Library::GetPersistenceStatusText() const {
+    std::lock_guard<std::mutex> lock(statusMutex_);
+    return persistenceStatusText_;
 }
 
 void Library::CancelScan() {
@@ -3861,7 +3996,7 @@ void Library::ScanWorker(std::wstring folderWide) {
                     existingMap[key] = std::move(parsed);
                     ++newlyAddedOrUpdated;
 
-                    if (newlyAddedOrUpdated % 150 == 0) {
+                    if (newlyAddedOrUpdated == 25 || newlyAddedOrUpdated % 150 == 0) {
                         std::vector<TrackItem> snapshot;
                         snapshot.reserve(existingMap.size());
                         for (const auto& kv : existingMap) {

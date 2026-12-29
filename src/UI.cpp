@@ -2881,9 +2881,13 @@ void MusicPlayerUI::RenderTracksTab() {
     ImGui::BeginChild("##TracksTableScroll", ImVec2(std::max(100.0f, availW - 12.0f), tableH), ImGuiChildFlags_None);
 
     if (allTracks_.empty()) {
+        std::vector<std::string> savedFolders;
+        library_.GetMusicFoldersSnapshot(savedFolders);
         const char* msg = library_.IsScanning()
             ? u8"Идёт сканирование выбранной папки..."
-            : u8"Библиотека пуста. Нажмите «+ Папка» вверху справа или перетащите аудиофайлы.";
+            : (savedFolders.empty()
+                ? u8"Библиотека пуста. Нажмите «+ Папка» вверху справа или перетащите аудиофайлы."
+                : u8"Папка сохранена, но треков в кэше нет. Откройте «Настройки» → «Обновить библиотеку».");
         const ImVec2 sz = ImGui::CalcTextSize(msg);
         ImGui::SetCursorPos(ImVec2(std::max(16.0f, (availW - sz.x) * 0.5f), std::max(40.0f, tableH * 0.38f)));
         ImGui::TextColored(ColTextSecond, "%s", msg);
@@ -6823,6 +6827,20 @@ void MusicPlayerUI::RenderSettingsTab() {
     if (!scanStatus.empty()) {
         ImGui::SetCursorPos(ImVec2(18.0f, 64.0f));
         ImGui::TextColored(ColAccentHover, "%s", scanStatus.c_str());
+    } else {
+        std::vector<std::string> savedFolders;
+        library_.GetMusicFoldersSnapshot(savedFolders);
+        ImGui::SetCursorPos(ImVec2(18.0f, 64.0f));
+        if (savedFolders.empty()) {
+            ImGui::TextColored(ColTextMuted, u8"Папка с музыкой ещё не выбрана");
+        } else if (savedFolders.size() == 1) {
+            const std::string label = std::string(u8"Папка: ") + savedFolders[0];
+            ImGui::TextColored(ColTextMuted, "%s", label.c_str());
+        } else {
+            const std::string label = std::string(u8"Папок сохранено: ") + std::to_string(savedFolders.size()) +
+                u8" (" + savedFolders[0] + u8", …)";
+            ImGui::TextColored(ColTextMuted, "%s", label.c_str());
+        }
     }
     ImGui::PopFont();
 

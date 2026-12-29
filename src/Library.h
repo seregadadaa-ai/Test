@@ -181,6 +181,7 @@ private:
     mutable std::mutex fileWriteMutex_;
     std::atomic<bool> indexLoaded_{ false };
     std::atomic<bool> indexLoadFailedOnExistingFile_{ false };
+    std::atomic<bool> diskIndexHasTracks_{ false };
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;

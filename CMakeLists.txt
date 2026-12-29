@@ -153,8 +153,6 @@ target_link_libraries(MusicPlayer PRIVATE
     ole32
     shell32
     comdlg32
-    gdi32
     uuid
     winhttp
 )
-

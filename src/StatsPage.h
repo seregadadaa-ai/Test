@@ -176,9 +176,6 @@ private:
         int trackCount = 0;
         int albumCount = 0;
         int hist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-        int trackHist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-        int albumHist[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-        std::vector<std::string> histSamples[10];
     };
 
     struct YearBattleEntry {
@@ -194,14 +191,27 @@ private:
     struct YearBattleSnapshot {
         std::vector<YearBattleEntry> roundTracks;
         std::vector<YearBattleEntry> nextRound;
-        std::vector<YearBattleEntry> semifinalLosers;
-        YearBattleEntry runnerUp;
-        bool hasRunnerUp = false;
-        YearBattleEntry thirdPlace;
-        bool hasThirdPlace = false;
-        bool thirdPlaceMatchActive = false;
         size_t pairIndex = 0;
         std::string roundTitle;
+    };
+
+    struct AlbumBattleEntry {
+        std::string albumKey;
+        std::string title;
+        std::string artist;
+        std::string coverPath;
+        double rating = 0.0;
+        int playCount = 0;
+        std::vector<YearBattleEntry> tracks;
+    };
+
+    struct AlbumBattleSnapshot {
+        std::vector<AlbumBattleEntry> roundAlbums;
+        std::vector<AlbumBattleEntry> nextRound;
+        std::vector<AlbumBattleEntry> reserve;
+        size_t pairIndex = 0;
+        size_t duelIdxA = 0;
+        size_t duelIdxB = 0;
     };
 
     void EnsureAchievementTextures(ID3D11Device* device);
@@ -229,23 +239,16 @@ private:
     bool yearReviewPresenting_ = false;
     float yearReviewSlideAnim_ = 1.0f;
     float yearReviewHeroAnim_ = 0.0f;
-    int yearReviewScrollFrames_ = 0;
+    float yearReviewTargetScrollY_ = -1.0f;
     float yearReviewWheelCooldown_ = 0.0f;
-    float yearReviewBlockAnim_[16] = {};
 
-    // Interactive VS Battle tournament ("Битва года": Tracks only)
-    bool yearBattleEnabled_ = true;
+    // Interactive VS Battle tournament ("Битва года": Tracks & Albums)
+    int battleMode_ = 0; // 0 = Битва треков, 1 = Битва альбомов
     bool battleActive_ = false;
     int battleYear_ = 0;
     int battleBracketSize_ = 16;
     std::vector<YearBattleEntry> battleRoundTracks_;
     std::vector<YearBattleEntry> battleNextRound_;
-    std::vector<YearBattleEntry> battleSemifinalLosers_;
-    YearBattleEntry battleRunnerUp_;
-    bool battleHasRunnerUp_ = false;
-    YearBattleEntry battleThirdPlace_;
-    bool battleHasThirdPlace_ = false;
-    bool battleThirdPlaceMatchActive_ = false;
     size_t battlePairIndex_ = 0;
     std::vector<YearBattleSnapshot> battleHistory_;
     bool battleJustWon_ = false;
@@ -255,8 +258,21 @@ private:
     bool battleHoverAutoStarted_ = false;
     float battlePairAnim_ = 1.0f;
     uint64_t battleRngSeed_ = 0x9E3779B97F4A7C15ULL;
-    std::string yearReviewExportStatus_;
-    float yearReviewExportStatusTimer_ = 0.0f;
+
+    // Album Battle (track-by-track elimination between top-rated albums)
+    bool albBattleActive_ = false;
+    int albBattleYear_ = 0;
+    int albBattleBracketSize_ = 8;
+    std::vector<AlbumBattleEntry> albBattleRound_;
+    std::vector<AlbumBattleEntry> albBattleNextRound_;
+    std::vector<AlbumBattleEntry> albBattleReserve_;
+    size_t albBattlePairIndex_ = 0;
+    size_t albBattleDuelIdxA_ = 0;
+    size_t albBattleDuelIdxB_ = 0;
+    std::vector<AlbumBattleSnapshot> albBattleHistory_;
+    bool albBattleJustWon_ = false;
+    AlbumBattleEntry albBattleChampion_;
+    float albBattlePairAnim_ = 1.0f;
 
     // Library Addition & Removal History continuous curve chart cache
     LibHistoryPeriod libHistoryPeriod_ = LibHistoryPeriod::Months12;
@@ -265,8 +281,6 @@ private:
     uint64_t libHistoryCacheLibVer_ = 0;
     uint64_t libHistoryCacheStatsVer_ = 0;
     size_t libHistoryCacheTrackCount_ = 0;
-    size_t libHistoryCacheEventCount_ = 0;
-    int64_t libHistoryCacheLastTs_ = 0;
     LibHistoryPeriod libHistoryCachePeriod_ = LibHistoryPeriod::Months12;
     LibHistoryMode libHistoryCacheMode_ = LibHistoryMode::All;
     int libHistoryAdded7d_ = 0;
@@ -300,4 +314,3 @@ private:
 
     std::unordered_map<unsigned int, float> hoverAnim_;
 };
-

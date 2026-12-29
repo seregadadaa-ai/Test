@@ -685,4 +685,3 @@ void ArtistPhotoService::WorkerLoop() {
         version_.fetch_add(1, std::memory_order_release);
     }
 }
-

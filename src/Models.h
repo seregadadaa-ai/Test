@@ -157,17 +157,6 @@ struct YearBattleChampion {
     std::string album;
     std::string filePath;
     std::string coverPath;
-    // Runner-up (2nd place) and 3rd place for winners podium
-    std::string secondTitle;
-    std::string secondArtist;
-    std::string secondAlbum;
-    std::string secondFilePath;
-    std::string secondCoverPath;
-    std::string thirdTitle;
-    std::string thirdArtist;
-    std::string thirdAlbum;
-    std::string thirdFilePath;
-    std::string thirdCoverPath;
     int bracketSize = 16;
     int64_t wonAt = 0;
 };
@@ -309,37 +298,7 @@ inline std::string NormalizePathForCompare(const std::string& utf8Path) {
     for (char& c : out) {
         if (c == '/') c = '\\';
     }
-    // Strip Windows extended-length prefixes (\\?\ or \\.\)
-    if (out.size() >= 8 && out.compare(0, 8, "\\\\?\\unc\\") == 0) {
-        out = "\\\\" + out.substr(8);
-    } else if (out.size() >= 4 && (out.compare(0, 4, "\\\\?\\") == 0 || out.compare(0, 4, "\\\\.\\") == 0)) {
-        out = out.substr(4);
-    }
-    // Collapse redundant consecutive backslashes (preserving UNC leading \\)
-    std::string collapsed;
-    collapsed.reserve(out.size());
-    const bool isUnc = (out.size() >= 2 && out[0] == '\\' && out[1] == '\\');
-    size_t idx = 0;
-    if (isUnc) {
-        collapsed.push_back('\\');
-        collapsed.push_back('\\');
-        while (idx < out.size() && out[idx] == '\\') ++idx;
-    }
-    bool prevSlash = false;
-    for (; idx < out.size(); ++idx) {
-        const char ch = out[idx];
-        if (ch == '\\') {
-            if (!prevSlash) collapsed.push_back('\\');
-            prevSlash = true;
-        } else {
-            collapsed.push_back(ch);
-            prevSlash = false;
-        }
-    }
-    while (collapsed.size() > 3 && collapsed.back() == '\\') {
-        collapsed.pop_back();
-    }
-    return collapsed;
+    return out;
 }
 
 inline bool IsPathInsideFolder(const std::string& filePathUtf8, const std::string& folderPathUtf8) {
@@ -682,4 +641,3 @@ inline bool IsYearReviewCompleted(const AppSettings& s, int year) {
 }
 
 } // namespace TextUtil
-

@@ -126,4 +126,3 @@ private:
     static constexpr float kLiveAutoStopSec = 10.0f;
     std::string liveTargetPath_;
 };
-

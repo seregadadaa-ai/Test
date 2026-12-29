@@ -139,7 +139,6 @@ private:
     std::string searchArtist_;
     std::string searchTitle_;
     bool addGenre_ = true;
-    bool addCover_ = true;
     int selectedCandidateIdx_ = -1;
     std::string searchStatusText_;
     std::atomic<bool> searchRunning_{ false };
@@ -157,4 +156,3 @@ private:
     std::vector<ThumbPayload> readyThumbs_;
     std::vector<FullCoverPayload> readyFullCovers_;
 };
-

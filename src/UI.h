@@ -54,7 +54,6 @@ public:
     RECT GetMiniQueueRect() const { return miniQueueClientRect_; }
     bool IsMiniVolumeOpen() const { return miniModeActive_ && miniVolumePopupOpen_; }
     RECT GetMiniVolumeRect() const { return miniVolumeClientRect_; }
-    bool IsRepeatModalOpen() const { return repeatModalOpen_ || openRepeatModalRequested_; }
 
 private:
     struct NavEntry {
@@ -87,7 +86,6 @@ private:
     void RenderClearPlaylistConfirmModal();
     void RenderDeleteQueueSelectedConfirmModal();
     void RenderListenLaterConfirmModal();
-    void RenderDeleteFileConfirmModal();
     void RebuildCurrentlyListeningCache(bool forDiscography);
     float RenderCurrentlyListeningSection(float padX, float availW, float startY, bool filterToDiscography = false);
 
@@ -249,11 +247,6 @@ private:
         Tracks,
         Albums
     };
-    enum class AlbumRatingTypeFilter {
-        All,
-        Manual,
-        AutoFromTracks
-    };
     enum class RatingsSort {
         RatingDesc,
         RatingAsc,
@@ -263,7 +256,6 @@ private:
     ActiveTab activeTab_ = ActiveTab::Tracks;
     CustomTabViewMode customTabViewMode_ = CustomTabViewMode::Tracks;
     RatingsFilter ratingsFilter_ = RatingsFilter::All;
-    AlbumRatingTypeFilter ratingsAlbumTypeFilter_ = AlbumRatingTypeFilter::All;
     RatingsSort ratingsSort_ = RatingsSort::RatingDesc;
     std::string activeCustomTabId_;
     std::vector<size_t> customTabTrackIndices_;
@@ -291,8 +283,6 @@ private:
     bool openTabModalRequested_ = false;
     bool focusTabModalInput_ = false;
     bool tabModalIsRename_ = false;
-    bool pendingTabModalBrowse_ = false;
-    std::string pendingTabModalScanFolder_;
     std::string tabModalTargetId_;
     std::string tabModalBuffer_;
     std::string tabModalFolderBuffer_;
@@ -331,7 +321,6 @@ private:
     int repeatEditValue_ = 0;
     int repeatModalTargetQueueIdx_ = -1;
     bool openRepeatModalRequested_ = false;
-    bool repeatModalOpen_ = false;
     bool focusRepeatInput_ = false;
     bool shuffleEnabled_ = false;
     std::mt19937 rng_;
@@ -394,13 +383,4 @@ private:
     std::string listenLaterConfirmTrackPath_;
     std::string listenLaterConfirmAlbumTitleLower_;
     std::string listenLaterConfirmAlbumArtistLower_;
-
-    // Delete file(s) confirmation modal ("Удалить файл" / "Удалить файлы альбома")
-    bool openDeleteFileModalRequested_ = false;
-    bool deleteFileModalIsAlbum_ = false;
-    std::string deleteFileModalTitle_;
-    std::vector<std::string> deleteFileModalPaths_;
-    std::string deleteFileModalArtistLower_;
-    std::string deleteFileModalAlbumLower_;
 };
-

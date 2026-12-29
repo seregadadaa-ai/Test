@@ -3,8 +3,6 @@
 #include "Models.h"
 
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -28,12 +26,6 @@ public:
     // Listening statistics persisted in %LocalAppData%\MusicPlayer\stats.json
     void LoadStats();
     void SaveStats();
-    void ScheduleSaveIndex(int delayMs = 1500);
-    void ScheduleSaveStats(int delayMs = 1500);
-    void FlushPendingSaves();
-    // Returns true once after a background folder scan finishes and commits tracks, so the main thread persists library.json.
-    bool ConsumePendingMainThreadSave();
-    bool HasTracks() const;
     void RecordListenEvent(const TrackItem& track, int64_t unixTimestampSec, double actualListenedSeconds = 0.0);
     void GetListenEventsSnapshot(std::vector<ListenEvent>& out) const;
     void GetRatingHistorySnapshot(std::vector<RatingChangeEntry>& out) const;
@@ -42,20 +34,11 @@ public:
     bool RecordAchievementUnlocked(const std::string& id, int64_t unixTimestampSec);
     void GetLibraryHistorySnapshot(std::vector<LibraryHistoryEvent>& out) const;
     void RecordLibraryHistoryEvent(const std::string& action, const TrackItem& track, int64_t unixTimestampSec = 0);
-    void RecordTrackDeleted(const TrackItem& track, int64_t unixTimestampSec = 0, bool saveImmediately = false);
     void ResetStatistics();
     uint64_t GetStatsVersion() const { return statsVersion_.load(); }
 
     // Starts recursive background scan of utf8Folder (non-blocking).
     void StartScanFolder(const std::string& utf8Folder);
-    // Manually refreshes all saved musicFolders (invoked strictly by user action, never at startup).
-    void StartManualRefreshSavedFolders();
-    // Runs only when a folder is already saved in library.json yet 0 tracks loaded from cache.
-    // Does nothing on first run (no folder) or on normal restarts (tracks already cached).
-    bool NeedsStartupRecoveryScan() const;
-    void StartAutoRestoreIfEmpty();
-    std::string GetPersistenceStatusText() const;
-    void GetMusicFoldersSnapshot(std::vector<std::string>& out) const;
     void CancelScan();
 
     // Synchronously imports audio files/folders (used when immediate playback path is needed at startup).
@@ -76,9 +59,6 @@ public:
     std::string GetStatusText() const;
 
     void GetTracksSnapshot(std::vector<TrackItem>& out) const;
-    void PurgeDeletedTrackFromAllSections(const std::string& utf8FilePath);
-    void PurgeDeletedTrackFromAllSectionsW(const std::wstring& normalizedPath);
-    void RefreshLibraryMissingFiles(bool async = true);
     bool RemoveTrack(const std::string& utf8FilePath);
     bool RemoveAlbum(const std::string& artistLower, const std::string& albumLower);
     double ComputeAlbumAutoRating(const std::string& artistLower, const std::string& albumLower) const;
@@ -156,13 +136,6 @@ private:
     std::string FindFolderCover(const std::wstring& dirPath);
     TrackItem ParseTrackFile(const std::wstring& filePathWide, uint64_t fileSizeBytes);
     void SetStatusText(const std::string& text);
-    bool PurgeDeletedTrackLocked(const std::string& targetNorm);
-    void DeduplicateTracksLocked();
-    void DeduplicateTracksFastLocked();
-    void PruneOrphanedAlbumRefsLocked();
-    void SaveWorkerLoop();
-    void EnsureSaveWorkerStarted();
-    void CheckMissingFilesWorker();
 
     std::wstring appDirWide_;
     std::wstring coversDirWide_;
@@ -179,14 +152,7 @@ private:
     std::unordered_map<std::string, int> albumRatings_;
     std::unordered_map<std::string, ListeningProgressItem> listeningProgress_;
     std::vector<YearBattleChampion> yearBattleChampions_;
-    std::vector<std::string> musicFolders_;
     AppSettings settings_;
-    bool allowEmptyTracksSave_ = false;
-
-    mutable std::mutex fileWriteMutex_;
-    std::atomic<bool> indexLoaded_{ false };
-    std::atomic<bool> indexLoadFailedOnExistingFile_{ false };
-    std::atomic<bool> diskIndexHasTracks_{ false };
 
     mutable std::mutex statsMutex_;
     std::vector<ListenEvent> listenEvents_;
@@ -199,31 +165,13 @@ private:
 
     mutable std::mutex statusMutex_;
     std::string statusText_;
-    std::string persistenceStatusText_;
 
     mutable std::mutex importMutex_;
     std::vector<ImportBatchResult> pendingImportBatches_;
     std::vector<std::thread> importThreads_;
 
-    std::mutex saveMutex_;
-    std::condition_variable saveCv_;
-    std::thread saveThread_;
-    bool saveThreadStarted_ = false;
-    bool stopSaveThread_ = false;
-    bool pendingSaveIndex_ = false;
-    bool pendingSaveStats_ = false;
-    std::chrono::steady_clock::time_point saveIndexDue_{};
-    std::chrono::steady_clock::time_point saveStatsDue_{};
-
     std::atomic<uint64_t> version_{ 1 };
     std::atomic<bool> scanning_{ false };
     std::atomic<bool> cancelRequested_{ false };
-    std::atomic<bool> scanWorkerIsAutoRefresh_{ false };
-    std::atomic<bool> pendingMainThreadSave_{ false };
-    std::atomic<bool> missingCheckRunning_{ false };
-    std::mutex scanQueueMutex_;
-    std::vector<std::wstring> pendingScanFolders_;
     std::thread scanThread_;
-    std::thread missingCheckThread_;
 };
-

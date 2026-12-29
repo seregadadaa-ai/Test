@@ -372,7 +372,6 @@ void DirectCutPage::ClearBuffers() {
     zoomFactor_ = 1.0f;
     scrollFrac_ = 0.0f;
     saveModalOpen_ = false;
-    saveModalOpenRequested_ = false;
     statusMessage_.clear();
 }
 
@@ -442,7 +441,6 @@ void DirectCutPage::PollAsyncLoad() {
     zoomFactor_ = 1.0f;
     scrollFrac_ = 0.0f;
     saveModalOpen_ = false;
-    saveModalOpenRequested_ = false;
 
     if (autoSilenceAfterLoad_) {
         autoSilenceAfterLoad_ = false;
@@ -625,12 +623,8 @@ DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& 
             std::vector<float> pcm(static_cast<size_t>(kChunkFrames) * ch, 0.0f);
             size_t fIdx = 0;
             uint64_t totalRead = 0;
-            for (;;) {
-                ma_uint64 framesRead = 0;
-                const ma_result r = ma_decoder_read_pcm_frames(&decoder, pcm.data(), kChunkFrames, &framesRead);
-                if (framesRead == 0) {
-                    break;
-                }
+            ma_uint64 framesRead = 0;
+            while (ma_decoder_read_pcm_frames(&decoder, pcm.data(), kChunkFrames, &framesRead) == MA_SUCCESS && framesRead > 0) {
                 for (ma_uint64 s = 0; s < framesRead; ++s) {
                     const double tSec = static_cast<double>(totalRead + s) / static_cast<double>(sr);
                     while (fIdx + 1 < nFrames && (doc.frames[fIdx].isXingHeader || doc.frames[fIdx].endSec <= tSec)) {
@@ -652,9 +646,6 @@ DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& 
                     }
                 }
                 totalRead += framesRead;
-                if (r != MA_SUCCESS) {
-                    break;
-                }
             }
             ma_decoder_uninit(&decoder);
 
@@ -662,22 +653,16 @@ DirectCutPage::Mp3Document DirectCutPage::ParseMp3FileWorker(const std::string& 
                 for (size_t i = 0; i < nFrames; ++i) {
                     if (doc.frames[i].isXingHeader) {
                         doc.frames[i].energy = 0.0f;
-                        doc.frames[i].rmsDb = 0.0f;
-                        doc.frames[i].peakDb = 0.0f;
-                        doc.frames[i].hasPcm = false;
+                        doc.frames[i].rmsDb = -120.0f;
                         continue;
                     }
                     if (sampCount[i] > 0) {
                         const float rms = static_cast<float>(std::sqrt(sumSq[i] / static_cast<double>(sampCount[i])));
                         doc.frames[i].rmsDb = (rms > 1e-6f) ? (20.0f * std::log10(rms)) : -120.0f;
-                        doc.frames[i].peakDb = (peakAbs[i] > 1e-6f) ? (20.0f * std::log10(peakAbs[i])) : -120.0f;
                         doc.frames[i].energy = std::clamp(peakAbs[i], 0.0f, 1.0f);
-                        doc.frames[i].hasPcm = true;
                     } else {
-                        // Never mark frames without decoded PCM samples as silence
-                        doc.frames[i].rmsDb = 0.0f;
-                        doc.frames[i].peakDb = 0.0f;
-                        doc.frames[i].hasPcm = false;
+                        doc.frames[i].rmsDb = -120.0f;
+                        doc.frames[i].energy = 0.0f;
                     }
                 }
                 doc.hasPcmAnalysis = true;
@@ -714,12 +699,9 @@ void DirectCutPage::AnalyzeWaveformAndSilence(Mp3Document& doc) {
         smooth[i] = (cnt > 0) ? (sum / static_cast<float>(cnt)) : 0.0f;
     }
 
-    // Strict true-silence detection:
-    // - Only frames with real decoded PCM samples may be marked silent.
-    // - Both RMS (< -52.0 dBFS) AND peak (< -40.0 dBFS) must be near digital silence so quiet music,
-    //   vocals, acoustic intros, breaths, and reverb tails are NEVER captured.
-    constexpr float kSilenceRmsDbThreshold = -52.0f;
-    constexpr float kSilencePeakDbThreshold = -40.0f;
+    // Silence threshold: exact -42.0 dBFS when decoded PCM RMS is available, fallback to envelope otherwise.
+    constexpr float kSilenceDbThreshold = -42.0f;
+    const float fallbackThresh = 0.16f;
     for (size_t i = 0; i < n; ++i) {
         if (doc.frames[i].isXingHeader) {
             doc.frames[i].energy = 0.0f;
@@ -727,33 +709,9 @@ void DirectCutPage::AnalyzeWaveformAndSilence(Mp3Document& doc) {
             continue;
         }
         doc.frames[i].energy = std::clamp(doc.hasPcmAnalysis ? (doc.frames[i].energy * invMax) : smooth[i], 0.0f, 1.0f);
-        if (doc.hasPcmAnalysis && doc.frames[i].hasPcm) {
-            doc.frames[i].isSilent = (doc.frames[i].rmsDb < kSilenceRmsDbThreshold &&
-                                      doc.frames[i].peakDb < kSilencePeakDbThreshold);
-        } else {
-            doc.frames[i].isSilent = false;
-        }
-    }
-
-    // Guard against MP3 encoder-delay drift: unmark any frame whose immediate neighbor (+/- 2 frames)
-    // contains real sound above the silence floor.
-    std::vector<bool> strictSilent(n, false);
-    for (size_t i = 0; i < n; ++i) {
-        if (!doc.frames[i].isSilent) continue;
-        bool neighborHasAudio = false;
-        const size_t lo = (i > 2) ? (i - 2) : 0;
-        const size_t hi = std::min(n - 1, i + 2);
-        for (size_t k = lo; k <= hi; ++k) {
-            if (doc.frames[k].isXingHeader) continue;
-            if (!doc.frames[k].isSilent) {
-                neighborHasAudio = true;
-                break;
-            }
-        }
-        strictSilent[i] = !neighborHasAudio;
-    }
-    for (size_t i = 0; i < n; ++i) {
-        doc.frames[i].isSilent = strictSilent[i];
+        doc.frames[i].isSilent = doc.hasPcmAnalysis
+            ? (doc.frames[i].rmsDb < kSilenceDbThreshold)
+            : (smooth[i] < fallbackThresh);
     }
 
     constexpr size_t kBins = 2048;
@@ -770,18 +728,12 @@ void DirectCutPage::AnalyzeWaveformAndSilence(Mp3Document& doc) {
 
 void DirectCutPage::ApplySilenceDetection() {
     detectedSilence_.clear();
-    if (!doc_.validMp3 || !doc_.hasPcmAnalysis) {
-        lastSilenceCount_ = 0;
-        lastSilenceRemovedSec_ = 0.0;
-        silenceTrimActive_ = false;
-        return;
-    }
+    if (!doc_.validMp3) return;
 
     const size_t n = doc_.frames.size();
-    // Ultra-strict silence detector: ONLY empty digital silence (RMS < -52 dB AND peak < -40 dB)
-    // lasting >= 0.50 s. Keeps 3 safety transition MP3 frames (~78 ms) adjacent to useful audio.
-    constexpr double kMinSilenceSec = 0.50;
-    constexpr size_t kSafetyGuardFrames = 3;
+    // Strict silence detector: pauses below -42 dB lasting >= 0.3 s at start, middle, and end.
+    // Keeps strictly 1 transition MP3 frame (~26 ms) adjacent to useful audio to avoid clicks.
+    constexpr double kMinSilenceSec = 0.30;
 
     size_t i = 0;
     while (i < n) {
@@ -802,11 +754,9 @@ void DirectCutPage::ApplySilenceDetection() {
         if (runDur >= kMinSilenceSec && j > i) {
             size_t cutStart = i;
             size_t cutEnd = j;
-            // Preserve 3 safety frames (~78 ms) at every music boundary so zero audible sound is clipped
-            if (!isLeading) cutStart = std::min(cutEnd, cutStart + kSafetyGuardFrames);
-            if (!isTrailing && cutEnd > cutStart) {
-                cutEnd = (cutEnd > cutStart + kSafetyGuardFrames) ? (cutEnd - kSafetyGuardFrames) : cutStart;
-            }
+            // Preserve exactly 1 transition frame (~26 ms) at every music boundary to prevent clicks
+            if (!isLeading) cutStart = std::min(cutEnd, cutStart + 1);
+            if (!isTrailing && cutEnd > cutStart) cutEnd -= 1;
 
             if (cutEnd > cutStart && cutEnd - cutStart >= 2) {
                 SilenceSpan sp;
@@ -1056,7 +1006,6 @@ void DirectCutPage::OpenSaveDialogOrExecute(
     } else {
         rememberSaveChoice_ = false;
         saveModalOpen_ = true;
-        saveModalOpenRequested_ = true;
     }
 }
 
@@ -1104,7 +1053,6 @@ void DirectCutPage::ExecuteSave(
     std::string err;
     const bool ok = SaveCutMp3(doc_, cutMask, keepStart, keepEnd, true, TextUtil::Utf8ToWide(targetUtf8), err);
     saveModalOpen_ = false;
-    saveModalOpenRequested_ = false;
 
     if (!ok) {
         statusMessage_ = err;
@@ -1189,7 +1137,6 @@ void DirectCutPage::Render(
             modalRemovedSec_ = lastSilenceRemovedSec_;
             rememberSaveChoice_ = false;
             saveModalOpen_ = true;
-            saveModalOpenRequested_ = true;
         }
     }
 
@@ -1200,39 +1147,19 @@ void DirectCutPage::Render(
         }
     }
 
-    // Track preview cursor, continuously loop 30s ringtone range, or auto-stop at end of regular selection
-    const bool dcSameFile = (doc_.validMp3 && !currentPlayingPath.empty() &&
-        TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath));
-    if (dcSameFile) {
+    // Track preview cursor & auto-stop at end of selection/ringtone
+    if (doc_.validMp3 && !currentPlayingPath.empty() &&
+        TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath)) {
         const double curPos = audio.GetCurrentSeconds();
-        if (ringtoneMode_) {
-            const double rStart = std::clamp(ringtoneStartSec_, 0.0, std::max(0.0, doc_.totalDuration - 0.1));
-            const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
-            audio.SetLoopRange(rStart, rEnd);
-            if (curPos >= rEnd - 0.04 && audio.IsPlaying()) {
-                audio.SeekSeconds(rStart);
-                playheadSec_ = rStart;
-            } else {
-                playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
-            }
-            previewStopSec_ = rEnd;
-        } else {
-            audio.ClearLoopRange();
-            playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
-            if (previewActive_ && previewStopSec_ > 0.0 && curPos >= previewStopSec_) {
-                audio.Pause();
-                previewActive_ = false;
-                previewStopSec_ = -1.0;
-            }
-        }
-    } else {
-        if (!ringtoneMode_) {
-            audio.ClearLoopRange();
-        }
-        if (previewActive_) {
+        playheadSec_ = std::clamp(curPos, 0.0, doc_.totalDuration);
+        if (previewActive_ && previewStopSec_ > 0.0 && curPos >= previewStopSec_) {
+            audio.Pause();
             previewActive_ = false;
             previewStopSec_ = -1.0;
         }
+    } else if (previewActive_) {
+        previewActive_ = false;
+        previewStopSec_ = -1.0;
     }
 
     ImFont* fBody = fonts.body ? fonts.body : ImGui::GetFont();
@@ -1323,7 +1250,7 @@ void DirectCutPage::Render(
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Тишина < -52 дБ найдена: " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Тишина < -42 дБ найдена: " + std::to_string(lastSilenceCount_) +
                     u8" уч. (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
                 saveModalIsRingtone_ = false;
@@ -1332,17 +1259,14 @@ void DirectCutPage::Render(
                 modalRemovedSec_ = lastSilenceRemovedSec_;
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
-                saveModalOpenRequested_ = true;
             } else {
-                statusMessage_ = doc_.hasPcmAnalysis
-                    ? u8"Участков полной тишины ниже -52 дБ (>= 0.5 с) не обнаружено."
-                    : u8"Декодированный анализ PCM недоступен для точного поиска тишины.";
+                statusMessage_ = u8"Участков тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 5.0f;
         } else {
             autoSilenceAfterLoad_ = true;
-            statusMessage_ = u8"Загрузка текущего трека и точный анализ тишины (-52 дБ)...";
+            statusMessage_ = u8"Загрузка текущего трека и анализ тишины (-42 дБ)...";
             statusIsError_ = false;
             statusTimer_ = 8.0f;
             StartAsyncLoad(
@@ -1359,7 +1283,7 @@ void DirectCutPage::Render(
             for (auto& f : doc_.frames) f.markedCut = false;
             ApplySilenceDetection();
             if (lastSilenceCount_ > 0) {
-                statusMessage_ = u8"Найдено пауз (< -52 дБ): " + std::to_string(lastSilenceCount_) +
+                statusMessage_ = u8"Найдено пауз (< -42 дБ): " + std::to_string(lastSilenceCount_) +
                     u8" (всего -" + FormatSecShort(lastSilenceRemovedSec_) + u8" с).";
                 statusIsError_ = false;
                 saveModalIsRingtone_ = false;
@@ -1368,11 +1292,8 @@ void DirectCutPage::Render(
                 modalRemovedSec_ = lastSilenceRemovedSec_;
                 rememberSaveChoice_ = false;
                 saveModalOpen_ = true;
-                saveModalOpenRequested_ = true;
             } else {
-                statusMessage_ = doc_.hasPcmAnalysis
-                    ? u8"Длинных пауз полной тишины ниже -52 дБ (>= 0.5 с) не обнаружено."
-                    : u8"Декодированный анализ PCM недоступен для точного поиска тишины.";
+                statusMessage_ = u8"Длинных пауз тишины ниже -42 дБ (>= 0.3 с) не обнаружено.";
                 statusIsError_ = false;
             }
             statusTimer_ = 4.5f;
@@ -1395,15 +1316,13 @@ void DirectCutPage::Render(
                 playheadSec_ = ringtoneStartSec_;
                 previewActive_ = true;
                 previewStopSec_ = selEndSec_;
-                audio.SetLoopRange(ringtoneStartSec_, selEndSec_);
                 if (callbacks.onPreviewRange) {
                     callbacks.onPreviewRange(doc_.filePath, ringtoneStartSec_, selEndSec_);
                 }
-                statusMessage_ = u8"Режим рингтона: повтор 30 с включён. ПКМ переносит начало, ЛКМ перематывает внутри фрагмента.";
+                statusMessage_ = u8"Режим рингтона: прослушивание запущено. ПКМ переносит начало 30 с, ЛКМ перематывает внутри фрагмента.";
                 statusIsError_ = false;
                 statusTimer_ = 5.0f;
             } else {
-                audio.ClearLoopRange();
                 hasSelection_ = false;
                 previewActive_ = false;
                 previewStopSec_ = -1.0;
@@ -1426,7 +1345,6 @@ void DirectCutPage::Render(
     }
     ImGui::SameLine(0.0f, bGap);
     if (toolbarBtn("##DcClearSel", u8"Снять выделения", bClearW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
-        audio.ClearLoopRange();
         hasSelection_ = false;
         ringtoneMode_ = false;
         silenceTrimActive_ = false;
@@ -1436,42 +1354,18 @@ void DirectCutPage::Render(
         selEndSec_ = doc_.totalDuration;
     }
 
-    // Hint bar (and dedicated Ringtone save bar when ringtone mode is active)
+    // Hint bar
     const float hintY = compactTopBar ? 80.0f : 46.0f;
     ImGui::SetCursorPos(ImVec2(padX, hintY));
     ImGui::PushFont(fSmall);
     ImGui::TextColored(ColTextMuted, u8"ЛКМ - перемотать (в рингтоне: строго внутри 30 с)  |  ПКМ - выделить область / перенести начало рингтона  |  Колесо - зум  |  Delete - вырезать");
     ImGui::PopFont();
 
-    float extraRingBarH = 0.0f;
-    if (ringtoneMode_ && doc_.validMp3) {
-        extraRingBarH = 38.0f;
-        const double rStart = std::clamp(ringtoneStartSec_, 0.0, doc_.totalDuration);
-        const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
-        ImGui::SetCursorPos(ImVec2(padX, hintY + 21.0f));
-        ImGui::PushFont(fSmall);
-        const std::string ringInfo = u8"Выбран рингтон: " + FormatRulerTime(rStart) + u8" — " + FormatRulerTime(rEnd) + u8" (" + FormatSecShort(rEnd - rStart) + u8" с)";
-        ImGui::TextColored(ColAmber, "%s", ringInfo.c_str());
-        ImGui::PopFont();
-
-        ImGui::SameLine(0.0f, 16.0f);
-        ImGui::SetCursorPosY(hintY + 16.0f);
-        if (toolbarBtn("##DcSaveRingtoneTop", u8"Сохранить рингтон 30 с...", 202.0f, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
-            saveModalIsRingtone_ = true;
-            saveModalIsSilence_ = false;
-            modalSilenceCount_ = 0;
-            modalRemovedSec_ = std::max(0.0, doc_.totalDuration - (rEnd - rStart));
-            rememberSaveChoice_ = false;
-            saveModalOpen_ = true;
-            saveModalOpenRequested_ = true;
-        }
-    }
-
     // =========================================================================
     // MAIN WAVEFORM CANVAS
     // =========================================================================
     const float botBarH = 54.0f;
-    const float canvasTopY = (compactTopBar ? 104.0f : 70.0f) + extraRingBarH;
+    const float canvasTopY = compactTopBar ? 104.0f : 70.0f;
     const float canvasH = std::max(140.0f, availH - canvasTopY - botBarH - 8.0f);
     const float rulerH = 22.0f;
 
@@ -1640,37 +1534,19 @@ void DirectCutPage::Render(
                     scrollFrac_ = 0.0f;
                 }
             }
-        }
 
-        // Left click or drag scrub: clickless seek via AudioEngine 10.9 ms declick fade-out/fade-in
-        const bool activeWave = ImGui::IsItemActive();
-        const bool leftClicked = hovWave && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-        const bool leftDragging = activeWave && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f);
-        const bool leftReleased = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
-        if (leftClicked || leftDragging || leftReleased) {
-            static double sLastDragSeekWall = 0.0;
-            static double sLastDragSeekSec = -1.0;
-            double clickSec = xToSec(mousePos.x);
-            if (ringtoneMode_) {
-                const double rEnd = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
-                clickSec = std::clamp(clickSec, ringtoneStartSec_, rEnd);
-            }
-            playheadSec_ = clickSec;
-            const bool sameTrack = !currentPlayingPath.empty() &&
-                TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath);
-            if (sameTrack) {
-                const double nowWall = ImGui::GetTime();
-                const bool movedEnough = (sLastDragSeekSec < 0.0) || (std::fabs(clickSec - sLastDragSeekSec) >= 0.04);
-                const bool timeReady = (nowWall - sLastDragSeekWall) >= 0.045;
-                if (leftClicked || leftReleased || (movedEnough && timeReady)) {
+            // Left click: seek (in ringtone mode strictly clamp inside the 30s segment without moving selection)
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                double clickSec = xToSec(mousePos.x);
+                if (ringtoneMode_) {
+                    const double rEnd = std::min(totalDur, ringtoneStartSec_ + kRingtoneDurationSec);
+                    clickSec = std::clamp(clickSec, ringtoneStartSec_, rEnd);
+                }
+                playheadSec_ = clickSec;
+                if (callbacks.onPreviewRange && TextUtil::NormalizePathForCompare(currentPlayingPath) == TextUtil::NormalizePathForCompare(doc_.filePath)) {
                     audio.SeekSeconds(clickSec);
-                    sLastDragSeekWall = nowWall;
-                    sLastDragSeekSec = clickSec;
                 }
             }
-        }
-
-        if (hovWave) {
 
             // Right click: drag select region OR move 30s ringtone window and play
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -1682,7 +1558,6 @@ void DirectCutPage::Render(
                     playheadSec_ = ringtoneStartSec_;
                     previewActive_ = true;
                     previewStopSec_ = selEndSec_;
-                    audio.SetLoopRange(ringtoneStartSec_, selEndSec_);
                     if (callbacks.onPreviewRange) {
                         callbacks.onPreviewRange(doc_.filePath, ringtoneStartSec_, selEndSec_);
                     }
@@ -1712,7 +1587,6 @@ void DirectCutPage::Render(
         // Keyboard shortcuts while on DirectCut tab
         if (!ImGui::GetIO().WantTextInput && !saveModalOpen_) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                audio.ClearLoopRange();
                 hasSelection_ = false;
                 ringtoneMode_ = false;
             }
@@ -1775,20 +1649,9 @@ void DirectCutPage::Render(
     ImGui::SameLine(0.0f, slotGap);
     if (toolbarBtn("##DcListen", u8"Слушать", slotW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
         if (doc_.validMp3 && callbacks.onPreviewRange) {
-            if (ringtoneMode_) {
-                const double rStart = std::clamp(ringtoneStartSec_, 0.0, std::max(0.0, doc_.totalDuration - 0.1));
-                const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
-                previewActive_ = true;
-                previewStopSec_ = rEnd;
-                audio.SetLoopRange(rStart, rEnd);
-                const double pos = std::clamp(playheadSec_, rStart, std::max(rStart, rEnd - 0.2));
-                callbacks.onPreviewRange(doc_.filePath, pos, rEnd);
-            } else {
-                audio.ClearLoopRange();
-                previewActive_ = false;
-                previewStopSec_ = -1.0;
-                callbacks.onPreviewRange(doc_.filePath, playheadSec_, doc_.totalDuration);
-            }
+            previewActive_ = false;
+            previewStopSec_ = -1.0;
+            callbacks.onPreviewRange(doc_.filePath, playheadSec_, doc_.totalDuration);
         }
     }
     ImGui::SameLine(0.0f, slotGap);
@@ -1798,11 +1661,6 @@ void DirectCutPage::Render(
             const double en = hasSelection_ ? selEndSec_ : doc_.totalDuration;
             previewActive_ = true;
             previewStopSec_ = en;
-            if (ringtoneMode_) {
-                audio.SetLoopRange(st, en);
-            } else {
-                audio.ClearLoopRange();
-            }
             callbacks.onPreviewRange(doc_.filePath, st, en);
         }
     }
@@ -1823,21 +1681,8 @@ void DirectCutPage::Render(
     }
     ImGui::SameLine(0.0f, slotGap);
     const float saveW = std::max(90.0f, contentW - (slotW + slotGap) * 7.0f);
-    const char* saveLabel = ringtoneMode_ ? u8"Сохранить рингтон" : u8"Сохранить";
-    if (toolbarBtn("##DcSave", saveLabel, saveW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
-        if (ringtoneMode_ && doc_.validMp3) {
-            const double rStart = std::clamp(ringtoneStartSec_, 0.0, doc_.totalDuration);
-            const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
-            saveModalIsRingtone_ = true;
-            saveModalIsSilence_ = false;
-            modalSilenceCount_ = 0;
-            modalRemovedSec_ = std::max(0.0, doc_.totalDuration - (rEnd - rStart));
-            rememberSaveChoice_ = false;
-            saveModalOpen_ = true;
-            saveModalOpenRequested_ = true;
-        } else {
-            OpenSaveDialogOrExecute(hwnd, audio, settings, callbacks);
-        }
+    if (toolbarBtn("##DcSave", u8"Сохранить", saveW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
+        OpenSaveDialogOrExecute(hwnd, audio, settings, callbacks);
     }
 
     (void)btnH;
@@ -1847,8 +1692,7 @@ void DirectCutPage::Render(
     // =========================================================================
     // SAVE MODAL: «Куда сохранить файл?» (exact match to 2_75a27506.png)
     // =========================================================================
-    if (saveModalOpenRequested_) {
-        saveModalOpenRequested_ = false;
+    if (saveModalOpen_) {
         ImGui::OpenPopup(u8"Куда сохранить файл?##DcSaveModal");
     }
     const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -1862,20 +1706,14 @@ void DirectCutPage::Render(
     bool modalStillOpen = true;
     if (ImGui::BeginPopupModal(u8"Куда сохранить файл?##DcSaveModal", &modalStillOpen,
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
-        if (!modalStillOpen || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (!modalStillOpen) {
             saveModalOpen_ = false;
-            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
 
         ImGui::PushFont(fBody);
         if (saveModalIsRingtone_) {
-            const double rStart = std::clamp(ringtoneStartSec_, 0.0, doc_.totalDuration);
-            const double rEnd = std::min(doc_.totalDuration, rStart + kRingtoneDurationSec);
-            ImGui::TextWrapped(u8"Будет сохранён фрагмент рингтона длиной %s с (от %s до %s).",
-                FormatSecShort(rEnd - rStart).c_str(),
-                FormatRulerTime(rStart).c_str(),
-                FormatRulerTime(rEnd).c_str());
+            ImGui::TextWrapped(u8"Будет сохранён фрагмент рингтона длиной 30 секунд (от %s).", FormatRulerTime(ringtoneStartSec_).c_str());
         } else if (saveModalIsSilence_) {
             ImGui::TextWrapped(u8"Найдено участков тишины по всему треку: %d (всего -%s с).", modalSilenceCount_, FormatSecShort(modalRemovedSec_).c_str());
         } else {
@@ -1904,29 +1742,21 @@ void DirectCutPage::Render(
 
         if (toolbarBtn("##DcModCancel", u8"Отмена", cancelW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
             saveModalOpen_ = false;
-            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (toolbarBtn("##DcModReplace", u8"Сохранить с заменой", replaceW, ColBgBtn, ColBgBtnHover, ColTextPrimary)) {
             ExecuteSave(hwnd, audio, settings, true, rememberSaveChoice_, callbacks);
-            saveModalOpen_ = false;
-            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (toolbarBtn("##DcModCopy", u8"Сохранить как копию...", copyW, ColBlue, ColBlueHover, ImVec4(1, 1, 1, 1), false)) {
             ExecuteSave(hwnd, audio, settings, false, rememberSaveChoice_, callbacks);
-            saveModalOpen_ = false;
-            saveModalOpenRequested_ = false;
             ImGui::CloseCurrentPopup();
         }
 
         ImGui::EndPopup();
-    } else if (!saveModalOpenRequested_) {
-        saveModalOpen_ = false;
     }
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
 }
-

@@ -726,24 +726,19 @@ void ArtistPage::Render(
             float& anim = albumCardHoverAnim_[static_cast<size_t>(i)];
             anim += ((hovered ? 1.0f : 0.0f) - anim) * hoverSpeed;
 
-            // Resolve this album's own cover and fallback audio path for its individual blurred card background
+            // Resolve this album's own cover for its individual blurred card background
             std::string cardCoverPath = grp.coverPath;
-            std::string cardFallbackAudio;
-            for (const auto& t : grp.tracks) {
-                if (cardCoverPath.empty() && !t.coverPath.empty()) {
-                    cardCoverPath = t.coverPath;
+            if (cardCoverPath.empty()) {
+                for (const auto& t : grp.tracks) {
+                    if (!t.coverPath.empty()) {
+                        cardCoverPath = t.coverPath;
+                        break;
+                    }
                 }
-                if (cardFallbackAudio.empty() && !t.filePath.empty()) {
-                    cardFallbackAudio = t.filePath;
-                }
-                if (!cardCoverPath.empty() && !cardFallbackAudio.empty()) break;
             }
-            ID3D11ShaderResourceView* cardBlurSrv = (!cardCoverPath.empty() || !cardFallbackAudio.empty())
-                ? textures.GetBlurredTexture(cardCoverPath, cardFallbackAudio)
-                : nullptr;
-            if (!cardBlurSrv && (!cardCoverPath.empty() || !cardFallbackAudio.empty())) {
-                cardBlurSrv = textures.GetOrRequest(cardCoverPath, cardFallbackAudio);
-            }
+            ID3D11ShaderResourceView* cardBlurSrv = cardCoverPath.empty()
+                ? nullptr
+                : textures.GetBlurredTexture(cardCoverPath);
 
             const float cardRounding = 8.0f;
 
@@ -754,13 +749,7 @@ void ArtistPage::Render(
                 ImVec2 uv0(0.0f, 0.0f);
                 ImVec2 uv1(1.0f, 1.0f);
                 ComputeArtistAspectFillUv(cardBlurSrv, cW, cardH, uv0, uv1);
-                // Slightly expand vertical sampling span so blurred covers preserve richer color gradients
-                const float uvMidY = (uv0.y + uv1.y) * 0.5f;
-                const float uvHalfY = std::min(0.48f, (uv1.y - uv0.y) * 0.85f);
-                uv0.y = std::max(0.0f, uvMidY - uvHalfY);
-                uv1.y = std::min(1.0f, uvMidY + uvHalfY);
-
-                const int imgAlpha = isSelected ? 250 : static_cast<int>(LerpFloat(220.0f, 245.0f, anim));
+                const int imgAlpha = isSelected ? 235 : static_cast<int>(LerpFloat(185.0f, 220.0f, anim));
                 const ImU32 imgTint = IM_COL32(255, 255, 255, imgAlpha);
                 if (ID3D11SamplerState* linearSamp = textures.GetLinearSampler()) {
                     ldl->AddCallback(ApplyLinearSamplerCallback, linearSamp);
@@ -770,13 +759,13 @@ void ArtistPage::Render(
                     ldl->AddImageRounded(ToImTex(cardBlurSrv), cMin, cMax, uv0, uv1, imgTint, cardRounding);
                 }
 
-                // Soft translucent scrim so the lightly blurred album cover stays clearly recognizable behind crisp white text
+                // Contrast scrim over blurred cover so white album title & count remain razor-sharp
                 const ImU32 scrimLeft = isSelected
-                    ? IM_COL32(10, 18, 34, 118)
-                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(122.0f, 92.0f, anim)));
+                    ? IM_COL32(14, 24, 42, 165)
+                    : IM_COL32(10, 14, 20, static_cast<int>(LerpFloat(176.0f, 146.0f, anim)));
                 const ImU32 scrimRight = isSelected
-                    ? IM_COL32(12, 24, 46, 68)
-                    : IM_COL32(8, 12, 18, static_cast<int>(LerpFloat(72.0f, 48.0f, anim)));
+                    ? IM_COL32(16, 28, 48, 128)
+                    : IM_COL32(10, 14, 20, static_cast<int>(LerpFloat(142.0f, 112.0f, anim)));
                 ldl->AddRectFilledMultiColor(cMin, cMax, scrimLeft, scrimRight, scrimRight, scrimLeft);
             } else {
                 const ImVec4 cardBase = ImGui::ColorConvertU32ToFloat4(IM_COL32(22, 30, 42, 235));
@@ -1373,4 +1362,3 @@ void ArtistPage::Render(
 
     ImGui::EndChild();
 }
-

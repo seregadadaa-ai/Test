@@ -67,9 +67,7 @@ private:
         double startSec = 0.0;
         double endSec = 0.0;
         float energy = 0.0f;    // Normalized 0..1 envelope energy
-        float rmsDb = 0.0f;     // True decoded per-frame RMS amplitude in dBFS
-        float peakDb = 0.0f;    // True decoded per-frame peak amplitude in dBFS
-        bool hasPcm = false;    // True only when decoded PCM samples mapped to this frame
+        float rmsDb = -120.0f;  // True decoded per-frame RMS amplitude in dBFS
         bool isXingHeader = false;
         bool isSilent = false;
         bool markedCut = false;
@@ -179,7 +177,6 @@ private:
 
     // Save modal
     bool saveModalOpen_ = false;
-    bool saveModalOpenRequested_ = false;
     bool pendingSilenceSaveModal_ = false;
     bool rememberSaveChoice_ = false;
     bool saveModalIsSilence_ = false;
@@ -192,4 +189,3 @@ private:
     bool statusIsError_ = false;
     float statusTimer_ = 0.0f;
 };
-

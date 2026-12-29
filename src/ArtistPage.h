@@ -96,4 +96,3 @@ private:
     // Remembered last selected track per album (key = album titleLower) — highlight only, no auto-scroll
     std::unordered_map<std::string, int> lastSelectedTrackByAlbum_;
 };
-

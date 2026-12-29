@@ -25,25 +25,6 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace {
 
-using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-
-constexpr DWORD kDwmwaTransitionsForceDisabled = 3;
-constexpr DWORD kDwmwaCloak = 13;
-constexpr DWORD kDwmwaUseImmersiveDarkModeOld = 19;
-constexpr DWORD kDwmwaUseImmersiveDarkModeNew = 20;
-constexpr DWORD kDwmwaWindowCornerPreference = 33;
-constexpr DWORD kDwmwaBorderColor = 34;
-constexpr DWORD kDwmwaCaptionColor = 35;
-constexpr DWORD kDwmwaTextColor = 36;
-constexpr COLORREF kDarkBgColorRef = RGB(15, 23, 36); // #0F1724
-
-enum class PendingModeAction {
-    None,
-    EnterMini,
-    ExitMini,
-    ResetMini
-};
-
 ID3D11Device* g_pd3dDevice = nullptr;
 ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
 IDXGISwapChain* g_pSwapChain = nullptr;
@@ -58,104 +39,20 @@ AudioEngine* g_Audio = nullptr;
 TextureCache* g_Textures = nullptr;
 bool g_ImGuiReady = false;
 bool g_InRenderFrame = false;
-bool g_InModeTransition = false;
-bool g_IsFlipSwapChain = false;
-bool g_IsSizingOrMoving = false;
-HBRUSH g_BgBrush = nullptr;
-HMODULE g_DwmModule = nullptr;
-DwmSetWindowAttributeFn g_DwmSetWindowAttribute = nullptr;
 constexpr UINT_PTR kResizeTimerId = 1001;
 constexpr ULONG_PTR kCopyDataOpenAudioMagic = 0x4D504C59ULL; // "MPLY"
 constexpr const wchar_t* kWindowClassName = L"MusicPlayerDX11Class";
 constexpr const wchar_t* kSingleInstanceMutexName = L"Local\\MusicPlayerDX11_SingleInstanceMutex";
 constexpr float kClearColorFull[4] = { 0.059f, 0.090f, 0.141f, 1.00f }; // #0F1724
-
 bool g_IsMiniMode = false;
-PendingModeAction g_PendingModeAction = PendingModeAction::None;
 constexpr int kMiniDefaultW = 340;
 constexpr int kMiniDefaultH = 340;
 bool g_MiniAlwaysOnTop = true;
 RECT g_SavedMainRect{ 100, 100, 1380, 880 };
 bool g_SavedMainMaximized = false;
-LONG_PTR g_SavedMainStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+LONG_PTR g_SavedMainStyle = WS_OVERLAPPEDWINDOW;
 RECT g_SavedMiniRect{ 0, 0, 0, 0 };
 bool g_HasSavedMiniRect = false;
-
-void EnsureDwmLoaded() {
-    if (g_DwmSetWindowAttribute || g_DwmModule) return;
-    g_DwmModule = LoadLibraryW(L"dwmapi.dll");
-    if (g_DwmModule) {
-        g_DwmSetWindowAttribute = reinterpret_cast<DwmSetWindowAttributeFn>(
-            GetProcAddress(g_DwmModule, "DwmSetWindowAttribute"));
-    }
-}
-
-void ShutdownDwm() {
-    g_DwmSetWindowAttribute = nullptr;
-    if (g_DwmModule) {
-        FreeLibrary(g_DwmModule);
-        g_DwmModule = nullptr;
-    }
-}
-
-void SetDwmTransitionsDisabled(HWND hwnd, bool disabled) {
-    if (!hwnd || !g_DwmSetWindowAttribute) return;
-    BOOL val = disabled ? TRUE : FALSE;
-    g_DwmSetWindowAttribute(hwnd, kDwmwaTransitionsForceDisabled, &val, sizeof(val));
-}
-
-void SetDwmCloak(HWND hwnd, bool cloaked) {
-    if (!hwnd || !g_DwmSetWindowAttribute) return;
-    BOOL val = cloaked ? TRUE : FALSE;
-    g_DwmSetWindowAttribute(hwnd, kDwmwaCloak, &val, sizeof(val));
-}
-
-void ApplyDarkDwmChrome(HWND hwnd, bool rounded) {
-    if (!hwnd) return;
-    EnsureDwmLoaded();
-    if (!g_DwmSetWindowAttribute) return;
-
-    BOOL dark = TRUE;
-    if (FAILED(g_DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkModeNew, &dark, sizeof(dark)))) {
-        g_DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkModeOld, &dark, sizeof(dark));
-    }
-    const DWORD pref = rounded ? 2u /* DWMWCP_ROUND */ : 0u /* DWMWCP_DEFAULT */;
-    g_DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
-
-    const COLORREF borderCol = kDarkBgColorRef;
-    const COLORREF captionCol = kDarkBgColorRef;
-    const COLORREF textCol = RGB(244, 246, 249);
-    g_DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &borderCol, sizeof(borderCol));
-    g_DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &captionCol, sizeof(captionCol));
-    g_DwmSetWindowAttribute(hwnd, kDwmwaTextColor, &textCol, sizeof(textCol));
-}
-
-RECT GetWorkAreaForWindow(HWND hwnd) {
-    RECT wa{};
-    HMONITOR hm = hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    if (hm && GetMonitorInfoW(hm, &mi)) {
-        wa = mi.rcWork;
-    } else if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-        wa = RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
-    }
-    return wa;
-}
-
-RECT MakeCenteredDefaultMainRect(HWND hwnd) {
-    const RECT wa = GetWorkAreaForWindow(hwnd);
-    const int waW = std::max(760, static_cast<int>(wa.right - wa.left));
-    const int waH = std::max(480, static_cast<int>(wa.bottom - wa.top));
-    const int dw = std::min(1280, waW);
-    const int dh = std::min(780, waH);
-    RECT r{};
-    r.left = wa.left + (waW - dw) / 2;
-    r.top = wa.top + (waH - dh) / 2;
-    r.right = r.left + dw;
-    r.bottom = r.top + dh;
-    return r;
-}
 
 void CreateRenderTarget() {
     ID3D11Texture2D* pBackBuffer = nullptr;
@@ -172,51 +69,21 @@ void CleanupRenderTarget() {
     }
 }
 
-void ResizeSwapChainToSize(UINT targetW, UINT targetH) {
-    if (!g_pSwapChain || !g_pd3dDeviceContext || targetW == 0 || targetH == 0) return;
-    if (targetW == g_SwapChainW && targetH == g_SwapChainH && g_mainRenderTargetView) return;
-    g_pd3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
-    CleanupRenderTarget();
-    if (SUCCEEDED(g_pSwapChain->ResizeBuffers(0, targetW, targetH, DXGI_FORMAT_UNKNOWN, 0))) {
-        g_SwapChainW = targetW;
-        g_SwapChainH = targetH;
-    }
-    CreateRenderTarget();
-}
-
-void ResizeSwapChainToClient(HWND hwnd) {
-    if (!hwnd) return;
-    RECT crc{};
-    if (GetClientRect(hwnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
-        g_ResizeWidth = 0;
-        g_ResizeHeight = 0;
-        ResizeSwapChainToSize(static_cast<UINT>(crc.right - crc.left), static_cast<UINT>(crc.bottom - crc.top));
-    }
-}
-
-void RenderSingleFrame(bool presentImmediate = false) {
-    if (g_InRenderFrame || !g_ImGuiReady || !g_UI || !g_pSwapChain || !g_pd3dDeviceContext) {
-        return;
-    }
-    if (g_MainHwnd && IsIconic(g_MainHwnd)) {
+void RenderSingleFrame() {
+    if (g_InRenderFrame || !g_ImGuiReady || !g_UI || !g_pSwapChain || !g_pd3dDeviceContext || !g_mainRenderTargetView) {
         return;
     }
     g_InRenderFrame = true;
 
     if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
-        const UINT targetW = g_ResizeWidth;
-        const UINT targetH = g_ResizeHeight;
-        g_ResizeWidth = 0;
-        g_ResizeHeight = 0;
-        ResizeSwapChainToSize(targetW, targetH);
-    }
-
-    if (!g_mainRenderTargetView) {
-        CreateRenderTarget();
-        if (!g_mainRenderTargetView) {
-            g_InRenderFrame = false;
-            return;
+        CleanupRenderTarget();
+        if (SUCCEEDED(g_pSwapChain->ResizeBuffers(0, g_ResizeWidth, g_ResizeHeight, DXGI_FORMAT_UNKNOWN, 0))) {
+            g_SwapChainW = g_ResizeWidth;
+            g_SwapChainH = g_ResizeHeight;
+            g_ResizeWidth = 0;
+            g_ResizeHeight = 0;
         }
+        CreateRenderTarget();
     }
 
     if (g_Textures) {
@@ -226,9 +93,6 @@ void RenderSingleFrame(bool presentImmediate = false) {
     if (g_Audio && g_Audio->ConsumeTrackEnded()) {
         g_UI->OnTrackEnded();
     }
-
-    // Single source of truth: always keep UI mini-player mode strictly synchronized with Win32 state
-    g_UI->SetMiniModeActive(g_IsMiniMode);
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -241,7 +105,7 @@ void RenderSingleFrame(bool presentImmediate = false) {
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, kClearColorFull);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        g_pSwapChain->Present(presentImmediate ? 0 : 1, 0);
+        g_pSwapChain->Present(1, 0);
     }
 
     g_InRenderFrame = false;
@@ -255,13 +119,13 @@ bool CreateDeviceD3D(HWND hWnd) {
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferDesc.RefreshRate.Numerator = 0;
     sd.BufferDesc.RefreshRate.Denominator = 1;
-    sd.Flags = 0;
+    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hWnd;
     sd.SampleDesc.Count = 1;
     sd.SampleDesc.Quality = 0;
     sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
     UINT createDeviceFlags = 0;
     D3D_FEATURE_LEVEL featureLevel{};
@@ -271,21 +135,11 @@ bool CreateDeviceD3D(HWND hWnd) {
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags,
         featureLevelArray, 2, D3D11_SDK_VERSION,
         &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-    if (SUCCEEDED(res)) {
-        g_IsFlipSwapChain = true;
-    } else {
-        g_IsFlipSwapChain = false;
-        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    if (res == DXGI_ERROR_UNSUPPORTED) {
         res = D3D11CreateDeviceAndSwapChain(
-            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createDeviceFlags,
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags,
             featureLevelArray, 2, D3D11_SDK_VERSION,
             &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-        if (res == DXGI_ERROR_UNSUPPORTED) {
-            res = D3D11CreateDeviceAndSwapChain(
-                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createDeviceFlags,
-                featureLevelArray, 2, D3D11_SDK_VERSION,
-                &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
-        }
     }
     if (FAILED(res)) return false;
 
@@ -300,229 +154,116 @@ void CleanupDeviceD3D() {
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
 }
 
-void QueueEnterMiniPlayer() {
-    if (!g_IsMiniMode) {
-        g_PendingModeAction = PendingModeAction::EnterMini;
+void EnableDarkTitleBar(HWND hwnd) {
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm) return;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    if (fn) {
+        BOOL dark = TRUE;
+        constexpr DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_NEW = 20;
+        constexpr DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
+        if (FAILED(fn(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_NEW, &dark, sizeof(dark)))) {
+            fn(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, &dark, sizeof(dark));
+        }
     }
+    FreeLibrary(dwm);
 }
 
-void QueueExitMiniPlayer() {
-    if (g_IsMiniMode) {
-        g_PendingModeAction = PendingModeAction::ExitMini;
+void SetWindowRoundedCorners(HWND hwnd, bool rounded) {
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm) return;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    if (fn) {
+        constexpr DWORD DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        const DWORD pref = rounded ? 2u /* DWMWCP_ROUND */ : 0u /* DWMWCP_DEFAULT */;
+        fn(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
     }
+    FreeLibrary(dwm);
 }
 
 void EnterMiniPlayerMode(HWND hwnd) {
-    if (!hwnd || g_IsMiniMode || g_InRenderFrame || g_InModeTransition) return;
-    g_InModeTransition = true;
+    if (!hwnd || g_IsMiniMode) return;
 
     WINDOWPLACEMENT wp{};
     wp.length = sizeof(wp);
     if (GetWindowPlacement(hwnd, &wp)) {
-        g_SavedMainMaximized = (IsZoomed(hwnd) != FALSE) || (wp.showCmd == SW_SHOWMAXIMIZED);
+        g_SavedMainMaximized = (wp.showCmd == SW_SHOWMAXIMIZED);
         g_SavedMainRect = wp.rcNormalPosition;
     } else {
         GetWindowRect(hwnd, &g_SavedMainRect);
-        g_SavedMainMaximized = (IsZoomed(hwnd) != FALSE);
+        g_SavedMainMaximized = false;
     }
-
-    if ((g_SavedMainRect.right - g_SavedMainRect.left) < 760 ||
-        (g_SavedMainRect.bottom - g_SavedMainRect.top) < 480) {
-        g_SavedMainRect = MakeCenteredDefaultMainRect(hwnd);
-    }
-
-    LONG_PTR rawStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    rawStyle &= ~(WS_MAXIMIZE | WS_MINIMIZE);
-    rawStyle |= WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-    g_SavedMainStyle = rawStyle;
-
-    int mw = kMiniDefaultW;
-    int mh = kMiniDefaultH;
-    const RECT workArea = GetWorkAreaForWindow(hwnd);
-    const int workW = std::max(260, static_cast<int>(workArea.right - workArea.left));
-    const int workH = std::max(260, static_cast<int>(workArea.bottom - workArea.top));
-    int mx = workArea.left + (workW - mw) / 2;
-    int my = workArea.top + (workH - mh) / 2;
-
-    if (g_HasSavedMiniRect) {
-        const int savedW = g_SavedMiniRect.right - g_SavedMiniRect.left;
-        const int savedH = g_SavedMiniRect.bottom - g_SavedMiniRect.top;
-        if (savedW >= 260 && savedH >= 260 && savedW < workW - 40 && savedH < workH - 40) {
-            mw = savedW;
-            mh = savedH;
-            mx = std::clamp(static_cast<int>(g_SavedMiniRect.left),
-                static_cast<int>(workArea.left),
-                static_cast<int>(workArea.right - mw));
-            my = std::clamp(static_cast<int>(g_SavedMiniRect.top),
-                static_cast<int>(workArea.top),
-                static_cast<int>(workArea.bottom - mh));
-        }
-    }
-    mw = std::min(mw, workW);
-    mh = std::min(mh, workH);
-
-    // Suppress DWM transitions and cloak window so zero white frame or intermediate resize flashes on screen
-    EnsureDwmLoaded();
-    SetDwmTransitionsDisabled(hwnd, true);
-    SetDwmCloak(hwnd, true);
-    SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+    g_SavedMainStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
 
     if (g_SavedMainMaximized) {
         ShowWindow(hwnd, SW_RESTORE);
+    }
+
+    // Borderless frame with native WS_THICKFRAME so mouse edge/corner resizing stays buttery smooth
+    LONG_PTR miniStyle = (WS_POPUP | WS_THICKFRAME | WS_VISIBLE);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, miniStyle);
+
+    int mx = 0, my = 0, mw = kMiniDefaultW, mh = kMiniDefaultH;
+    if (g_HasSavedMiniRect && (g_SavedMiniRect.right - g_SavedMiniRect.left) >= 260 &&
+        (g_SavedMiniRect.bottom - g_SavedMiniRect.top) >= 260) {
+        mx = g_SavedMiniRect.left;
+        my = g_SavedMiniRect.top;
+        mw = g_SavedMiniRect.right - g_SavedMiniRect.left;
+        mh = g_SavedMiniRect.bottom - g_SavedMiniRect.top;
+    } else {
+        RECT workArea{};
+        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
+            mx = workArea.right - mw - 28;
+            my = workArea.bottom - mh - 28;
+        } else {
+            mx = 120;
+            my = 120;
+        }
     }
 
     g_IsMiniMode = true;
     if (g_UI) {
         g_UI->SetMiniModeActive(true);
     }
-
-    const LONG_PTR miniStyle = WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-    SetWindowLongPtrW(hwnd, GWL_STYLE, miniStyle);
-    ApplyDarkDwmChrome(hwnd, true);
+    SetWindowRoundedCorners(hwnd, true);
     SetWindowPos(
         hwnd,
         g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
         mx, my, mw, mh,
-        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOREDRAW);
-
+        SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     RECT actual{};
     if (GetWindowRect(hwnd, &actual)) {
         g_SavedMiniRect = actual;
         g_HasSavedMiniRect = true;
     }
-
-    // Resize DXGI swapchain synchronously and present the completed mini-player frame BEFORE uncloaking
-    ResizeSwapChainToClient(hwnd);
-    SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
-    RenderSingleFrame(true);
-    SetDwmCloak(hwnd, false);
-    SetDwmTransitionsDisabled(hwnd, false);
-
-    g_InModeTransition = false;
 }
 
 void ExitMiniPlayerMode(HWND hwnd) {
-    if (!hwnd || !g_IsMiniMode || g_InRenderFrame || g_InModeTransition) return;
-    g_InModeTransition = true;
+    if (!hwnd || !g_IsMiniMode) return;
 
-    RECT curMini{};
-    if (GetWindowRect(hwnd, &curMini)) {
-        const int cw = curMini.right - curMini.left;
-        const int ch = curMini.bottom - curMini.top;
-        const RECT wa = GetWorkAreaForWindow(hwnd);
-        if (cw >= 260 && ch >= 260 &&
-            cw < (wa.right - wa.left - 40) &&
-            ch < (wa.bottom - wa.top - 40)) {
-            g_SavedMiniRect = curMini;
-            g_HasSavedMiniRect = true;
-        }
-    }
-
-    if ((g_SavedMainRect.right - g_SavedMainRect.left) < 760 ||
-        (g_SavedMainRect.bottom - g_SavedMainRect.top) < 480) {
-        g_SavedMainRect = MakeCenteredDefaultMainRect(hwnd);
-    }
-
-    // Suppress DWM transitions and cloak during full-window style/placement restoration
-    EnsureDwmLoaded();
-    SetDwmTransitionsDisabled(hwnd, true);
-    SetDwmCloak(hwnd, true);
-    SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+    GetWindowRect(hwnd, &g_SavedMiniRect);
+    g_HasSavedMiniRect = true;
 
     g_IsMiniMode = false;
     if (g_UI) {
         g_UI->SetMiniModeActive(false);
     }
+    SetWindowLongPtrW(hwnd, GWL_STYLE, g_SavedMainStyle);
+    SetWindowRoundedCorners(hwnd, true);
 
-    const LONG_PTR restoreStyle =
-        (g_SavedMainStyle & ~(WS_MAXIMIZE | WS_MINIMIZE)) |
-        WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-    SetWindowLongPtrW(hwnd, GWL_STYLE, restoreStyle);
-    ApplyDarkDwmChrome(hwnd, true);
-
-    const int normW = std::max(760, static_cast<int>(g_SavedMainRect.right - g_SavedMainRect.left));
-    const int normH = std::max(480, static_cast<int>(g_SavedMainRect.bottom - g_SavedMainRect.top));
+    const int w = std::max(760, static_cast<int>(g_SavedMainRect.right - g_SavedMainRect.left));
+    const int h = std::max(480, static_cast<int>(g_SavedMainRect.bottom - g_SavedMainRect.top));
     SetWindowPos(
         hwnd,
         HWND_NOTOPMOST,
         g_SavedMainRect.left,
         g_SavedMainRect.top,
-        normW,
-        normH,
-        SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOREDRAW);
-
-    WINDOWPLACEMENT wp{};
-    wp.length = sizeof(wp);
-    wp.flags = 0;
-    wp.showCmd = g_SavedMainMaximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
-    wp.rcNormalPosition = g_SavedMainRect;
-    wp.rcNormalPosition.right = wp.rcNormalPosition.left + normW;
-    wp.rcNormalPosition.bottom = wp.rcNormalPosition.top + normH;
-    SetWindowPlacement(hwnd, &wp);
-
-    if (g_SavedMainMaximized && !IsZoomed(hwnd)) {
+        w, h,
+        SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    if (g_SavedMainMaximized) {
         ShowWindow(hwnd, SW_SHOWMAXIMIZED);
-    } else if (!g_SavedMainMaximized && IsZoomed(hwnd)) {
-        ShowWindow(hwnd, SW_SHOWNORMAL);
-    }
-
-    // Resize DXGI swapchain synchronously and present the completed full-player frame BEFORE uncloaking
-    ResizeSwapChainToClient(hwnd);
-    SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
-    RenderSingleFrame(true);
-    SetDwmCloak(hwnd, false);
-    SetDwmTransitionsDisabled(hwnd, false);
-    SetForegroundWindow(hwnd);
-
-    g_InModeTransition = false;
-}
-
-void ProcessPendingModeAction(HWND hwnd) {
-    if (!hwnd || g_PendingModeAction == PendingModeAction::None || g_InRenderFrame || g_InModeTransition) {
-        return;
-    }
-    const PendingModeAction action = g_PendingModeAction;
-    g_PendingModeAction = PendingModeAction::None;
-    if (action == PendingModeAction::EnterMini) {
-        EnterMiniPlayerMode(hwnd);
-    } else if (action == PendingModeAction::ExitMini) {
-        ExitMiniPlayerMode(hwnd);
-    } else if (action == PendingModeAction::ResetMini) {
-        if (!g_IsMiniMode) return;
-        RECT curWr{};
-        if (GetWindowRect(hwnd, &curWr)) {
-            const int curW = curWr.right - curWr.left;
-            const int curH = curWr.bottom - curWr.top;
-            if (curW == kMiniDefaultW && curH == kMiniDefaultH) {
-                g_SavedMiniRect = curWr;
-                g_HasSavedMiniRect = true;
-                return;
-            }
-        }
-        g_InModeTransition = true;
-        SetWindowPos(
-            hwnd,
-            nullptr,
-            0, 0, kMiniDefaultW, kMiniDefaultH,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
-        GetWindowRect(hwnd, &g_SavedMiniRect);
-        g_HasSavedMiniRect = true;
-
-        RECT crc{};
-        if (GetClientRect(hwnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
-            const UINT cw = static_cast<UINT>(crc.right - crc.left);
-            const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
-            g_ResizeWidth = 0;
-            g_ResizeHeight = 0;
-            ResizeSwapChainToSize(cw, ch);
-            if (g_ImGuiReady) {
-                ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(cw), static_cast<float>(ch));
-            }
-        } else {
-            ResizeSwapChainToClient(hwnd);
-        }
-        RenderSingleFrame(true);
-        g_InModeTransition = false;
     }
 }
 
@@ -544,7 +285,35 @@ void MinimizeMiniPlayer(HWND hwnd) {
 
 void ResetMiniPlayerSize(HWND hwnd) {
     if (!hwnd || !g_IsMiniMode) return;
-    g_PendingModeAction = PendingModeAction::ResetMini;
+    SetWindowPos(
+        hwnd,
+        g_MiniAlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+        0, 0, kMiniDefaultW, kMiniDefaultH,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    GetWindowRect(hwnd, &g_SavedMiniRect);
+    g_HasSavedMiniRect = true;
+}
+
+void ResizeSwapChainImmediate(HWND hwnd, UINT width, UINT height) {
+    if (!g_pSwapChain || !g_pd3dDevice || !g_pd3dDeviceContext || width == 0 || height == 0) {
+        return;
+    }
+    if (width == g_SwapChainW && height == g_SwapChainH && g_mainRenderTargetView) {
+        return;
+    }
+    g_pd3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
+    CleanupRenderTarget();
+    if (SUCCEEDED(g_pSwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
+        g_SwapChainW = width;
+        g_SwapChainH = height;
+        CreateRenderTarget();
+        g_ResizeWidth = 0;
+        g_ResizeHeight = 0;
+    } else {
+        g_ResizeWidth = width;
+        g_ResizeHeight = height;
+    }
+    (void)hwnd;
 }
 
 void EnablePerMonitorDpiAwareness() {
@@ -553,9 +322,11 @@ void EnablePerMonitorDpiAwareness() {
         using SetDpiContextFn = BOOL(WINAPI*)(HANDLE);
         auto setCtx = reinterpret_cast<SetDpiContextFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
         if (setCtx) {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (DPI_AWARENESS_CONTEXT)-4
             if (setCtx(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)))) {
                 return;
             }
+            // Fallback to PER_MONITOR_AWARE (-3)
             if (setCtx(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-3)))) {
                 return;
             }
@@ -584,103 +355,59 @@ std::wstring ParseStartupAudioArg() {
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam)) {
         return true;
     }
 
     switch (msg) {
-    case WM_ERASEBKGND: {
-        HDC hdc = reinterpret_cast<HDC>(wParam);
-        if (hdc && g_BgBrush) {
-            RECT rc{};
-            GetClientRect(hWnd, &rc);
-            FillRect(hdc, &rc, g_BgBrush);
-        }
+    case WM_ERASEBKGND:
         return 1;
-    }
-    case WM_PAINT: {
-        ValidateRect(hWnd, nullptr);
-        if (g_ImGuiReady && !g_InRenderFrame && !g_InModeTransition && !IsIconic(hWnd)) {
-            RenderSingleFrame();
-        }
-        return 0;
-    }
-    case WM_SHOWWINDOW:
-        if (wParam == TRUE && g_ImGuiReady && !g_InRenderFrame && !g_InModeTransition && !IsIconic(hWnd)) {
-            RECT crc{};
-            if (GetClientRect(hWnd, &crc) && crc.right > crc.left && crc.bottom > crc.top) {
-                g_ResizeWidth = static_cast<UINT>(crc.right - crc.left);
-                g_ResizeHeight = static_cast<UINT>(crc.bottom - crc.top);
-            }
-            RenderSingleFrame();
-        }
-        break;
-    case WM_ACTIVATE:
-        if (LOWORD(wParam) != WA_INACTIVE && g_ImGuiReady && !g_InRenderFrame && !g_InModeTransition && !IsIconic(hWnd)) {
-            RenderSingleFrame();
-        }
-        break;
     case WM_ENTERSIZEMOVE:
-        g_IsSizingOrMoving = true;
-        SetTimer(hWnd, kResizeTimerId, 16, nullptr);
+        SetTimer(hWnd, kResizeTimerId, 8, nullptr);
         return 0;
     case WM_MOVE:
-        if (g_IsMiniMode && !g_InModeTransition) {
+        if (g_IsMiniMode) {
             RECT wr{};
             if (GetWindowRect(hWnd, &wr)) {
-                const RECT wa = GetWorkAreaForWindow(hWnd);
-                const int cw = wr.right - wr.left;
-                const int ch = wr.bottom - wr.top;
-                if (cw >= 260 && ch >= 260 && cw < (wa.right - wa.left - 40) && ch < (wa.bottom - wa.top - 40)) {
-                    g_SavedMiniRect = wr;
-                    g_HasSavedMiniRect = true;
-                }
+                g_SavedMiniRect = wr;
+                g_HasSavedMiniRect = true;
             }
         }
         return 0;
     case WM_EXITSIZEMOVE:
-        g_IsSizingOrMoving = false;
         KillTimer(hWnd, kResizeTimerId);
-        if (g_IsMiniMode && !g_InModeTransition) {
+        if (g_IsMiniMode) {
             RECT wr{};
             if (GetWindowRect(hWnd, &wr)) {
-                const RECT wa = GetWorkAreaForWindow(hWnd);
-                const int cw = wr.right - wr.left;
-                const int ch = wr.bottom - wr.top;
-                if (cw >= 260 && ch >= 260 && cw < (wa.right - wa.left - 40) && ch < (wa.bottom - wa.top - 40)) {
-                    g_SavedMiniRect = wr;
-                    g_HasSavedMiniRect = true;
-                }
+                g_SavedMiniRect = wr;
+                g_HasSavedMiniRect = true;
             }
         }
-        if (!g_InModeTransition) {
-            RenderSingleFrame();
-        }
+        RenderSingleFrame();
         return 0;
     case WM_TIMER:
         if (wParam == kResizeTimerId) {
-            if (!g_InModeTransition && (!g_IsMiniMode || g_ResizeWidth != 0 || g_ResizeHeight != 0)) {
-                RenderSingleFrame();
-            }
+            RenderSingleFrame();
             return 0;
         }
         break;
     case WM_SIZE: {
         if (wParam == SIZE_MINIMIZED) return 0;
-        // Prevent Windows from ever stretching the mini-player UI fullscreen on maximize/snap
-        if (g_IsMiniMode && !g_InModeTransition && wParam == SIZE_MAXIMIZED) {
-            g_PendingModeAction = PendingModeAction::ExitMini;
-            return 0;
-        }
-        const UINT newW = LOWORD(lParam);
-        const UINT newH = HIWORD(lParam);
-        if (newW > 0 && newH > 0) {
-            g_ResizeWidth = newW;
-            g_ResizeHeight = newH;
-            if (g_ImGuiReady && !g_InRenderFrame && !g_InModeTransition && !IsIconic(hWnd)) {
-                RenderSingleFrame();
+        RECT crc{};
+        if (GetClientRect(hWnd, &crc)) {
+            const UINT cw = static_cast<UINT>(crc.right - crc.left);
+            const UINT ch = static_cast<UINT>(crc.bottom - crc.top);
+            if (cw > 0 && ch > 0) {
+                ResizeSwapChainImmediate(hWnd, cw, ch);
+                if (g_ImGuiReady && g_UI) {
+                    RenderSingleFrame();
+                }
+                return 0;
             }
         }
+        g_ResizeWidth = LOWORD(lParam);
+        g_ResizeHeight = HIWORD(lParam);
         return 0;
     }
     case WM_SYSCOMMAND: {
@@ -688,18 +415,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (cmd == SC_KEYMENU) return 0;
         if (cmd == SC_MINIMIZE) {
             if (!g_IsMiniMode) {
-                QueueEnterMiniPlayer();
+                EnterMiniPlayerMode(hWnd);
             } else {
                 ShowWindow(hWnd, SW_MINIMIZE);
             }
-            return 0;
-        }
-        if (cmd == SC_MAXIMIZE && g_IsMiniMode) {
-            QueueExitMiniPlayer();
-            return 0;
-        }
-        if (cmd == SC_RESTORE && g_IsMiniMode && !IsIconic(hWnd)) {
-            QueueExitMiniPlayer();
             return 0;
         }
         break;
@@ -744,6 +463,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_NCCALCSIZE: {
+        // In borderless mini-player mode, remove the OS non-client top caption strip so cover fills 100% edge-to-edge
         if (g_IsMiniMode && wParam == TRUE) {
             return 0;
         }
@@ -764,16 +484,15 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const int clientH = crc.bottom - crc.top;
             const int cx = GET_X_LPARAM(lParam);
             const int cy = GET_Y_LPARAM(lParam);
-            constexpr int kBottomZoneH = 72;
-            const bool inTopBtns = (cx >= clientW - 104 && cy <= 36);
+            constexpr int kBottomZoneH = 64;
+            const bool inTopBtns = (cx >= clientW - 68 && cy <= 32);
             const bool inBottom = (cy >= clientH - kBottomZoneH);
-            const bool inRepeatModal = (g_UI && g_UI->IsRepeatModalOpen());
             const bool inQueueBody = (g_UI && g_UI->IsMiniQueueOpen() && [&]() {
                 const RECT qr = g_UI->GetMiniQueueRect();
                 return cx >= qr.left && cx <= qr.right && cy >= qr.top && cy <= qr.bottom &&
                        !(cy <= qr.top + 34 && cx < qr.right - 36);
             }());
-            if (!inTopBtns && !inBottom && !inQueueBody && !inRepeatModal) {
+            if (!inTopBtns && !inBottom && !inQueueBody) {
                 ResetMiniPlayerSize(hWnd);
                 return 0;
             }
@@ -807,14 +526,12 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const int clientW = crc.right - crc.left;
             const int clientH = crc.bottom - crc.top;
 
-            if (g_UI && g_UI->IsRepeatModalOpen()) {
+            // Interactive top-right corner buttons (strictly 2 buttons: "-" minimize and "□" return to full player)
+            if (pt.x >= clientW - 68 && pt.y <= 32) {
                 return HTCLIENT;
             }
 
-            if (pt.x >= clientW - 104 && pt.y <= 36) {
-                return HTCLIENT;
-            }
-
+            // Floating volume slider overlay stays interactive
             if (g_UI && g_UI->IsMiniVolumeOpen()) {
                 const RECT vr = g_UI->GetMiniVolumeRect();
                 if (pt.x >= vr.left && pt.x <= vr.right && pt.y >= vr.top && pt.y <= vr.bottom) {
@@ -822,6 +539,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
 
+            // Queue overlay: top header (left of X) drags window, scroll area and X stay interactive
             if (g_UI && g_UI->IsMiniQueueOpen()) {
                 const RECT qr = g_UI->GetMiniQueueRect();
                 if (pt.x >= qr.left && pt.x <= qr.right && pt.y >= qr.top && pt.y <= qr.bottom) {
@@ -832,11 +550,13 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
 
-            constexpr int kBottomZoneH = 72;
+            // Bottom progress bar and playback controls remain clickable
+            constexpr int kBottomZoneH = 64;
             if (pt.y >= clientH - kBottomZoneH) {
                 return HTCLIENT;
             }
 
+            // Everything else (entire cover and background) drags window natively via Windows
             return HTCAPTION;
         }
         break;
@@ -866,6 +586,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     const std::wstring startupFile = ParseStartupAudioArg();
 
+    // Single-Instance guard: if already running, forward Unicode path via WM_COPYDATA and activate existing window.
     HANDLE hSingleMutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
     if (hSingleMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existingHwnd = nullptr;
@@ -900,26 +621,27 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    g_BgBrush = CreateSolidBrush(kDarkBgColorRef);
+    HBRUSH darkBrush = CreateSolidBrush(RGB(15, 23, 36));
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_DBLCLKS;
+    wc.style = CS_CLASSDC | CS_DBLCLKS;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = g_BgBrush;
+    wc.hbrBackground = darkBrush;
     wc.lpszClassName = kWindowClassName;
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowW(
         wc.lpszClassName,
         L"MusicPlayer",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+        WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 1280, 780,
         nullptr, nullptr, wc.hInstance, nullptr);
 
     if (!hwnd) {
+        if (darkBrush) DeleteObject(darkBrush);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         if (SUCCEEDED(comHr)) CoUninitialize();
         if (hSingleMutex) CloseHandle(hSingleMutex);
@@ -927,13 +649,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
 
     g_MainHwnd = hwnd;
-    ApplyDarkDwmChrome(hwnd, true);
+    EnableDarkTitleBar(hwnd);
     DragAcceptFiles(hwnd, TRUE);
 
     if (!CreateDeviceD3D(hwnd)) {
         CleanupDeviceD3D();
-        ShutdownDwm();
         DestroyWindow(hwnd);
+        if (darkBrush) DeleteObject(darkBrush);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         if (SUCCEEDED(comHr)) CoUninitialize();
         if (hSingleMutex) CloseHandle(hSingleMutex);
@@ -959,10 +681,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     Library library;
     library.LoadIndex();
     library.LoadStats();
-    // Normal restart loads tracks instantly from library.json with NO scan.
-    // Only if a folder is already saved in library.json yet 0 tracks were loaded (empty/damaged cache),
-    // recover tracks in the background and persist them immediately so future restarts are instant.
-    library.StartAutoRestoreIfEmpty();
 
     TextureCache textures;
     textures.Init(g_pd3dDevice);
@@ -976,21 +694,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.Init(hwnd);
     g_ImGuiReady = true;
     ui.SetWindowCallbacks(
-        []() {
-            if (g_MainHwnd) {
-                if (!g_IsMiniMode) QueueEnterMiniPlayer();
-                else ShowWindow(g_MainHwnd, SW_MINIMIZE);
-            }
-        },
+        []() { if (g_MainHwnd) { if (!g_IsMiniMode) EnterMiniPlayerMode(g_MainHwnd); else ShowWindow(g_MainHwnd, SW_MINIMIZE); } },
         []() { if (g_MainHwnd) PostMessageW(g_MainHwnd, WM_CLOSE, 0, 0); });
     ui.SetMiniPlayerCallbacks(
-        []() { QueueEnterMiniPlayer(); },
-        []() { QueueExitMiniPlayer(); },
+        []() { if (g_MainHwnd) EnterMiniPlayerMode(g_MainHwnd); },
+        []() { if (g_MainHwnd) ExitMiniPlayerMode(g_MainHwnd); },
         []() { if (g_MainHwnd) MinimizeMiniPlayer(g_MainHwnd); },
         []() { if (g_MainHwnd) ToggleMiniAlwaysOnTop(g_MainHwnd); },
         []() { return g_MiniAlwaysOnTop; },
         []() { if (g_MainHwnd) ResetMiniPlayerSize(g_MainHwnd); });
 
+    // Double-click / CLI file launch: immediately add, play, and scan parent folder in background.
     if (!startupFile.empty()) {
         ui.OpenStartupFile(startupFile);
     }
@@ -1007,9 +721,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         }
         if (done) break;
 
-        ProcessPendingModeAction(hwnd);
         RenderSingleFrame();
-        ProcessPendingModeAction(hwnd);
     }
 
     g_ImGuiReady = false;
@@ -1019,10 +731,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ui.Shutdown();
     artistPhotos.Shutdown();
     library.CancelScan();
-    library.FlushPendingSaves();
-    if (library.ConsumePendingMainThreadSave() || library.HasTracks()) {
-        library.SaveIndex();
-    }
     audio.Shutdown();
     textures.Shutdown();
 
@@ -1031,13 +739,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ImGui::DestroyContext();
 
     CleanupDeviceD3D();
-    ShutdownDwm();
     DestroyWindow(hwnd);
+    if (darkBrush) DeleteObject(darkBrush);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
-    if (g_BgBrush) {
-        DeleteObject(g_BgBrush);
-        g_BgBrush = nullptr;
-    }
     if (SUCCEEDED(comHr)) CoUninitialize();
     if (hSingleMutex) CloseHandle(hSingleMutex);
     return 0;

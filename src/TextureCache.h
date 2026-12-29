@@ -38,8 +38,7 @@ public:
     ID3D11ShaderResourceView* GetOriginalCoverTexture(const std::string& audioFilePath);
 
     // Returns cached 160x160 multi-pass blurred SRV immediately, or schedules async decode+blur and returns nullptr.
-    // If fallbackAudioPath is provided and cached thumbnail is missing on disk, extracts cover from audio file.
-    ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path, const std::string& fallbackAudioPath = {});
+    ID3D11ShaderResourceView* GetBlurredTexture(const std::string& utf8Path);
 
     // Releases normal, HD, original & blurred cached textures for utf8Path so the next request reloads fresh pixels.
     void Invalidate(const std::string& utf8Path);
@@ -127,4 +126,3 @@ private:
     std::mutex doneMutex_;
     std::queue<DecodedImage> decoded_;
 };
-

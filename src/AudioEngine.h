@@ -57,10 +57,6 @@ public:
     double GetTotalSeconds() const;
     std::string GetCurrentFilePath() const;
 
-    // Optional A-B loop range (used by DirectCut 30s ringtone preview).
-    void SetLoopRange(double startSeconds, double endSeconds);
-    void ClearLoopRange();
-
     // Returns true once when a track reaches natural EOF (not triggered on manual Stop).
     bool ConsumeTrackEnded();
 
@@ -92,24 +88,18 @@ private:
         Restart = 6
     };
 
-    static constexpr float kFadeOutMs = 12.5f;    // 12.5 ms smooth declick fade-out at any sample rate
-    static constexpr float kSilenceMs = 3.0f;     // 3.0 ms pure zero-silence bridge after seek/switch
-    static constexpr float kFadeInMs = 12.5f;     // 12.5 ms smooth declick fade-in at any sample rate
+    static constexpr int kFadeOutFrames = 1024;   // ~23 ms smooth fade-out at 44.1 kHz
+    static constexpr int kSilenceFrames = 256;    // ~5.8 ms pure zero-silence bridge after seek/switch
+    static constexpr int kFadeInFrames = 1024;    // ~23 ms smooth fade-in at 44.1 kHz
     static constexpr size_t kFftRingSize = 4096;  // Power of two lock-free PCM ring buffer
-
-    int GetFadeOutFrames() const;
-    int GetSilenceFrames() const;
-    int GetFadeInFrames() const;
 
     void DestroySlotLocked(int slot);
     void ExecutePendingActionInCallback();
     void ResetAgcState();
     void ArmFadeOutLocked(PendingAction action);
-    void ArmFadeInLocked();
 
     mutable std::mutex mutex_;
     std::mutex audioCbMutex_;
-    std::mutex stateMutex_;
 
     ma_engine* engine_ = nullptr;
     ma_device* device_ = nullptr;
@@ -132,13 +122,7 @@ private:
     std::atomic<bool> actionExecutedInSilence_{ false };
     std::atomic<int> fadeCounter_{ 0 };
     std::atomic<int> silenceCounter_{ 0 };
-    std::atomic<uint64_t> stateSeq_{ 0 };
     std::atomic<bool> seekRequestedEnd_{ false };
-
-    // Optional A-B loop range (prevents advancing to next track at end of ringtone segment)
-    std::atomic<bool> loopRangeEnabled_{ false };
-    std::atomic<double> loopStartSeconds_{ 0.0 };
-    std::atomic<double> loopEndSeconds_{ 0.0 };
 
     // Optional AGC / RMS normalization state (reset to neutral during silence bridge)
     std::atomic<bool> normalizationEnabled_{ false };
@@ -162,4 +146,3 @@ private:
     uint32_t activeSampleRate_ = 44100;
     std::string currentFilePath_;
 };
-

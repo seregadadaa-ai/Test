@@ -6833,7 +6833,12 @@ void MusicPlayerUI::RenderSettingsTab() {
         const std::string persistStatus = library_.GetPersistenceStatusText();
         ImGui::SetCursorPos(ImVec2(18.0f, 64.0f));
         if (savedFolders.empty()) {
-            ImGui::TextColored(ColTextMuted, u8"Папка с музыкой ещё не выбрана");
+            if (!persistStatus.empty()) {
+                std::string label = std::string(u8"Папка с музыкой ещё не выбрана  •  ") + persistStatus;
+                ImGui::TextColored(ColTextMuted, "%s", label.c_str());
+            } else {
+                ImGui::TextColored(ColTextMuted, u8"Папка с музыкой ещё не выбрана");
+            }
         } else if (savedFolders.size() == 1) {
             std::string label = std::string(u8"Папка: ") + savedFolders[0];
             if (!persistStatus.empty()) label += u8"  •  " + persistStatus;

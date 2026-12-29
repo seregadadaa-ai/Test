@@ -1583,6 +1583,8 @@ void Library::LoadIndex() {
                               ToExtendedWinPath(unreadableBak).c_str(),
                               TRUE);
                 }
+                std::lock_guard<std::mutex> slock(statusMutex_);
+                persistenceStatusText_ = u8"Ошибка чтения library.json (сохранён .unreadable.bak)";
             } else {
                 indexLoadFailedOnExistingFile_.store(false);
                 diskIndexHasTracks_.store(false);
@@ -1990,13 +1992,15 @@ void Library::LoadIndex() {
         }
     }
     bool hasTracksNow = false;
+    size_t loadedTrackCount = 0;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         trashItems_ = std::move(loadedTrash);
         yearBattleChampions_ = std::move(loadedChamps);
         DeduplicateTracksFastLocked();
         PruneOrphanedAlbumRefsLocked();
-        hasTracksNow = !tracks_.empty();
+        loadedTrackCount = tracks_.size();
+        hasTracksNow = (loadedTrackCount > 0);
     }
     diskIndexHasTracks_.store(hasTracksNow && !loadedFromFallback);
     indexLoadFailedOnExistingFile_.store(false);
@@ -2004,7 +2008,7 @@ void Library::LoadIndex() {
     {
         std::lock_guard<std::mutex> slock(statusMutex_);
         if (hasTracksNow) {
-            persistenceStatusText_ = u8"Загружено из кэша: " + std::to_string(tracks_.size());
+            persistenceStatusText_ = u8"Загружено из кэша: " + std::to_string(loadedTrackCount);
         } else {
             persistenceStatusText_.clear();
         }
